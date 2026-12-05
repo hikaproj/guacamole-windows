@@ -6,6 +6,7 @@
 - [ポータブル版](Portable-Edition)
 - [設定と接続](Configuration-and-Connections)
 - [ソースからビルド](Building-from-Source)
+- [FAQ](FAQ)
 - [トラブルシューティング](Troubleshooting)
 - [セキュリティ](Security)
 
