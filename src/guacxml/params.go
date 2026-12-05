@@ -416,6 +416,7 @@ func sshProtocol() Protocol {
 					txt("sftp-host-key", "SFTP のホスト鍵", "別サーバーの known_hosts 形式のホスト鍵です。", ""),
 					area("sftp-private-key", "SFTP の秘密鍵", "別サーバーへ SFTP する場合の秘密鍵です。", 4),
 					pw("sftp-passphrase", "SFTP 秘密鍵のパスフレーズ", "SFTP の秘密鍵のパスフレーズです。"),
+					area("sftp-public-key", "SFTP の公開鍵", "証明書ベース認証で使う Base64 の公開鍵です。", 3),
 					num("sftp-timeout", "SFTP のタイムアウト (秒)", "SFTP 接続のタイムアウトです。", ""),
 					num("sftp-server-alive-interval", "SFTP の KeepAlive 間隔 (秒)", "SFTP 接続の keepalive 間隔です。", ""),
 				},
