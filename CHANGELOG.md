@@ -3,6 +3,25 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.0.1] - 2026-12-05
+
+既定のポートを、開発用ツールと衝突しにくい番号に変更しました。
+
+### 変更
+
+- 既定ポート
+  - 管理コンソール: 18080 から 38180 へ
+  - Guacamole (Tomcat HTTP): 8080 から 38080 へ
+  - Tomcat 停止用: 8005 から 38005 へ
+  - ホスト側 guacd: 4822 から 34822 へ (ゲスト内の guacd は 4822 のまま)
+- 上記に合わせて、インストーラ、ポータブル版、設定ファイルの雛形、点検スクリプト、
+  README、Wiki を更新
+- GitHub Actions による自動ビルド (`.github/workflows/build.yml`) を追加
+
+### 配布物
+
+- すべての実行ファイルと配布アーカイブを新しい既定ポートで再ビルド
+
 ## [1.0.0] - 2026-12-05
 
 初回リリース。
@@ -18,7 +37,7 @@
 - 通知領域版 `guacwin-tray.exe` (Win32 API を直接使用、追加ランタイム不要)
 - guacd アプライアンス
   - Alpine netboot のカーネルと initramfs を取得し、`/init` を追記して組み立て
-  - QEMU のユーザーモードネットワークで `127.0.0.1:4822` をゲストの guacd に転送
+  - QEMU のユーザーモードネットワークで `127.0.0.1:34822` をゲストの guacd に転送
   - WHPX が使えれば使用、無ければ TCG に自動フォールバック
   - `vm/build-guacd-image.sh --offline` で guacd 同梱版 (オフライン起動) を作成
 - 管理コンソールの UI
@@ -51,3 +70,4 @@
 - WSUS や法人プロキシ環境では、初回の実行環境取得に追加設定が必要な場合があります
 
 [1.0.0]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.0
+[1.0.1]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.1

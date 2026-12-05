@@ -99,7 +99,7 @@ func ServerXML(cfg *config.Config) string {
 	if bind == "" {
 		bind = "127.0.0.1"
 	}
-	redirectPort := cfg.Tomcat.Port + 363 // 8080 -> 8443 by default
+	redirectPort := cfg.Tomcat.Port + 363 // 38080 -> 38443 by default
 	var b strings.Builder
 	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
 <!-- GuacWin が自動生成します。手で編集しても次回起動時に上書きされます。 -->

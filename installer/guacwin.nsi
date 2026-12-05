@@ -144,7 +144,7 @@ SectionEnd
 Section "Windows ファイアウォール規則を追加 (LAN 公開時)" SEC_FIREWALL
   DetailPrint "Windows ファイアウォールの規則を追加しています"
   ExecWait 'netsh advfirewall firewall delete rule name="GuacWin (Guacamole HTTP)"' $0
-  ExecWait 'netsh advfirewall firewall add rule name="GuacWin (Guacamole HTTP)" dir=in action=allow protocol=TCP localport=8080 profile=private' $0
+  ExecWait 'netsh advfirewall firewall add rule name="GuacWin (Guacamole HTTP)" dir=in action=allow protocol=TCP localport=38080 profile=private' $0
   ${If} $0 != 0
     DetailPrint "ファイアウォール規則の追加に失敗しました (終了コード $0)"
   ${EndIf}
@@ -217,7 +217,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "GuacWin の実行ファイル、アイコン、ドキュメントを Program Files に配置します。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "スタートメニューに GuacWin のショートカットを作成します。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "デスクトップに GuacWin のショートカットを作成します。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FIREWALL} "Tomcat のポート 8080 をプライベートネットワークに開放します。LAN の他の端末から Guacamole を使う場合のみ必要です。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FIREWALL} "Tomcat のポート 38080 をプライベートネットワークに開放します。LAN の他の端末から Guacamole を使う場合のみ必要です。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Windows のサービスとして登録し、ログオンしていなくても動作するようにします。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "ログオン時に通知領域へ常駐します。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END

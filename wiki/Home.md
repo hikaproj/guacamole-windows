@@ -21,13 +21,13 @@ WSL も Docker も使わず、公式の `guacamole.war` を Windows ネイティ
 ```
 ブラウザ --> Tomcat (java.exe) --> guacd (QEMU ゲスト) --> RDP/VNC/SSH の接続先
             guacamole.war          Alpine Linux 3.25
-            127.0.0.1:8080         127.0.0.1:4822
+            127.0.0.1:38080        127.0.0.1:34822
 ```
 
-1. `guacwin.exe` が管理コンソール (`http://127.0.0.1:18080/`) を開きます。
+1. `guacwin.exe` が管理コンソール (`http://127.0.0.1:38180/`) を開きます。
 2. 「起動」を押すと、QEMU が Alpine の RAM ディスクを起動して `guacd` を待ち受けます。
 3. 続いて Tomcat が `guacamole.war` を展開し、`guacd` に接続します。
-4. ブラウザで `http://127.0.0.1:8080/guacamole/` を開くと、接続の一覧が表示されます。
+4. ブラウザで `http://127.0.0.1:38080/guacamole/` を開くと、接続の一覧が表示されます。
 
 ## 動作環境
 

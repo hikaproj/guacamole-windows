@@ -167,37 +167,7 @@ PY
 fi
 
 log "絵文字の検査"
-if python3 - "$ROOT" <<'PY'
-import os, sys, unicodedata
-root = sys.argv[1]
-bad = []
-for base, dirs, files in os.walk(root):
-    dirs[:] = [d for d in dirs if d not in {".git", "runtime", "data", "dist", ".build-tools"}]
-    for name in files:
-        if not name.endswith((".md", ".go", ".ps1", ".sh", ".py", ".nsi", ".html", ".css", ".js",
-                              ".json", ".xml", ".properties", ".bat", ".cmd", ".txt", ".svg", ".mod")):
-            continue
-        path = os.path.join(base, name)
-        try:
-            text = open(path, encoding="utf-8").read()
-        except UnicodeDecodeError:
-            continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            for ch in line:
-                cp = ord(ch)
-                if cp in (0xFE0F, 0x200D):
-                    continue
-                if (0x1F300 <= cp <= 0x1FAFF or 0x1F000 <= cp <= 0x1F2FF or
-                        0x2600 <= cp <= 0x27BF or 0x2B00 <= cp <= 0x2BFF or
-                        0x1F1E6 <= cp <= 0x1F1FF or cp in (0x203C, 0x2049, 0x2122, 0x2139)):
-                    bad.append("%s:%d: U+%04X %s" % (os.path.relpath(path, root), lineno, cp, ch))
-if bad:
-    print("\n".join(bad[:40]))
-    print("絵文字が %d 件見つかりました" % len(bad))
-    sys.exit(1)
-print("    絵文字は見つかりませんでした")
-PY
-then :; else die "絵文字が含まれています"; fi
+python3 scripts/check-emoji.py "$ROOT" || die "絵文字が含まれています"
 
 rm -rf "$PAYLOAD"
 

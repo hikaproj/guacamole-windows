@@ -7,10 +7,10 @@ flowchart LR
     subgraph PC["Windows PC"]
         B["ブラウザ<br/>Edge / Chrome / Firefox"]
         subgraph GW["guacwin.exe"]
-            W["管理コンソール<br/>127.0.0.1:18080"]
+            W["管理コンソール<br/>127.0.0.1:38180"]
             S["スーパーバイザ<br/>(起動・停止・監視)"]
         end
-        T["Tomcat 9<br/>java.exe<br/>127.0.0.1:8080"]
+        T["Tomcat 9<br/>java.exe<br/>127.0.0.1:38080"]
         Q["QEMU<br/>qemu-system-x86_64.exe"]
         subgraph VM["Alpine Linux 3.25 (RAM ディスク)"]
             G["guacd 1.6.0<br/>0.0.0.0:4822"]
@@ -25,8 +25,8 @@ flowchart LR
     S -->|起動・停止| T
     S -->|起動・停止| Q
     T --> D
-    T -->|guacd プロトコル<br/>127.0.0.1:4822| Q
-    Q -.->|hostfwd tcp:127.0.0.1:4822-:4822| G
+    T -->|guacd プロトコル<br/>127.0.0.1:34822| Q
+    Q -.->|hostfwd tcp:127.0.0.1:34822-:4822| G
     G -->|RDP 3389 / VNC 5900 / SSH 22| R
 ```
 
@@ -34,10 +34,10 @@ flowchart LR
 
 | プロセス | 実行ファイル | 待ち受け | 備考 |
 | --- | --- | --- | --- |
-| 管理コンソール | `guacwin.exe` | `127.0.0.1:18080` | ループバックのみ。Host 検証 + トークン |
-| Tomcat | `runtime\jre\bin\java.exe` | `127.0.0.1:8080` | 設定で `0.0.0.0` に変更可能 |
-| guacd | QEMU ゲスト | ホスト `127.0.0.1:4822` | ゲスト内は `0.0.0.0:4822` |
-| Tomcat 停止用 | (同一 JVM) | `127.0.0.1:8005` | `SHUTDOWN` コマンドのみ |
+| 管理コンソール | `guacwin.exe` | `127.0.0.1:38180` | ループバックのみ。Host 検証 + トークン |
+| Tomcat | `runtime\jre\bin\java.exe` | `127.0.0.1:38080` | 設定で `0.0.0.0` に変更可能 |
+| guacd | QEMU ゲスト | ホスト `127.0.0.1:34822` | ゲスト内は `0.0.0.0:4822` |
+| Tomcat 停止用 | (同一 JVM) | `127.0.0.1:38005` | `SHUTDOWN` コマンドのみ |
 
 ポートは `config\guacwin.json` で変更できます。重複するポート番号は保存時に拒否されます。
 
@@ -47,9 +47,9 @@ flowchart LR
 2. QEMU を起動し、シリアルコンソールを管理コンソールのログに流す。
 3. ゲストの `/init` が virtio-net を読み込み、`10.0.2.15/24` を設定する。
 4. `guacd` が同梱されていなければ、Alpine のリポジトリから `guacamole-server` を導入する。
-5. ホストが `127.0.0.1:4822` の待ち受けを確認する (最大 300 秒)。
+5. ホストが `127.0.0.1:34822` の待ち受けを確認する (最大 300 秒)。
 6. Tomcat の `CATALINA_BASE` を用意し、`guacamole.war` をデプロイして java を起動する。
-7. `http://127.0.0.1:8080/guacamole/` が応答するまで待つ (最大 240 秒)。
+7. `http://127.0.0.1:38080/guacamole/` が応答するまで待つ (最大 240 秒)。
 8. 状態を「稼働中」に更新する。
 
 停止は逆順です。Tomcat には停止ポートへ `SHUTDOWN` を送ってから待ち、

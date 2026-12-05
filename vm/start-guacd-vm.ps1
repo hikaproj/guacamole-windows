@@ -18,7 +18,7 @@
     auto / whpx / tcg。既定は auto (WHPX が使えれば使い、無ければ TCG)。
 
 .PARAMETER Port
-   ホスト側の guacd ポート。既定は 4822 です。
+   ホスト側の guacd ポート。既定は 34822 です。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File vm\start-guacd-vm.ps1 -Accel tcg
@@ -30,7 +30,7 @@ param(
     [int]$CPUs = 2,
     [ValidateSet("auto", "whpx", "tcg")]
     [string]$Accel = "auto",
-    [int]$Port = 4822
+    [int]$Port = 34822
 )
 
 $ErrorActionPreference = "Stop"

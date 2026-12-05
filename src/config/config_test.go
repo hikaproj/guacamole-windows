@@ -23,6 +23,41 @@ func TestDefaultValues(t *testing.T) {
 	}
 }
 
+func TestDefaultPortsAreUncommon(t *testing.T) {
+	got := map[string]int{
+		"console":  DefaultConsolePort,
+		"tomcat":   DefaultGuacPort,
+		"shutdown": DefaultShutdownPort,
+		"guacd":    DefaultGuacdPort,
+	}
+	want := map[string]int{
+		"console":  38180,
+		"tomcat":   38080,
+		"shutdown": 38005,
+		"guacd":    34822,
+	}
+	common := map[int]string{8080: "HTTP alternate", 8005: "Tomcat shutdown", 4822: "guacd", 18080: "development"}
+	seen := map[int]string{}
+	for name, p := range got {
+		if p != want[name] {
+			t.Fatalf("%s default = %d, want %d", name, p, want[name])
+		}
+		if p >= 49152 {
+			t.Fatalf("%s default %d is in the Windows ephemeral range", name, p)
+		}
+		if why, bad := common[p]; bad {
+			t.Fatalf("%s default %d is a common port (%s)", name, p, why)
+		}
+		if other, dup := seen[p]; dup {
+			t.Fatalf("%s and %s share the default port %d", other, name, p)
+		}
+		seen[p] = name
+	}
+	if GuacdGuestPort != 4822 {
+		t.Fatalf("guacd guest port = %d, want 4822", GuacdGuestPort)
+	}
+}
+
 func TestAbsResolvesRelativePaths(t *testing.T) {
 	c := Default("/opt/guacwin")
 	got := c.Abs(filepath.Join("runtime", "tomcat"))
@@ -108,7 +143,7 @@ func TestDefaultRootOutsidePortable(t *testing.T) {
 
 func TestGuacamoleURL(t *testing.T) {
 	c := Default("/tmp/x")
-	if got := c.GuacamoleURL(); got != "http://127.0.0.1:8080/guacamole/" {
+	if got := c.GuacamoleURL(); got != "http://127.0.0.1:38080/guacamole/" {
 		t.Fatalf("GuacamoleURL = %q", got)
 	}
 	c.Guac.ContextPath = "/guac/"

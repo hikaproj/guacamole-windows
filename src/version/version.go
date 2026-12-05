@@ -3,9 +3,9 @@ package version
 
 // These values can be replaced at link time:
 //
-//	go build -ldflags "-X guacwin/src/version.Version=1.0.0 -X guacwin/src/version.Commit=abc1234"
+//	go build -ldflags "-X guacwin/src/version.Version=1.0.1 -X guacwin/src/version.Commit=abc1234"
 var (
-	Version = "1.0.0"
+	Version = "1.0.1"
 	Commit  = "unknown"
 	Build   = "source"
 )

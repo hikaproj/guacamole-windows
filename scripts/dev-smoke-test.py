@@ -104,7 +104,7 @@ def main() -> int:
         status, body = get(base + "/api/status")
         status_obj = json.loads(body)
         check("GET /api/status", status == 200 and status_obj["state"] == "stopped", status_obj["state"])
-        check("既定ポートの JSON", status_obj["guacamoleUrl"].endswith(":8080/guacamole/"), status_obj["guacamoleUrl"])
+        check("既定ポートの JSON", status_obj["guacamoleUrl"].endswith(":38080/guacamole/"), status_obj["guacamoleUrl"])
 
         pages = {
             "/": ["ダッシュボード", "guacd (QEMU アプライアンス)", "実行環境の準備"],
@@ -147,7 +147,7 @@ def main() -> int:
         # Settings round trip
         status, _, headers = post(
             base + "/settings/save",
-            {"token": token, "tomcatPort": "8090", "shutdownPort": "8095", "guacdPort": "4823",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
              "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
              "bindAddr": "127.0.0.1", "offlineGuacd": "on"},
         )
@@ -155,13 +155,13 @@ def main() -> int:
         with open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8") as fh:
             cfg = json.load(fh)
         check("設定が JSON に反映される",
-              cfg["tomcat"]["port"] == 8090 and cfg["vm"]["guacdPort"] == 4823 and cfg["vm"]["accel"] == "tcg")
+              cfg["tomcat"]["port"] == 38090 and cfg["vm"]["guacdPort"] == 34823 and cfg["vm"]["accel"] == "tcg")
 
         # Duplicate ports must be rejected
         before = open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8").read()
         status, _, _ = post(
             base + "/settings/save",
-            {"token": token, "tomcatPort": "8090", "shutdownPort": "8090", "guacdPort": "4823",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38090", "guacdPort": "34823",
              "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg", "bindAddr": "127.0.0.1"},
         )
         after = open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8").read()

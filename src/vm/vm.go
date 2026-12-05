@@ -9,10 +9,11 @@
 //	+ a small overlay: /init (guacd-init.sh), /sbin/apk.static and the apk
 //	  repository list
 //
-// QEMU boots it with a user-mode network that forwards 127.0.0.1:4822 to the
-// guest's guacd. Nothing is written to the Windows registry, no driver is
-// installed, no Hyper-V feature has to be enabled (WHPX is used only if it is
-// already available, otherwise QEMU falls back to TCG).
+// QEMU boots it with a user-mode network that forwards the host's guacd port
+// (34822 by default) to the guest's guacd on 4822. Nothing is written to the
+// Windows registry, no driver is installed, no Hyper-V feature has to be enabled
+// (WHPX is used only if it is already available, otherwise QEMU falls back to
+// TCG).
 package vm
 
 import (
@@ -315,7 +316,7 @@ func Args(cfg *config.Config, accel string) []string {
 		"-kernel", cfg.Abs(cfg.VM.KernelPath),
 		"-initrd", cfg.Abs(cfg.VM.InitrdPath),
 		"-append", "console=ttyS0,115200 quiet loglevel=4",
-		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:4822", cfg.VM.GuacdPort),
+		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:%d", cfg.VM.GuacdPort, config.GuacdGuestPort),
 		"-device", "virtio-net-pci,netdev=net0,romfile=",
 		"-serial", "stdio",
 	}

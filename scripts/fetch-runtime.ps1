@@ -387,7 +387,7 @@ Write-Host ""
 Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 if ($script:Failures -eq 0) {
     Write-Host "  完了しました。'guacwin console' で管理コンソールを起動してください。" -ForegroundColor Green
-    Write-Host "  管理コンソール: http://127.0.0.1:18080/"
+    Write-Host "  管理コンソール: http://127.0.0.1:38180/"
     exit 0
 }
 Write-Host "  $($script:Failures) 件の項目で失敗しました。上記のメッセージを確認してください。" -ForegroundColor Red

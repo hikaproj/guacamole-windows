@@ -21,11 +21,11 @@ WSL、Docker、Hyper-V の機能追加は不要です。
    | GuacWin 本体 | 必須 | 実行ファイルとドキュメントを Program Files に配置 |
    | スタートメニューのショートカット | 選択 | 管理コンソール・トレイ・README |
    | デスクトップにショートカット | 任意 | |
-   | Windows ファイアウォール規則 | 任意 | TCP 8080 をプライベートネットワークに開放 |
+   | Windows ファイアウォール規則 | 任意 | TCP 38080 をプライベートネットワークに開放 |
    | Windows サービスとして登録 | 任意 | ログオンしていなくても動作 |
    | ログオン時に自動起動 | 任意 | 通知領域へ常駐 |
 
-3. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:18080/` が開きます。
+3. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:38180/` が開きます。
 
 配置先は `C:\Program Files\GuacWin`、データは `C:\ProgramData\GuacWin` です。
 
@@ -94,10 +94,10 @@ SHA-256 で保存する場合は「保存形式」で選べます (変更後は�
 2. ファイアウォール規則を追加します (インストーラで選択しなかった場合)。
 
    ```powershell
-   netsh advfirewall firewall add rule name="GuacWin (Guacamole HTTP)" dir=in action=allow protocol=TCP localport=8080 profile=private
+   netsh advfirewall firewall add rule name="GuacWin (Guacamole HTTP)" dir=in action=allow protocol=TCP localport=38080 profile=private
    ```
 
-3. 再起動し、他の端末から `http://<この PC の IP>:8080/guacamole/` を開きます。
+3. 再起動し、他の端末から `http://<この PC の IP>:38080/guacamole/` を開きます。
 
 インターネットに直接公開しないでください。必要ならリバースプロキシと TLS を前段に置きます。
 
@@ -109,7 +109,7 @@ sc.exe start GuacWin
 guacwin service status
 ```
 
-管理コンソールは `http://127.0.0.1:18080/` で引き続き利用できます。
+管理コンソールは `http://127.0.0.1:38180/` で引き続き利用できます。
 サービスはログオン中のユーザーに依存しないため、`%ProgramData%\GuacWin` を使います。
 
 ## 更新

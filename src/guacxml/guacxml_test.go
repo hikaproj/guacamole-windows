@@ -139,8 +139,8 @@ func TestDefaultParamsPerProtocol(t *testing.T) {
 }
 
 func TestRenderProperties(t *testing.T) {
-	out := RenderProperties(PropertiesOptions{GuacdHostname: "127.0.0.1", GuacdPort: 4822})
-	for _, needle := range []string{"guacd-hostname: 127.0.0.1", "guacd-port: 4822", "guacd-ssl: false"} {
+	out := RenderProperties(PropertiesOptions{GuacdHostname: "127.0.0.1", GuacdPort: 34822})
+	for _, needle := range []string{"guacd-hostname: 127.0.0.1", "guacd-port: 34822", "guacd-ssl: false"} {
 		if !strings.Contains(out, needle) {
 			t.Fatalf("missing %q in:\n%s", needle, out)
 		}
@@ -149,7 +149,7 @@ func TestRenderProperties(t *testing.T) {
 
 func TestWritePropertiesIsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "guacamole.properties")
-	opts := PropertiesOptions{GuacdPort: 4822}
+	opts := PropertiesOptions{GuacdPort: 34822}
 	changed, err := WriteProperties(path, opts)
 	if err != nil || !changed {
 		t.Fatalf("first write: changed=%v err=%v", changed, err)

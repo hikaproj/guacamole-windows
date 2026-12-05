@@ -47,8 +47,8 @@ function Open-Url {
     Start-Process $Url | Out-Null
 }
 
-$consoleUrl = "http://127.0.0.1:18080/"
-$guacUrl = "http://127.0.0.1:8080/guacamole/"
+$consoleUrl = "http://127.0.0.1:38180/"
+$guacUrl = "http://127.0.0.1:38080/guacamole/"
 
 $notify = New-Object System.Windows.Forms.NotifyIcon
 $notify.Icon = $icon

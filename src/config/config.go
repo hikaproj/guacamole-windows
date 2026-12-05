@@ -18,13 +18,19 @@ import (
 	"strings"
 )
 
-// Default TCP ports. They were chosen to avoid the usual suspects (8080 is only
-// used when the user has nothing else on it) and to keep everything on loopback.
+// Default TCP ports. They stay away from the ports developers usually occupy on
+// the host (8080, 8005, 4822, 18080) and from the Windows ephemeral range
+// (49152-65535), while keeping every listener on loopback.
 const (
-	DefaultConsolePort  = 18080
-	DefaultGuacPort     = 8080
-	DefaultShutdownPort = 8005
-	DefaultGuacdPort    = 4822
+	DefaultConsolePort  = 38180
+	DefaultGuacPort     = 38080
+	DefaultShutdownPort = 38005
+	DefaultGuacdPort    = 34822
+
+	// GuacdGuestPort is the port guacd listens on inside the Alpine appliance.
+	// QEMU forwards the host's DefaultGuacdPort to this guest port, so the host
+	// and guest numbers are intentionally different.
+	GuacdGuestPort = 4822
 )
 
 // VMConfig describes the portable QEMU appliance that runs guacd.

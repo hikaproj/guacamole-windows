@@ -215,9 +215,9 @@ Write-Ok "「アプリと機能」に登録しました"
 # 4. Firewall
 # ---------------------------------------------------------------------------
 if (-not $NoFirewall) {
-    Write-Step "Windows ファイアウォール規則を追加しています (TCP 8080 / プライベート)"
+    Write-Step "Windows ファイアウォール規則を追加しています (TCP 38080 / プライベート)"
     & netsh advfirewall firewall delete rule name="GuacWin (Guacamole HTTP)" | Out-Null
-    & netsh advfirewall firewall add rule name="GuacWin (Guacamole HTTP)" dir=in action=allow protocol=TCP localport=8080 profile=private | Out-Null
+    & netsh advfirewall firewall add rule name="GuacWin (Guacamole HTTP)" dir=in action=allow protocol=TCP localport=38080 profile=private | Out-Null
     if ($LASTEXITCODE -eq 0) {
         Write-Ok "規則を追加しました"
     }
@@ -260,6 +260,6 @@ if ($answer -eq "" -or $answer -match "^[yY]") {
 Write-Host ""
 Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host "  インストールが完了しました。" -ForegroundColor Green
-Write-Host "  管理コンソール: http://127.0.0.1:18080/"
+Write-Host "  管理コンソール: http://127.0.0.1:38180/"
 Write-Host "  起動: `"$Root\guacwin.exe`" console"
 exit 0

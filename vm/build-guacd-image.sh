@@ -12,7 +12,7 @@
 #   runtime/vm/vmlinuz-virt
 #   runtime/vm/guacd-initramfs.cpio.gz
 #
-# QEMU boots it with 127.0.0.1:4822 forwarded to the guest's guacd. The normal
+# QEMU boots it with 127.0.0.1:34822 forwarded to the guest's guacd. The normal
 # image installs guacamole-server from the official Alpine repository at boot
 # (about 30 seconds, needs internet). The --offline image already contains guacd,
 # starts in a couple of seconds and works without network access.

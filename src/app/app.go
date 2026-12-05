@@ -58,7 +58,7 @@ const usage = `GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 共通オプション:
   --root DIR        インストール先フォルダーを明示します
-  --port N          管理コンソールのポート (既定 18080)
+  --port N          管理コンソールのポート (既定 38180)
   --no-browser      ブラウザを自動で開きません
   --no-autostart    コンソール起動時にスタックを自動起動しません
   --json            機械可読な出力 (status)

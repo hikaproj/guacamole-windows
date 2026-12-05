@@ -50,9 +50,9 @@ Report (Test-Path (Join-Path $Root "guacwin.exe")) "guacwin.exe" (Join-Path $Roo
 Report (Test-Path (Join-Path $Root "guacwin-tray.exe")) "guacwin-tray.exe" (Join-Path $Root "guacwin-tray.exe")
 
 $configPath = Join-Path $Root "config\guacwin.json"
-$consolePort = 18080
-$tomcatPort = 8080
-$guacdPort = 4822
+$consolePort = 38180
+$tomcatPort = 38080
+$guacdPort = 34822
 if (Test-Path $configPath) {
     Report $true "設定ファイル" $configPath
     try {

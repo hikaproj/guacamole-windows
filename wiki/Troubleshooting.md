@@ -70,7 +70,7 @@ Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
 
 | 確認 | 対処 |
 | --- | --- |
-| ポート 8080 の競合 | `netstat -ano | findstr :8080` で確認し、設定画面でポートを変える |
+| ポート 38080 の競合 | `netstat -ano | findstr :38080` で確認し、設定画面でポートを変える |
 | ヒープ不足 | 設定のヒープサイズを 512〜1024 MB に調整 |
 | `Tomcat が見つかりません` | `runtime\tomcat\bin\bootstrap.jar` の有無。`fetch-runtime.ps1 -SkipJava -SkipQemu` で再取得 |
 | java が即終了 | ログに `Error occurred during initialization of VM` が出ていないか。32 bit の JRE を混在させていないか |
@@ -78,7 +78,7 @@ Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
 ### Guacamole の画面が真っ白 / 接続が切れる
 
 - ブラウザの開発者ツール (F12) の Console と Network を確認します。
-- WebSocket (`ws://127.0.0.1:8080/guacamole/websocket-tunnel`) が失敗している場合、
+- WebSocket (`ws://127.0.0.1:38080/guacamole/websocket-tunnel`) が失敗している場合、
   プロキシやセキュリティソフトが WebSocket を遮断しています。`127.0.0.1` を除外してください。
 - リバースプロキシ経由の場合は `Upgrade` と `Connection` ヘッダーの転送が必要です。
 
@@ -105,7 +105,7 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch-runtime.ps1 -SkipJava -Sk
 
 ### 管理コンソールにアクセスできない
 
-- URL は `http://127.0.0.1:18080/` です。`https` ではありません。
+- URL は `http://127.0.0.1:38180/` です。`https` ではありません。
 - `--port` で変更した場合はそのポートを使ってください。
 - `127.0.0.1` 以外のアドレスでは応答しません (Host 検証で 403 になります)。
 - 「別の起動・停止処理を実行中です」と出る場合は数秒待ってから操作してください。
@@ -120,9 +120,9 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch-runtime.ps1 -SkipJava -Sk
 ### ポートが既に使われている
 
 ```powershell
-netstat -ano | findstr :18080
-netstat -ano | findstr :8080
-netstat -ano | findstr :4822
+netstat -ano | findstr :38180
+netstat -ano | findstr :38080
+netstat -ano | findstr :34822
 ```
 
 設定画面で別のポートに変更するか、競合しているプロセスを停止してください。

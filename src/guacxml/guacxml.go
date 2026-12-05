@@ -411,7 +411,7 @@ func RenderProperties(o PropertiesOptions) string {
 		o.GuacdHostname = "127.0.0.1"
 	}
 	if o.GuacdPort == 0 {
-		o.GuacdPort = 4822
+		o.GuacdPort = 34822
 	}
 	var b strings.Builder
 	b.WriteString("# guacamole.properties - GuacWin が自動生成します\n")
@@ -419,7 +419,7 @@ func RenderProperties(o PropertiesOptions) string {
 	b.WriteString("#\n")
 	b.WriteString("# guacd (Guacamole プロキシデーモン) の接続先。\n")
 	b.WriteString("# 標準では GuacWin が起動した QEMU アプライアンス内部の guacd に\n")
-	b.WriteString("# 127.0.0.1:4822 でポートフォワードされます。\n")
+	b.WriteString("# 127.0.0.1:34822 でポートフォワードされます。\n")
 	fmt.Fprintf(&b, "guacd-hostname: %s\n", o.GuacdHostname)
 	fmt.Fprintf(&b, "guacd-port: %d\n", o.GuacdPort)
 	fmt.Fprintf(&b, "guacd-ssl: %t\n", o.GuacdSSL)

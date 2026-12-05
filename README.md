@@ -6,7 +6,7 @@ Windows 上で [Apache Guacamole](https://guacamole.apache.org/) をそのまま
 
 - 公式配布物のみを使用 (Guacamole 1.6.0 / Tomcat 9 / Temurin JRE 21 / Alpine 3.25 / QEMU)
 - 管理者権限・レジストリ不要のポータブル版と、スタートメニュー・アンインストーラ付きのインストーラ版
-- ブラウザで使う管理コンソール (127.0.0.1:18080) で起動・停止・接続編集・ログ閲覧
+- ブラウザで使う管理コンソール (127.0.0.1:38180) で起動・停止・接続編集・ログ閲覧
 - UI・ドキュメント・コード中に絵文字を一切使わない (アイコンは自作 SVG と `.ico`)
 
 > このリポジトリについて
@@ -18,17 +18,17 @@ Windows 上で [Apache Guacamole](https://guacamole.apache.org/) をそのまま
 ```
  ブラウザ
    |
-   |  http://127.0.0.1:8080/guacamole/
+   |  http://127.0.0.1:38080/guacamole/
    v
 +---------------------------- Windows ----------------------------+
-|  guacwin.exe (管理コンソール :18080)                            |
+|  guacwin.exe (管理コンソール :38180)                            |
 |    |                                                            |
 |    +-- java.exe  Tomcat 9  +  guacamole.war                     |
-|    |        |  guacd プロトコル (TCP 127.0.0.1:4822)            |
+|    |        |  guacd プロトコル (TCP 127.0.0.1:34822)           |
 |    |        v                                                   |
 |    +-- qemu-system-x86_64.exe  -->  Alpine Linux (RAM ディスク) |
 |             guest: guacd 1.6.0  :4822                           |
-|             hostfwd tcp:127.0.0.1:4822-:4822                    |
+|             hostfwd tcp:127.0.0.1:34822-:4822                   |
 +-----------------------------------------------------------------+
                     |  RDP / VNC / SSH
                     v
@@ -71,7 +71,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 1. `GuacWin-Setup.exe` を実行します (管理者権限)。
    `installer\Install.cmd` から PowerShell 版インストーラを使うこともできます。
 2. セットアップ完了時に「管理コンソールを起動する」を選ぶと
-   `http://127.0.0.1:18080/` が開きます。
+   `http://127.0.0.1:38180/` が開きます。
 3. ダッシュボードの「実行環境の準備」に従い、PowerShell で次を実行します。
 
    ```powershell
@@ -148,7 +148,7 @@ guacwin version              バージョン表示
 ## セキュリティ
 
 - 管理コンソールは `127.0.0.1` でのみ待ち受け、Host ヘッダー検証とリクエストトークンで保護します。
-- guacd はホストの `127.0.0.1:4822` にのみポートフォワードされます。LAN から直接は届きません。
+- guacd はホストの `127.0.0.1:34822` にのみポートフォワードされます。LAN から直接は届きません。
 - Tomcat の待ち受けは既定で `127.0.0.1` です。LAN 公開は設定画面で明示的に切り替えます。
 - `user-mapping.xml` は `data\guacamole\` に作成され、現在のユーザーだけが読めます。
 - パスワードは平文のほか SHA-256 ハッシュでも保存できます。
@@ -232,7 +232,7 @@ Windows 側の同じ場所に展開すれば起動時のダウンロードが無
 | 「実行環境が未取得です」 | `scripts\fetch-runtime.ps1` を実行したか。`guacwin doctor` で不足を確認 |
 | guacd が起動しない | ログに `guacd-appliance` の行が出ているか。QEMU のパスと `runtime\vm\` の 2 ファイルを確認 |
 | 起動が遅い (1〜2 分) | netinstall 版は初回に Alpine のリポジトリから guacamole-server を取得します。オフライン版なら数秒です |
-| Tomcat が起動しない | ポート 8080 の競合、`runtime\jre\bin\java.exe` の有無、ヒープサイズ |
+| Tomcat が起動しない | ポート 38080 の競合、`runtime\jre\bin\java.exe` の有無、ヒープサイズ |
 | 画面が真っ白 | ブラウザの開発者ツールで WebSocket を確認。プロキシが WebSocket を遮断していないか |
 | RDP で証明書エラー | 接続の追加パラメータに `ignore-cert=true` |
 | 他の PC から使えない | 設定で待ち受けを `0.0.0.0` にし、ファイアウォール規則を追加 |

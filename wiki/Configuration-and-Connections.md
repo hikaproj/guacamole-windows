@@ -15,7 +15,7 @@
   "runtimeDir": "runtime",
   "logDir": "data/logs",
   "consoleAddr": "127.0.0.1",
-  "consolePort": 18080,
+  "consolePort": 38180,
   "openBrowser": true,
   "autoStart": true,
   "vm": {
@@ -25,7 +25,7 @@
     "initrdPath": "runtime/vm/guacd-initramfs.cpio.gz",
     "memoryMB": 512,
     "cpus": 2,
-    "guacdPort": 4822,
+    "guacdPort": 34822,
     "accel": "auto",
     "offlineGuacd": false,
     "extraArgs": []
@@ -33,14 +33,14 @@
   "tomcat": {
     "home": "runtime/tomcat",
     "javaExe": "runtime/jre/bin/java.exe",
-    "port": 8080,
-    "shutdownPort": 8005,
+    "port": 38080,
+    "shutdownPort": 38005,
     "heapMB": 768,
     "warPath": "runtime/tomcat/webapps/guacamole.war",
     "bindAddr": "127.0.0.1"
   },
   "guac": {
-    "port": 8080,
+    "port": 38080,
     "contextPath": "guacamole",
     "homeDir": "data/guacamole",
     "hostname": "127.0.0.1",
@@ -53,15 +53,15 @@
 
 | キー | 既定 | 説明 |
 | --- | --- | --- |
-| `consolePort` | 18080 | 管理コンソールのポート (127.0.0.1 のみ) |
+| `consolePort` | 38180 | 管理コンソールのポート (127.0.0.1 のみ) |
 | `autoStart` | true | コンソール起動時にスタックも起動する |
 | `openBrowser` | true | 起動時にブラウザを開く |
-| `tomcat.port` | 8080 | Guacamole の URL のポート |
+| `tomcat.port` | 38080 | Guacamole の URL のポート |
 | `tomcat.bindAddr` | 127.0.0.1 | `0.0.0.0` にすると LAN に公開 |
 | `tomcat.heapMB` | 768 | java の最大ヒープ |
 | `vm.memoryMB` | 512 | guacd ゲストのメモリ |
 | `vm.cpus` | 2 | ゲストの vCPU 数 |
-| `vm.guacdPort` | 4822 | ホスト側 guacd ポート |
+| `vm.guacdPort` | 34822 | ホスト側 guacd ポート |
 | `vm.accel` | auto | `auto` / `whpx` / `tcg` |
 | `vm.offlineGuacd` | false | initramfs に guacd を同梱した場合に true |
 | `vm.enabled` | false で外部 guacd | 既存の guacd に接続する場合 |
@@ -160,7 +160,7 @@ create-recording-path: true
 別のマシンで guacd を動かしている場合は、VM を無効にできます。
 
 ```json
-"vm": { "enabled": false, "guacdPort": 4822 }
+"vm": { "enabled": false, "guacdPort": 34822 }
 ```
 
 `guacamole.properties` の `guacd-hostname` は `127.0.0.1` 固定で生成されるため、
