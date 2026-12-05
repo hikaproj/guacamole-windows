@@ -25,6 +25,10 @@ Windows 実機で見つかった起動障害の修正、インストールの自
 - QEMU 起動引数
   - `-vga none` を常に付与し、VGA BIOS を不要にした
   - `-L <ファームウェアのフォルダー>` を自動で付与
+- guacd アプライアンス
+  - `/init` が busybox のアプレットリンク (`mkdir` `mount` `ip` `modprobe` など) を
+    作成せず、virtio-net の設定に失敗して guacd が起動しない問題を修正
+  - オフライン版 initramfs を再作成
 - インストーラ
   - インストール中に `fetch-runtime.ps1 -Root "$INSTDIR"` を自動実行
     (`/SKIP_RUNTIME` で省略可能)

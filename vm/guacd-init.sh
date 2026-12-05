@@ -18,6 +18,13 @@
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
 export PATH
 
+# Alpine's own initramfs /init normally runs this; GuacWin replaces /init, so
+# create the busybox applet symlinks (mkdir, mount, ip, modprobe, ...) first.
+# Without it the appliance cannot configure virtio-net and guacd never starts.
+if [ -x /bin/busybox ]; then
+    /bin/busybox --install -s 2>/dev/null || true
+fi
+
 ALPINE_BRANCH="${GUACWIN_ALPINE_BRANCH:-v3.25}"
 ALPINE_MIRROR="${GUACWIN_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}"
 GUACD_PORT="${GUACWIN_GUACD_PORT:-4822}"
