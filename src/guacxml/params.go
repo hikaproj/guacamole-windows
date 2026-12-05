@@ -163,7 +163,7 @@ func rdpProtocol() Protocol {
 				Fields: []Field{
 					sel("security", "セキュリティモード", "接続の暗号化と認証方式です。通常は NLA (ネットワークレベル認証) を使います。", "nla",
 						[]Option{{Value: "", Label: "既定 (any)"}, opt("any"), opt("nla"), opt("nla-ext"), opt("tls"), opt("vmconnect"), opt("rdp")}),
-					check("ignore-cert", "サーバー証明書を無視", "検証できない証明書でも接続します。自己署名証明書の社内サーバー向けです。"),
+					Field{Name: "ignore-cert", Label: "サーバー証明書を無視", Description: "検証できない証明書でも接続します。自己署名証明書の社内サーバー向けです。", Type: "checkbox", Default: "true"},
 					check("cert-tofu", "初回の証明書を信頼 (TOFU)", "最初に見た証明書を記憶し、以降は同じ証明書だけを許可します。"),
 					txt("cert-fingerprints", "許可する証明書フィンガープリント", "カンマ区切りで「ハッシュ種別:フィンガープリント」を指定します。", ""),
 				},
@@ -200,7 +200,7 @@ func rdpProtocol() Protocol {
 			{
 				Label: "ファイル転送 / 印刷 / デバイス",
 				Fields: []Field{
-					check("enable-drive", "ドライブ転送を有効にする", "ブラウザーとリモートの間でファイルをやり取りできるようにします。"),
+					Field{Name: "enable-drive", Label: "ドライブ転送を有効にする", Description: "ブラウザーとリモートの間でファイルをやり取りできるようにします。", Type: "checkbox", Default: "true"},
 					txt("drive-name", "ドライブ名", "リモート側に表示される共有フォルダー名です。", "GuacWin"),
 					txt("drive-path", "保存先フォルダー", "guacd 側でファイルを置くフォルダーです。", ""),
 					check("create-drive-path", "保存先を自動作成", "保存先フォルダーがなければ作成します。"),
@@ -495,7 +495,7 @@ func kubernetesProtocol() Protocol {
 			{
 				Label: "SSL / 証明書",
 				Fields: []Field{
-					check("use-ssl", "SSL/TLS を使う", "API サーバーへ HTTPS で接続します。"),
+					Field{Name: "use-ssl", Label: "SSL/TLS を使う", Description: "API サーバーへ HTTPS で接続します。", Type: "checkbox", Default: "true"},
 					check("ignore-cert", "証明書を無視", "API サーバーの証明書検証を省略します。"),
 					area("ca-cert", "CA 証明書 (PEM)", "API サーバーの証明書に署名した CA の証明書です。", 4),
 					area("client-cert", "クライアント証明書 (PEM)", "クライアント認証に使う証明書です。", 4),
