@@ -12,8 +12,8 @@ Windows 上で [Apache Guacamole](https://guacamole.apache.org/) をそのまま
 > このリポジトリについて
 >
 > 本リポジトリは https://github.com/apache/guacamole-server のフォークです。
-> フォーク元のソースツリーはそのまま残し、Windows ネイティブで動かすためのランナー GuacWin の一式を追加しています。
-> フォーク元の README は `README` を参照してください。
+> フォーク元のソースコードは含まず、Windows ネイティブで動かすためのランナー GuacWin の一式のみを置いています。
+> フォーク元の履歴はこのリポジトリの履歴に残っています。
 
 ```
  ブラウザ
