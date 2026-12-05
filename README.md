@@ -250,6 +250,8 @@ Apache Guacamole、Apache Tomcat は The Apache Software Foundation のプロジ
 
 ## ドキュメント
 
+GitHub Wiki: https://github.com/hikaproj/guacamole-windows/wiki
+
 - [wiki/Home.md](wiki/Home.md) - 全体像
 - [wiki/Architecture.md](wiki/Architecture.md) - アーキテクチャ
 - [wiki/Installation-Guide.md](wiki/Installation-Guide.md) - インストール
