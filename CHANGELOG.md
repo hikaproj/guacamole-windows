@@ -3,6 +3,61 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.0.2] - 2026-12-06
+
+Windows 実機で見つかった起動障害の修正、インストールの自動化、Guacamole 設定の
+全画面編集、Monaco Editor の同梱を行いました。
+
+### 修正
+
+- `fetch-runtime.ps1`
+  - Tomcat を先に展開し、その後に `guacamole.war` を配置 (展開で消える問題を修正)
+  - QEMU に `SDL3.dll` が無い場合、libsdl-org/SDL の公式リリースから取得して配置
+  - `bios-256k.bin` `linuxboot_dma.bin` `kvmvapic.bin` を `runtime\qemu\` に用意
+  - `qemu-system-x86_64.exe --version` を実行し、終了コード 0 を確認
+  - `-Force` で QEMU を実際に入れ直すよう修正
+  - インストール先が Program Files の場合、設定とデータを
+    `%ProgramData%\GuacWin` に作成
+- カスタム インストール先と `runtime\` の解決
+  - `guacwin.exe` の隣の `runtime\` を優先し、設定とデータだけを
+    Program Files 以外に置けるようにした (空白入りパスを含む)
+  - `VM のカーネル / initramfs` の場所を `runtime\vm` に統一
+- QEMU 起動引数
+  - `-vga none` を常に付与し、VGA BIOS を不要にした
+  - `-L <ファームウェアのフォルダー>` を自動で付与
+- インストーラ
+  - インストール中に `fetch-runtime.ps1 -Root "$INSTDIR"` を自動実行
+    (`/SKIP_RUNTIME` で省略可能)
+  - 任意のインストール先に対応し、`%ProgramData%\GuacWin` に
+    ユーザーの書き込み権限を付与
+
+### 追加
+
+- 管理コンソールに「Guacamole 設定」画面を追加
+  - `guacamole.properties` の標準オプションを日本語の説明付きで編集
+  - コメント、並び順、未知のプロパティを保持
+- 接続エディタを全面刷新
+  - RDP / VNC / SSH / Telnet / Kubernetes の全パラメータをフォームで編集
+  - プロトコルを変えると項目が切り替わる
+  - 接続ごとの独自パラメータを保持
+- 「XML エディタ」画面を追加
+  - Monaco Editor 0.52.2 (XML) を同梱し、CDN なしで動作
+  - 行番号、構文強調、整形、保存前の XML 妥当性検査
+  - `GET/POST /api/user-mapping-xml`、保存時に `.bak` を作成
+- `guacwin doctor` と管理コンソールの点検項目を新しいランタイム配置に対応
+
+### 変更
+
+- 管理コンソールの CSP に Monaco 用の `worker-src` / `style-src` を追加
+- Guacamole 設定の保存時に `guacd-port` を QEMU のポートフォワードへ反映
+- 開発用スモークテストを 40 項目に拡張 (Monaco、XML API、properties を含む)
+
+### 配布物
+
+- `guacwin.exe` / `guacwin-tray.exe` / `GuacWin-Setup.exe` /
+  `GuacWin-Portable.zip` / `GuacWin-Installer.zip` /
+  `GuacWin-Full-Source.zip` / `GuacWin-Guacd-Appliance.zip` を再ビルド
+
 ## [1.0.1] - 2026-12-05
 
 既定のポートを、開発用ツールと衝突しにくい番号に変更しました。
@@ -71,3 +126,4 @@
 
 [1.0.0]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.0
 [1.0.1]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.1
+[1.0.2]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.2

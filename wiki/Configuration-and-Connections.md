@@ -71,7 +71,12 @@
 ## 接続 (user-mapping.xml)
 
 `data\guacamole\user-mapping.xml` は Guacamole 標準の XML 認証ファイルです。
-管理コンソールの「接続」画面で編集できます。
+管理コンソールの「接続」画面では、プロトコルごとの全パラメータを日本語の説明付きで
+編集できます。RDP / VNC / SSH / Telnet / Kubernetes に対応し、プロトコルを変えると
+フォームの項目が切り替わります。独自のパラメータは「その他のパラメータ」に残せます。
+
+「XML エディタ」画面では、同梱の Monaco Editor でファイル全体を直接編集できます。
+保存前に XML の妥当性を確認し、以前の内容を `user-mapping.xml.bak` に残します。
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -97,6 +102,26 @@
   管理コンソールで選べます。
 - 接続を追加・変更したら、Guacamole クライアントを再読み込みしてください
   (Tomcat の再起動は不要です)。
+
+## Guacamole 設定 (guacamole.properties)
+
+管理コンソールの「Guacamole 設定」画面で、Guacamole 1.6.0 の標準オプションを
+編集できます。
+
+| プロパティ | 説明 |
+| --- | --- |
+| `guacd-hostname` / `guacd-port` / `guacd-ssl` | guacd の接続先と暗号化 |
+| `api-session-timeout` | ログインセッションの有効期間 (分) |
+| `api-max-request-size` | HTTP リクエスト本文の上限 (バイト) |
+| `allowed-languages` | 表示できる言語の一覧 |
+| `case-sensitivity` | ユーザー名・グループ名の大文字小文字 |
+| `enable-environment-properties` | 環境変数による上書き |
+| `extension-priority` | 拡張機能の読み込み順 |
+| `log-level` | ログの詳細度 |
+| `skip-if-unavailable` | 失敗を無視する認証プロバイダー |
+
+コメント行と未知のプロパティは保存しても残ります。`guacd-port` を変更すると、
+QEMU のポートフォワードも同じ番号に合わせます。
 
 ## プロトコル別のパラメータ
 

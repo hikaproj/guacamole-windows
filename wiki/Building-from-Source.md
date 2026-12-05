@@ -80,7 +80,7 @@ go build -o /tmp/guacwin ./src/cmd/guacwin
 python3 scripts/dev-smoke-test.py --binary /tmp/guacwin
 ```
 
-25 項目 (各画面の描画、CSRF トークン、設定の保存と検証、接続の追加と削除、
+40 項目 (各画面の描画、Monaco の同梱、XML API、guacamole.properties、CSRF トークン、設定の保存と検証、接続の追加と削除、
 パスワードのハッシュ、SSE、Host 検証) を確認します。
 
 ## guacd アプライアンスのビルド

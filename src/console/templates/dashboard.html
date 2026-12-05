@@ -85,7 +85,7 @@
       {{if .Status.RuntimeReady}}{{icon "check"}}{{else}}{{icon "download"}}{{end}}
       <div>
         <strong>Tomcat / JRE / guacamole.war</strong>
-        <p class="muted small">PowerShell で <code>scripts\fetch-runtime.ps1</code> を実行すると公式配布物を取得します。</p>
+        <p class="muted small">インストーラ版はインストール時に自動で取得します。ポータブル版や <code>/SKIP_RUNTIME</code> で入れた場合は <code>scripts\fetch-runtime.ps1</code> を実行してください。</p>
       </div>
     </li>
     <li class="{{if .Status.ApplianceReady}}done{{else}}todo{{end}}">

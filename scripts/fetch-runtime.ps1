@@ -216,6 +216,107 @@ function Resolve-QemuUrl {
     }
 }
 
+function Resolve-SdlUrl {
+    try {
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/libsdl-org/SDL/releases/latest" `
+            -Headers @{ "User-Agent" = "GuacWin" } -TimeoutSec 60
+        $asset = $release.assets | Where-Object { $_.name -match "win32-x64\.zip$" } | Select-Object -First 1
+        if ($asset) { return $asset.browser_download_url }
+    }
+    catch {
+        Write-Warn2 "SDL3 の最新版を確認できませんでした: $($_.Exception.Message)"
+    }
+    return "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22-win32-x64.zip"
+}
+
+function Find-ChildFile {
+    param([string]$Dir, [string]$Name)
+    if (-not (Test-Path $Dir)) { return $null }
+    $hit = Get-ChildItem -Path $Dir -Recurse -Filter $Name -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($hit) { return $hit.FullName }
+    return $null
+}
+
+function Repair-Qemu {
+    # The official QEMU for Windows build links SDL3 dynamically even when
+    # "-display none" is used, and it expects its firmware files relative to
+    # the executable (or -L). Missing either makes qemu-system-x86_64.exe exit
+    # immediately, which looked like "guacd never answers" on a real machine.
+    param([Parameter(Mandatory = $true)][string]$TargetDir)
+
+    $exe = Join-Path $TargetDir "qemu-system-x86_64.exe"
+    if (-not (Test-Path $exe)) {
+        Write-Err "QEMU の実行ファイルが見つかりません: $exe"
+        return $false
+    }
+
+    $sdl = Join-Path $TargetDir "SDL3.dll"
+    if (-not (Test-Path $sdl)) {
+        $found = Find-ChildFile -Dir $TargetDir -Name "SDL3.dll"
+        if ($found) {
+            Copy-Item -Path $found -Destination $sdl -Force
+            Write-Ok "SDL3.dll を配置しました (同梱ファイルから): $sdl"
+        }
+        else {
+            try {
+                $sdlUrl = Resolve-SdlUrl
+                $zipName = Split-Path -Leaf $sdlUrl
+                $zipPath = Join-Path $script:CacheDir $zipName
+                Get-File -Url $sdlUrl -Destination $zipPath -AllowSmall | Out-Null
+                $staging = Join-Path $script:Runtime "sdl3-staging"
+                Expand-ZipArchive -ZipPath $zipPath -Destination $staging
+                $found = Find-ChildFile -Dir $staging -Name "SDL3.dll"
+                if (-not $found) { throw "SDL3.dll がアーカイブ内に見つかりません: $zipName" }
+                Copy-Item -Path $found -Destination $sdl -Force
+                Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+                Write-Ok "SDL3.dll を取得して配置しました: $sdl"
+            }
+            catch {
+                Write-Err "SDL3.dll を用意できませんでした: $($_.Exception.Message)"
+                return $false
+            }
+        }
+    }
+    else {
+        Write-Ok "SDL3.dll は配置済みです"
+    }
+
+    $firmware = @("bios-256k.bin", "linuxboot_dma.bin", "kvmvapic.bin")
+    foreach ($name in $firmware) {
+        $dest = Join-Path $TargetDir $name
+        if (Test-Path $dest) { continue }
+        $found = Find-ChildFile -Dir $TargetDir -Name $name
+        if ($found) {
+            Copy-Item -Path $found -Destination $dest -Force
+            Write-Ok "ファームウェアを配置しました: $name"
+            continue
+        }
+        $url = "https://gitlab.com/qemu-project/qemu/-/raw/master/pc-bios/$name"
+        try {
+            Get-File -Url $url -Destination $dest -AllowSmall | Out-Null
+            Write-Ok "ファームウェアを取得しました: $name"
+        }
+        catch {
+            Write-Err "ファームウェア $name を取得できませんでした: $($_.Exception.Message)"
+            return $false
+        }
+    }
+
+    try {
+        $version = (& $exe --version 2>&1 | Select-Object -First 1)
+        if ($LASTEXITCODE -ne 0) {
+            throw "終了コード $LASTEXITCODE ($version)"
+        }
+        Write-Ok "QEMU の起動を確認しました: $version"
+        return $true
+    }
+    catch {
+        Write-Err "QEMU を起動できません: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 function Install-Qemu {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
@@ -223,11 +324,21 @@ function Install-Qemu {
     )
     $fileName = Split-Path -Leaf $Url
     $cache = Join-Path $script:CacheDir $fileName
-    Get-File -Url $Url -Destination $cache -AllowSmall | Out-Null
 
-    if (Test-Path (Join-Path $TargetDir "qemu-system-x86_64.exe")) {
+    if ((Test-Path (Join-Path $TargetDir "qemu-system-x86_64.exe")) -and (-not $Force)) {
         Write-Ok "QEMU はインストール済みです: $TargetDir"
+        Repair-Qemu -TargetDir $TargetDir | Out-Null
         return
+    }
+    Get-File -Url $Url -Destination $cache -AllowSmall | Out-Null
+    if ($Force -and (Test-Path $TargetDir)) {
+        Write-Host "    既存の QEMU を削除して入れ直します: $TargetDir"
+        try {
+            Remove-Item $TargetDir -Recurse -Force
+        }
+        catch {
+            Write-Warn2 "既存の QEMU を削除できませんでした (起動中の可能性があります): $($_.Exception.Message)"
+        }
     }
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 
@@ -240,7 +351,9 @@ function Install-Qemu {
         # The official QEMU for Windows package is an NSIS installer; /S runs it
         # silently and /D selects the target folder (must be the last argument,
         # unquoted).
-        $proc = Start-Process -FilePath $cache -ArgumentList "/S", "/D=$TargetDir" -Wait -PassThru
+        # Keep /D as one unquoted tail: NSIS reads the rest of the command line
+        # as the folder, spaces and all.
+        $proc = Start-Process -FilePath $cache -ArgumentList "/S /D=$TargetDir" -Wait -PassThru
         if ($proc.ExitCode -ne 0) {
             throw "QEMU のセットアップが終了コード $($proc.ExitCode) で失敗しました"
         }
@@ -273,22 +386,7 @@ foreach ($d in @($script:Root, $script:Runtime, $script:CacheDir, $script:VMDir)
     }
 }
 
-# 1. Apache Guacamole web application
-if (-not $SkipGuacamole) {
-    Write-Step "Apache Guacamole $GuacamoleVersion (guacamole.war)"
-    $warDir = Join-Path $script:TomcatHome "webapps"
-    $warPath = Join-Path $warDir "guacamole.war"
-    $base = "https://archive.apache.org/dist/guacamole/$GuacamoleVersion/binary"
-    try {
-        Get-File -Url "$base/guacamole-$GuacamoleVersion.war" -Destination $warPath `
-            -Sha512Url "$base/guacamole-$GuacamoleVersion.war.sha512" | Out-Null
-    }
-    catch {
-        Write-Err $_.Exception.Message
-    }
-}
-
-# 2. Apache Tomcat 9
+# 1. Apache Tomcat 9 (先に展開しないと後の配置物ごと消える)
 if (-not $SkipTomcat) {
     Write-Step "Apache Tomcat (Windows x64 zip)"
     $version = Resolve-TomcatVersion $TomcatVersion
@@ -305,6 +403,21 @@ if (-not $SkipTomcat) {
         Move-SingleChild -Source $staging -Destination $script:TomcatHome
         Remove-Item $zipPath -Force
         Write-Ok "Tomcat $version を配置しました: $($script:TomcatHome)"
+    }
+    catch {
+        Write-Err $_.Exception.Message
+    }
+}
+
+# 2. Apache Guacamole web application (Tomcat 展開後に webapps へ配置)
+if (-not $SkipGuacamole) {
+    Write-Step "Apache Guacamole $GuacamoleVersion (guacamole.war)"
+    $warDir = Join-Path $script:TomcatHome "webapps"
+    $warPath = Join-Path $warDir "guacamole.war"
+    $base = "https://archive.apache.org/dist/guacamole/$GuacamoleVersion/binary"
+    try {
+        Get-File -Url "$base/guacamole-$GuacamoleVersion.war" -Destination $warPath `
+            -Sha512Url "$base/guacamole-$GuacamoleVersion.war.sha512" | Out-Null
     }
     catch {
         Write-Err $_.Exception.Message
@@ -345,6 +458,9 @@ if (-not $SkipQemu) {
         $resolved = Resolve-QemuUrl $QemuUrl
         Write-Host "    使用するビルド: $(Split-Path -Leaf $resolved)"
         Install-Qemu -Url $resolved -TargetDir $script:QemuHome
+        if (-not (Repair-Qemu -TargetDir $script:QemuHome)) {
+            Write-Err "QEMU を使える状態にできませんでした。runtime\qemu を確認してください。"
+        }
     }
     catch {
         Write-Err $_.Exception.Message
@@ -353,10 +469,25 @@ if (-not $SkipQemu) {
 
 # 5. guacd appliance (Alpine kernel + initramfs)
 $guacwin = Join-Path $script:Root "guacwin.exe"
+
+# Program Files is read-only for a normal user, so an installation there keeps
+# its writable state in ProgramData while runtime\ stays next to guacwin.exe
+# (the program rebases those paths automatically).
+$stateRoot = $script:Root
+$programFiles = [Environment]::GetFolderPath("ProgramFiles")
+$installed = Test-Path (Join-Path $script:Root ".installed")
+if ($installed -or ($programFiles -ne "" -and $stateRoot.StartsWith($programFiles, [System.StringComparison]::OrdinalIgnoreCase))) {
+    # An installed copy (marker written by the installer) always keeps its
+    # writable state in ProgramData, whatever folder it was installed into.
+    # The uninstaller asks before removing that folder.
+    $stateRoot = Join-Path ([Environment]::GetFolderPath("CommonApplicationData")) "GuacWin"
+    Write-Host "  設定とデータ: $stateRoot"
+}
+
 if (-not $SkipAppliance) {
     Write-Step "guacd アプライアンス (Alpine Linux + guacd)"
     if (Test-Path $guacwin) {
-        & $guacwin vm prepare --root $script:Root
+        & $guacwin vm prepare --root $stateRoot
         if ($LASTEXITCODE -ne 0) {
             Write-Err "guacd アプライアンスの作成に失敗しました (終了コード $LASTEXITCODE)"
         }
@@ -373,7 +504,10 @@ if (-not $SkipAppliance) {
 # 6. Guacamole の設定ファイル
 if (Test-Path $guacwin) {
     Write-Step "設定ファイルの作成"
-    & $guacwin setup --root $script:Root
+    if (-not (Test-Path $stateRoot)) {
+        New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
+    }
+    & $guacwin setup --root $stateRoot
     if ($LASTEXITCODE -ne 0) {
         Write-Err "設定ファイルの作成に失敗しました (終了コード $LASTEXITCODE)"
     }

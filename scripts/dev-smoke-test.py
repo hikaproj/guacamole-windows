@@ -108,7 +108,9 @@ def main() -> int:
 
         pages = {
             "/": ["ダッシュボード", "guacd (QEMU アプライアンス)", "実行環境の準備"],
-            "/connections": ["接続を追加", "ログイン情報"],
+            "/connections": ["接続を追加", "ログイン情報", "kubernetes"],
+            "/properties": ["guacamole.properties", "guacd-hostname", "api-session-timeout"],
+            "/xml": ["xml-editor", "user-mapping.xml", "XML の書き方"],
             "/settings": ["ネットワーク", "guacd アプライアンス", "アクセラレータ"],
             "/logs": ["ライブログ", "ログの読み方"],
             "/about": ["構成コンポーネント", "セキュリティの前提"],
@@ -125,6 +127,12 @@ def main() -> int:
         check("JavaScript が配信される", status == 200 and b"EventSource" in js, "%d bytes" % len(js))
         status, svg = get(base + "/icons/app.svg")
         check("SVG アイコンが配信される", status == 200 and b"<svg" in svg)
+        status, monaco_loader = get(base + "/static/monaco/vs/loader.js")
+        check("Monaco loader が同梱される", status == 200 and b"AMDLoader" in monaco_loader, "%d bytes" % len(monaco_loader))
+        status, monaco_main = get(base + "/static/monaco/vs/editor/editor.main.js")
+        check("Monaco 本体が同梱される", status == 200 and len(monaco_main) > 1000000, "%d bytes" % len(monaco_main))
+        status, monaco_xml = get(base + "/static/monaco/vs/basic-languages/xml/xml.js")
+        check("XML の構文定義が同梱される", status == 200 and b"xml" in monaco_xml.lower())
 
         status, body = get(base + "/")
         html = body.decode("utf-8")
@@ -171,13 +179,63 @@ def main() -> int:
         status, _, _ = post(
             base + "/connections/save",
             {"token": token, "index": "-1", "account": "guacadmin", "name": "テスト RDP",
-             "protocol": "rdp", "hostname": "10.0.0.5", "port": "3389", "username": "alice",
-             "password": "s3cret", "params": "security=nla\nignore-cert=true"},
+             "protocol": "rdp", "param.hostname": "10.0.0.5", "param.port": "3389",
+             "param.username": "alice", "param.password": "s3cret",
+             "param.security": "nla", "param.ignore-cert": "true",
+             "param.disable-copy": "true", "extra": "custom-param=hello"},
         )
         check("接続の追加で 303", status == 303, str(status))
         mapping = open(os.path.join(workdir, "data", "guacamole", "user-mapping.xml"), encoding="utf-8").read()
         check("user-mapping.xml に接続が入る", "テスト RDP" in mapping and "10.0.0.5" in mapping)
         check("user-mapping.xml は XML 宣言付き", mapping.startswith("<?xml"))
+        check("チェックボックスが true で保存される", '<param name="disable-copy">true</param>' in mapping)
+        check("独自パラメータが保持される", '<param name="custom-param">hello</param>' in mapping)
+
+        # A parameter of another protocol must not leak into the connection.
+        status, _, _ = post(
+            base + "/connections/save",
+            {"token": token, "index": "-1", "account": "guacadmin", "name": "SSH テスト",
+             "protocol": "ssh", "param.hostname": "10.0.0.6", "param.port": "2222",
+             "param.username": "bob", "param.rdp-unknown": "leak"},
+        )
+        mapping = open(os.path.join(workdir, "data", "guacamole", "user-mapping.xml"), encoding="utf-8").read()
+        check("別プロトコルの項目は保存しない", status == 303 and "rdp-unknown" not in mapping)
+
+        # guacamole.properties round trip
+        status, _, _ = post(
+            base + "/properties/save",
+            {"token": token, "prop.guacd-hostname": "127.0.0.1", "prop.guacd-port": "34823",
+             "prop.api-session-timeout": "90", "prop.log-level": "debug",
+             "prop.case-sensitivity": "enabled", "extra": "my-extension: enabled"},
+        )
+        props = open(os.path.join(workdir, "data", "guacamole", "guacamole.properties"), encoding="utf-8").read()
+        check("guacamole.properties を保存できる",
+              status == 303 and "api-session-timeout: 90" in props and "my-extension: enabled" in props)
+        check("guacd-port が JSON にも反映される",
+              json.load(open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8"))["vm"]["guacdPort"] == 34823)
+
+        # XML editor API
+        status, body = get(base + "/api/user-mapping-xml")
+        payload = json.loads(body)
+        check("XML API で user-mapping.xml を取得できる", status == 200 and payload.get("ok") and "user-mapping" in payload.get("xml", ""))
+        new_xml = ('<?xml version="1.0" encoding="UTF-8"?>\n<user-mapping>\n'
+                   '  <authorize username="guacadmin" password="plain-pass">\n'
+                   '    <connection name="K8s"><protocol>kubernetes</protocol>'
+                   '<param name="hostname">cluster.local</param><param name="pod">web-0</param></connection>\n'
+                   '  </authorize>\n</user-mapping>\n')
+        status, body, _ = post(base + "/api/user-mapping-xml", {"xml": new_xml}, token=token,
+                               content_type="application/json")
+        payload = json.loads(body)
+        saved = open(os.path.join(workdir, "data", "guacamole", "user-mapping.xml"), encoding="utf-8").read()
+        check("XML API で保存できる", status == 200 and payload.get("ok") and "cluster.local" in saved)
+        check("保存前の XML が .bak に残る",
+              os.path.exists(os.path.join(workdir, "data", "guacamole", "user-mapping.xml.bak")))
+        status, body, _ = post(base + "/api/user-mapping-xml", {"xml": "<user-mapping><authorize"}, token=token,
+                               content_type="application/json")
+        check("壊れた XML は拒否される", status == 400)
+        status, body, _ = post(base + "/api/user-mapping-xml", {"xml": "<user-mapping></user-mapping>"}, token=token,
+                               content_type="application/json")
+        check("ユーザーのない XML は拒否される", status == 400)
 
         # Password hashing
         status, _, _ = post(base + "/account/save",

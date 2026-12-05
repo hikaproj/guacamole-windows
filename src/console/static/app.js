@@ -198,3 +198,163 @@
     } catch (e) { /* ignore malformed frame */ }
   };
 })();
+
+/* ------------------------------------------------ protocol field switching */
+(function () {
+  "use strict";
+  var forms = document.querySelectorAll("form");
+  Array.prototype.forEach.call(forms, function (form) {
+    var select = form.querySelector("select.proto-select");
+    if (!select) { return; }
+    var sets = form.querySelectorAll("fieldset.proto-set");
+    function apply() {
+      var protocol = select.value;
+      Array.prototype.forEach.call(sets, function (set) {
+        var on = set.getAttribute("data-protocol") === protocol;
+        set.hidden = !on;
+        set.disabled = !on;
+      });
+    }
+    select.addEventListener("change", apply);
+    apply();
+  });
+})();
+
+/* ----------------------------------------------------------- Monaco editor */
+(function () {
+  "use strict";
+  var host = document.getElementById("xml-editor");
+  if (!host || !window.require) { return; }
+
+  var stateEl = document.getElementById("xml-state");
+  var detailEl = document.getElementById("xml-detail");
+  var saveBtn = document.getElementById("xml-save");
+  var reloadBtn = document.getElementById("xml-reload");
+  var formatBtn = document.getElementById("xml-format");
+  var dirty = false;
+
+  function setState(text, kind, detail) {
+    if (stateEl) {
+      stateEl.textContent = text;
+      stateEl.className = "pill " + (kind || "idle");
+    }
+    if (detailEl) { detailEl.textContent = detail || ""; }
+  }
+
+  window.require.config({ paths: { vs: "/static/monaco/vs" } });
+  window.MonacoEnvironment = {
+    getWorkerUrl: function () { return "/static/monaco/vs/base/worker/workerMain.js"; }
+  };
+
+  window.require(["vs/editor/editor.main"], function (monaco) {
+    var editor = monaco.editor.create(host, {
+      value: "",
+      language: "xml",
+      theme: "vs-dark",
+      automaticLayout: true,
+      fontSize: 13,
+      fontFamily: "Cascadia Mono, Consolas, Yu Gothic UI, monospace",
+      minimap: { enabled: false },
+      scrollBeyondLastLine: false,
+      tabSize: 2,
+      insertSpaces: true,
+      renderWhitespace: "selection",
+      wordWrap: "off"
+    });
+
+    function setValue(text) {
+      var model = editor.getModel();
+      if (model) { model.setValue(text); }
+      dirty = false;
+    }
+
+    function load() {
+      setState("読み込み中", "busy");
+      fetch("/api/user-mapping-xml", { cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (!data.ok) { throw new Error(data.error || "読み込めませんでした"); }
+          setValue(data.xml || "");
+          setState("読み込み済み", "ok", data.path || "");
+        })
+        .catch(function (err) { setState("読み込み失敗", "bad", String(err.message || err)); });
+    }
+
+    function save() {
+      var text = editor.getValue();
+      setState("保存中", "busy");
+      fetch("/api/user-mapping-xml", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-GuacWin-Token": TOKEN },
+        body: JSON.stringify({ xml: text })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          data.ok = r.ok && data.ok !== false;
+          return data;
+        });
+      }).then(function (data) {
+        if (!data.ok) { throw new Error(data.error || "保存できませんでした"); }
+        dirty = false;
+        setState("保存しました", "ok", data.path || "");
+      }).catch(function (err) {
+        setState("保存できません", "bad", String(err.message || err));
+      });
+    }
+
+    function formatXML(text) {
+      var doc = new DOMParser().parseFromString(text, "application/xml");
+      if (doc.getElementsByTagName("parsererror").length > 0) {
+        throw new Error("XML を解析できません。括弧や閉じタグを確認してください");
+      }
+      var serialized = new XMLSerializer().serializeToString(doc);
+      var withBreaks = serialized.replace(/(>)(<)(\/*)/g, "$1\n$2$3");
+      var pad = 0;
+      var out = [];
+      withBreaks.split("\n").forEach(function (node) {
+        node = node.trim();
+        if (!node) { return; }
+        var closes = /^<\//.test(node);
+        if (closes) { pad = Math.max(pad - 1, 0); }
+        out.push(new Array(pad + 1).join("  ") + node);
+        var opens = /^<[^!?\/][^>]*[^\/]>$/.test(node) && !/^<[^>]+\/>$/.test(node);
+        if (opens) { pad += 1; }
+      });
+      return out.join("\n") + "\n";
+    }
+
+    editor.onDidChangeModelContent(function () {
+      if (!dirty) {
+        dirty = true;
+        setState("未保存の変更", "busy");
+      }
+    });
+
+    if (saveBtn) { saveBtn.addEventListener("click", save); }
+    if (reloadBtn) {
+      reloadBtn.addEventListener("click", function () {
+        if (dirty && !window.confirm("保存していない変更を破棄して再読み込みしますか？")) { return; }
+        load();
+      });
+    }
+    if (formatBtn) {
+      formatBtn.addEventListener("click", function () {
+        try {
+          editor.setValue(formatXML(editor.getValue()));
+          dirty = true;
+          setState("整形しました (未保存)", "busy");
+        } catch (err) {
+          setState("整形できません", "bad", String(err.message || err));
+        }
+      });
+    }
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, save);
+    window.addEventListener("beforeunload", function (ev) {
+      if (dirty) {
+        ev.preventDefault();
+        ev.returnValue = "";
+      }
+    });
+
+    load();
+  });
+})();

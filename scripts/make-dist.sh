@@ -57,7 +57,7 @@ cp wiki/*.md "$PAYLOAD/wiki/"
 if [ "$SKIP_NSIS" -eq 0 ]; then
     log "インストーラをコンパイルしています"
     if [ -z "${NSISDIR:-}" ]; then
-        for candidate in /usr/share/nsis "$ROOT/.build-tools/nsisroot/usr/share/nsis" /usr/local/share/nsis; do
+        for candidate in /usr/share/nsis "$ROOT/.build-tools/nsisroot/usr/share/nsis" /workspace/.build-tools/nsisroot/usr/share/nsis /usr/local/share/nsis; do
             if [ -d "$candidate/Stubs" ]; then
                 export NSISDIR="$candidate"
                 break
@@ -68,6 +68,8 @@ if [ "$SKIP_NSIS" -eq 0 ]; then
         MAKENSIS="makensis"
     elif [ -x "$ROOT/.build-tools/nsisroot/usr/bin/makensis" ]; then
         MAKENSIS="$ROOT/.build-tools/nsisroot/usr/bin/makensis"
+    elif [ -x "/workspace/.build-tools/nsisroot/usr/bin/makensis" ]; then
+        MAKENSIS="/workspace/.build-tools/nsisroot/usr/bin/makensis"
     elif [ -n "${MAKENSIS:-}" ]; then
         :
     else

@@ -267,12 +267,19 @@ func (s *Supervisor) startGuacd() error {
 		s.fail(s.guacd, err)
 		return err
 	}
-	qemu := cfg.Abs(cfg.VM.QemuExe)
+	qemu := cfg.ResourcePath(cfg.VM.QemuExe)
 	if _, err := os.Stat(qemu); err != nil {
 		err := fmt.Errorf("QEMU が見つかりません: %s", qemu)
 		s.fail(s.guacd, err)
 		return err
 	}
+	version, err := vm.VerifyQemu(qemu)
+	if err != nil {
+		err = fmt.Errorf("%w\nruntime\\qemu に SDL3.dll とファームウェア (bios-256k.bin) があるか確認するか、scripts\\fetch-runtime.ps1 を再実行してください", err)
+		s.fail(s.guacd, err)
+		return err
+	}
+	s.bus.Addf("[guacwin] %s", version)
 
 	accel := cfg.VM.Accel
 	if accel == "auto" {

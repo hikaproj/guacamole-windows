@@ -154,3 +154,51 @@ func TestGuacamoleURL(t *testing.T) {
 		t.Fatalf("GuacamoleURL after normalise = %q", got)
 	}
 }
+
+func TestAttachExeRebasesRuntime(t *testing.T) {
+	exe := t.TempDir()
+	root := filepath.Join(t.TempDir(), "ProgramData", "GuacWin")
+	if err := os.MkdirAll(filepath.Join(exe, "runtime", "qemu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := Default(root)
+	if !c.AttachExe(exe) {
+		t.Fatal("AttachExe should report a change")
+	}
+	wantRuntime := filepath.Join(exe, "runtime")
+	if c.RuntimeBase() != wantRuntime {
+		t.Fatalf("RuntimeBase = %q, want %q", c.RuntimeBase(), wantRuntime)
+	}
+	if got, want := c.ResourcePath(c.VM.QemuExe), filepath.Join(wantRuntime, "qemu", "qemu-system-x86_64.exe"); got != want {
+		t.Fatalf("ResourcePath(QemuExe) = %q, want %q", got, want)
+	}
+	if got, want := c.VMDir(), filepath.Join(wantRuntime, "vm"); got != want {
+		t.Fatalf("VMDir = %q, want %q", got, want)
+	}
+}
+
+func TestResourcePathWithoutRuntimeFolder(t *testing.T) {
+	root := t.TempDir()
+	c := Default(root)
+	if got, want := c.ResourcePath(c.Tomcat.Home), filepath.Join(root, "runtime", "tomcat"); got != want {
+		t.Fatalf("ResourcePath = %q, want %q", got, want)
+	}
+	abs := filepath.Join(t.TempDir(), "custom", "tomcat")
+	c.Tomcat.Home = abs
+	if c.ResourcePath(c.Tomcat.Home) != abs {
+		t.Fatalf("absolute path must be kept")
+	}
+}
+
+func TestInstalledMarkerOverridesPortable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".installed"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := DefaultRoot(dir); got == dir {
+		t.Fatalf("an installed copy must not keep user data next to the executable")
+	}
+}

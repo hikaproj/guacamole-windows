@@ -25,6 +25,10 @@
 .PARAMETER StartMenuStartup
     ログオン時に通知領域へ常駐するショートカットを作成します。
 
+.PARAMETER SkipRuntime
+    実行環境 (Tomcat / JRE / QEMU / guacd) のダウンロードを省略します。
+    後から scripts\fetch-runtime.ps1 で取得できます。
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File installer\Install-GuacWin.ps1
 #>
@@ -34,7 +38,8 @@ param(
     [switch]$NoShortcuts,
     [switch]$NoFirewall,
     [switch]$NoService,
-    [switch]$StartMenuStartup
+    [switch]$StartMenuStartup,
+    [switch]$SkipRuntime
 )
 
 $ErrorActionPreference = "Stop"
@@ -139,6 +144,12 @@ foreach ($dir in @("assets\icons", "wiki")) {
     }
 }
 
+# Marker read by guacwin.exe: keep writable state in ProgramData.
+$versionText = "GuacWin"
+$versionFile = Join-Path $Root "VERSION"
+if (Test-Path $versionFile) { $versionText = "GuacWin " + (Get-Content $versionFile -Raw).Trim() }
+Set-Content -Path (Join-Path $Root ".installed") -Value $versionText -Encoding ASCII
+
 foreach ($name in $required) {
     if (-not (Test-Path (Join-Path $Root $name))) {
         Write-Host "[NG] $name を配置できませんでした" -ForegroundColor Red
@@ -146,6 +157,15 @@ foreach ($name in $required) {
     }
 }
 Write-Ok "ファイルを配置しました: $Root"
+
+# Writable state goes to ProgramData when the program lives in Program Files.
+$stateRoot = Join-Path $env:ProgramData "GuacWin"
+Write-Step "設定とデータのフォルダーを準備しています"
+if (-not (Test-Path $stateRoot)) {
+    New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
+}
+& icacls $stateRoot /grant "*S-1-5-32-545:(OI)(CI)M" /T /C | Out-Null
+Write-Ok "設定とデータ: $stateRoot"
 
 # ---------------------------------------------------------------------------
 # 2. Shortcuts
@@ -249,12 +269,17 @@ else {
 # ---------------------------------------------------------------------------
 # 6. Runtime
 # ---------------------------------------------------------------------------
-Write-Step "実行環境 (Guacamole / Tomcat / JRE / QEMU) の確認"
-Write-Host "  実行環境は初回に scripts\fetch-runtime.ps1 で取得します (約 250 MB)。"
-Write-Host "  続けて今すぐ取得しますか? [Y/n] " -NoNewline
-$answer = Read-Host
-if ($answer -eq "" -or $answer -match "^[yY]") {
+if ($SkipRuntime) {
+    Write-Host "[!] 実行環境の取得を省略しました。後から次を実行してください:" -ForegroundColor Yellow
+    Write-Host "    powershell -ExecutionPolicy Bypass -File `"$Root\scripts\fetch-runtime.ps1`" -Root `"$Root`""
+}
+else {
+    Write-Step "実行環境を取得しています (Tomcat / JRE / QEMU / guacd、約 250 MB)"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "scripts\fetch-runtime.ps1") -Root $Root
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[!] 実行環境の取得で問題が発生しました (終了コード $LASTEXITCODE)。" -ForegroundColor Yellow
+        Write-Host "    再実行: powershell -ExecutionPolicy Bypass -File `"$Root\scripts\fetch-runtime.ps1`" -Root `"$Root`""
+    }
 }
 
 Write-Host ""

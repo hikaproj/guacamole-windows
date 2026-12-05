@@ -12,6 +12,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html/template"
@@ -19,6 +20,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +37,7 @@ import (
 	"guacwin/src/vm"
 )
 
-//go:embed templates/*.html static/*
+//go:embed templates/*.html static/* monaco
 var content embed.FS
 
 // Server is the management console.
@@ -71,16 +74,47 @@ func New(cfg *config.Config, sup *supervisor.Supervisor, bus *logbus.Bus) (*Serv
 			v := part / total * 100
 			return strconv.FormatFloat(v, 'f', 0, 64)
 		},
-		"datetime": func(t time.Time) string { return t.Format("2006-01-02 15:04:05") },
-		"clock":    func(t time.Time) string { return t.Format("15:04:05") },
-		"lower":    strings.ToLower,
-		"add":      func(a, b int) int { return a + b },
-		"same":     func(a, b any) bool { return fmt.Sprint(a) == fmt.Sprint(b) },
+		"datetime":  func(t time.Time) string { return t.Format("2006-01-02 15:04:05") },
+		"clock":     func(t time.Time) string { return t.Format("15:04:05") },
+		"lower":     strings.ToLower,
+		"add":       func(a, b int) int { return a + b },
+		"same":      func(a, b any) bool { return fmt.Sprint(a) == fmt.Sprint(b) },
+		"fieldsAll": func(c guacxml.Connection) []fieldView { return fieldViews(c) },
+		"customParams": func(c guacxml.Connection) string {
+			var lines []string
+			for _, pr := range c.Params {
+				if !guacxml.KnownParam(c.Protocol, pr.Name) {
+					lines = append(lines, pr.Name+"="+pr.Value)
+				}
+			}
+			return strings.Join(lines, "\n")
+		},
+		"newFields": func() []fieldView { return fieldViews(guacxml.Connection{}) },
+		"fval":      func(values map[string]string, name string) string { return values[name] },
+		"groupOpen": func(g guacxml.FieldGroup, values map[string]string) bool {
+			if g.Open {
+				return true
+			}
+			for _, f := range g.Fields {
+				if values[f.Name] != "" {
+					return true
+				}
+			}
+			return false
+		},
+		"groupMarked": func(g guacxml.FieldGroup, values map[string]string) bool {
+			for _, f := range g.Fields {
+				if values[f.Name] != "" {
+					return true
+				}
+			}
+			return false
+		},
 	}
-	names := []string{"dashboard", "connections", "settings", "logs", "about"}
+	names := []string{"dashboard", "connections", "settings", "properties", "xml", "logs", "about"}
 	for _, name := range names {
 		tpl, err := template.New("layout").Funcs(funcs).ParseFS(content,
-			"templates/layout.html", "templates/"+name+".html")
+			"templates/layout.html", "templates/fields.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("テンプレート %s を読み込めません: %w", name, err)
 		}
@@ -107,6 +141,8 @@ func (s *Server) Token() string { return s.token }
 func (s *Server) routes() {
 	staticFS, _ := fs.Sub(content, "static")
 	s.mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
+	monacoFS, _ := fs.Sub(content, "monaco")
+	s.mux.Handle("/static/monaco/", http.StripPrefix("/static/monaco/", http.FileServer(http.FS(monacoFS))))
 	s.mux.HandleFunc("/icons/", s.handleIcon)
 	s.mux.HandleFunc("/api/status", s.handleStatus)
 	s.mux.HandleFunc("/api/logs", s.handleLogStream)
@@ -116,9 +152,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/connections/delete", s.handleDeleteConnection)
 	s.mux.HandleFunc("/account/save", s.handleSaveAccount)
 	s.mux.HandleFunc("/settings/save", s.handleSaveSettings)
+	s.mux.HandleFunc("/properties/save", s.handleSaveProperties)
+	s.mux.HandleFunc("/api/user-mapping-xml", s.handleUserMappingXML)
 	s.mux.HandleFunc("/logs", s.handleLogsPage)
 	s.mux.HandleFunc("/connections", s.handleConnectionsPage)
 	s.mux.HandleFunc("/settings", s.handleSettingsPage)
+	s.mux.HandleFunc("/properties", s.handlePropertiesPage)
+	s.mux.HandleFunc("/xml", s.handleXMLPage)
 	s.mux.HandleFunc("/about", s.handleAboutPage)
 	s.mux.HandleFunc("/", s.handleDashboard)
 }
@@ -131,7 +171,7 @@ func (s *Server) handler() http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'")
+			"default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; form-action 'self'; frame-ancestors 'none'")
 		if !s.hostAllowed(r) {
 			http.Error(w, "127.0.0.1 からのみアクセスできます", http.StatusForbidden)
 			return
@@ -195,6 +235,51 @@ type pageData struct {
 	Now       time.Time
 	Hostname  string
 	Protocols []string
+	Catalog   []guacxml.Protocol
+
+	PropertyCatalog []guacxml.Property
+	PropertyValues  map[string]string
+	ExtraProperties string
+
+	XMLPath     string
+	UserMapping string
+}
+
+// fieldView feeds templates/fields.html: one protocol's parameter groups with
+// the values a connection already has (or the protocol defaults).
+type fieldView struct {
+	Protocol string
+	Label    string
+	Active   bool
+	Values   map[string]string
+	Groups   []guacxml.FieldGroup
+}
+
+func fieldViews(conn guacxml.Connection) []fieldView {
+	out := make([]fieldView, 0, len(guacxml.Catalog()))
+	for _, p := range guacxml.Catalog() {
+		vals := map[string]string{}
+		for _, pr := range guacxml.DefaultParams(p.ID) {
+			vals[pr.Name] = pr.Value
+		}
+		active := conn.Protocol == p.ID
+		if conn.Protocol == "" {
+			active = p.ID == "rdp"
+		}
+		if conn.Protocol == p.ID {
+			for _, pr := range conn.Params {
+				vals[pr.Name] = pr.Value
+			}
+		}
+		out = append(out, fieldView{
+			Protocol: p.ID,
+			Label:    p.Label,
+			Active:   active,
+			Values:   vals,
+			Groups:   p.Groups,
+		})
+	}
+	return out
 }
 
 func (s *Server) base(page, title string) pageData {
@@ -205,21 +290,53 @@ func (s *Server) base(page, title string) pageData {
 		m = guacxml.Default()
 	}
 	hostname, _ := os.Hostname()
+	props, propErr := guacxml.LoadProperties(s.cfg.PropertiesPath())
+	values := map[string]string{}
+	extra := ""
+	if propErr != nil {
+		if problem == "" {
+			problem = propErr.Error()
+		}
+	} else {
+		known := map[string]bool{}
+		for _, p := range guacxml.PropertiesCatalog() {
+			known[p.Name] = true
+			values[p.Name] = props.Value(p.Name)
+		}
+		var lines []string
+		for name, value := range props.All() {
+			if !known[name] {
+				lines = append(lines, name+": "+value)
+			}
+		}
+		sort.Strings(lines)
+		extra = strings.Join(lines, "\n")
+	}
+	mappingText := ""
+	if data, err := os.ReadFile(s.cfg.UserMappingPath()); err == nil {
+		mappingText = string(data)
+	}
 	return pageData{
-		Page:      page,
-		Title:     title,
-		Token:     s.token,
-		Version:   version.Version,
-		Commit:    version.Commit,
-		Status:    s.sup.Status(),
-		Config:    s.cfg,
-		Appliance: vm.Inspect(s.cfg),
-		Mapping:   m,
-		Account:   m.PrimaryUser(),
-		Problem:   problem,
-		Now:       time.Now(),
-		Hostname:  hostname,
-		Protocols: guacxml.Protocols(),
+		Page:            page,
+		Title:           title,
+		Token:           s.token,
+		Version:         version.Version,
+		Commit:          version.Commit,
+		Status:          s.sup.Status(),
+		Config:          s.cfg,
+		Appliance:       vm.Inspect(s.cfg),
+		Mapping:         m,
+		Account:         m.PrimaryUser(),
+		Problem:         problem,
+		Now:             time.Now(),
+		Hostname:        hostname,
+		Protocols:       guacxml.Protocols(),
+		Catalog:         guacxml.Catalog(),
+		PropertyCatalog: guacxml.PropertiesCatalog(),
+		PropertyValues:  values,
+		ExtraProperties: extra,
+		XMLPath:         s.cfg.UserMappingPath(),
+		UserMapping:     mappingText,
 	}
 }
 
@@ -257,6 +374,18 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	data := s.base("settings", "設定")
 	data.Notice, data.Problem = flash(r, data.Problem)
 	s.render(w, "settings", data)
+}
+
+func (s *Server) handlePropertiesPage(w http.ResponseWriter, r *http.Request) {
+	data := s.base("properties", "Guacamole 設定")
+	data.Notice, data.Problem = flash(r, data.Problem)
+	s.render(w, "properties", data)
+}
+
+func (s *Server) handleXMLPage(w http.ResponseWriter, r *http.Request) {
+	data := s.base("xml", "XML エディタ")
+	data.Notice, data.Problem = flash(r, data.Problem)
+	s.render(w, "xml", data)
 }
 
 func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
@@ -444,39 +573,9 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/connections", err.Error(), true)
 		return
 	}
-	account := strings.TrimSpace(r.FormValue("account"))
-	user := m.User(account)
+	user := m.User(strings.TrimSpace(r.FormValue("account")))
 	if user == nil {
 		user = m.PrimaryUser()
-	}
-
-	conn := guacxml.Connection{
-		Name:     r.FormValue("name"),
-		Protocol: r.FormValue("protocol"),
-	}
-	conn.Set("hostname", r.FormValue("hostname"))
-	conn.Set("port", r.FormValue("port"))
-	conn.Set("username", r.FormValue("username"))
-	if pw := r.FormValue("password"); pw != "" {
-		conn.Set("password", pw)
-	}
-	if extra := strings.TrimSpace(r.FormValue("params")); extra != "" {
-		for _, line := range strings.Split(extra, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			k, v, found := strings.Cut(line, "=")
-			if !found {
-				continue
-			}
-			conn.Set(strings.TrimSpace(k), strings.TrimSpace(v))
-		}
-	}
-	conn.Sanitise()
-	if err := conn.Validate(); err != nil {
-		redirect(w, r, "/connections", err.Error(), true)
-		return
 	}
 
 	idx := -1
@@ -485,11 +584,74 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 			idx = n
 		}
 	}
+	var previous *guacxml.Connection
 	if idx >= 0 && idx < len(user.Connections) {
-		// Keep the stored password when the form left it empty.
-		if conn.Get("password") == "" {
-			conn.Set("password", user.Connections[idx].Get("password"))
+		prev := user.Connections[idx]
+		previous = &prev
+	}
+
+	protocol := strings.ToLower(strings.TrimSpace(r.FormValue("protocol")))
+	if protocol == "" {
+		protocol = "rdp"
+	}
+	conn := guacxml.Connection{Name: r.FormValue("name"), Protocol: protocol}
+
+	// Only parameters that belong to the selected protocol are accepted from
+	// the per-field inputs; a hidden fieldset of another protocol is ignored.
+	known := map[string]bool{}
+	for _, f := range guacxml.Fields(protocol) {
+		known[f.Name] = true
+	}
+	for key, values := range r.PostForm {
+		if !strings.HasPrefix(key, "param.") {
+			continue
 		}
+		name := strings.TrimSpace(strings.TrimPrefix(key, "param."))
+		if !known[name] || len(values) == 0 {
+			continue
+		}
+		value := strings.TrimSpace(values[0])
+		if value == "" {
+			conn.Delete(name)
+			continue
+		}
+		conn.Set(name, value)
+	}
+
+	// Custom or extension specific parameters, one per line (key=value or
+	// key: value). They are stored verbatim so nothing is ever dropped.
+	for _, line := range strings.Split(r.FormValue("extra"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, found := strings.Cut(line, "=")
+		if !found {
+			k, v, found = strings.Cut(line, ":")
+		}
+		if !found {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		conn.Set(k, strings.TrimSpace(v))
+	}
+
+	// An empty password field keeps the stored password on an edit.
+	if conn.Get("password") == "" && previous != nil && strings.EqualFold(previous.Protocol, protocol) {
+		if old := previous.Get("password"); old != "" {
+			conn.Set("password", old)
+		}
+	}
+	conn.Sanitise()
+	if err := conn.Validate(); err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+
+	if idx >= 0 && idx < len(user.Connections) {
 		user.Connections[idx] = conn
 	} else {
 		user.Connections = append(user.Connections, conn)
@@ -500,6 +662,166 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	s.bus.Addf("[guacwin] 接続 %q を保存しました (再読み込みで反映されます)", conn.Name)
 	redirect(w, r, "/connections", "接続を保存しました", false)
+}
+
+// handleSaveProperties writes guacamole.properties while keeping comments and
+// properties the console does not know about.
+func (s *Server) handleSaveProperties(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/properties", "フォームを読み取れませんでした", true)
+		return
+	}
+	props, err := guacxml.LoadProperties(s.cfg.PropertiesPath())
+	if err != nil {
+		redirect(w, r, "/properties", err.Error(), true)
+		return
+	}
+	for _, p := range guacxml.PropertiesCatalog() {
+		value := strings.TrimSpace(r.FormValue("prop." + p.Name))
+		if p.Type == "checkbox" {
+			if r.FormValue("prop."+p.Name) != "" {
+				value = "true"
+			} else {
+				value = ""
+			}
+		}
+		if p.Type == "number" && value != "" {
+			n, convErr := strconv.Atoi(value)
+			if convErr != nil || n < 0 {
+				redirect(w, r, "/properties", p.Label+" は 0 以上の整数で入力してください", true)
+				return
+			}
+			if p.Name == "guacd-port" && (n < 1 || n > 65535) {
+				redirect(w, r, "/properties", "guacd のポートは 1〜65535 で入力してください", true)
+				return
+			}
+		}
+		props.Set(p.Name, value)
+	}
+	for _, line := range strings.Split(r.FormValue("extra"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, found := strings.Cut(line, ":")
+		if !found {
+			k, v, found = strings.Cut(line, "=")
+		}
+		if !found {
+			redirect(w, r, "/properties", "その他のプロパティは「名前: 値」の形式で入力してください: "+line, true)
+			return
+		}
+		props.Set(strings.TrimSpace(k), strings.TrimSpace(v))
+	}
+	// Validate the resulting port before touching either file, so a conflict
+	// never leaves guacamole.properties and guacwin.json out of step.
+	proposed := *s.cfg
+	if v := strings.TrimSpace(props.Value("guacd-port")); v != "" {
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil || n < 1 || n > 65535 {
+			redirect(w, r, "/properties", "guacd のポートは 1〜65535 で入力してください", true)
+			return
+		}
+		proposed.VM.GuacdPort = n
+	}
+	if err := proposed.Validate(); err != nil {
+		redirect(w, r, "/properties", err.Error(), true)
+		return
+	}
+	if err := props.Save(); err != nil {
+		redirect(w, r, "/properties", err.Error(), true)
+		return
+	}
+	s.cfg.VM.GuacdPort = proposed.VM.GuacdPort
+	if err := s.cfg.Save(); err != nil {
+		redirect(w, r, "/properties", err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] guacamole.properties を保存しました (反映には再起動が必要です)")
+	redirect(w, r, "/properties", "Guacamole の設定を保存しました。反映するには再起動してください", false)
+}
+
+// handleUserMappingXML serves and replaces the raw user-mapping.xml used by the
+// Monaco editor.
+func (s *Server) handleUserMappingXML(w http.ResponseWriter, r *http.Request) {
+	path := s.cfg.UserMappingPath()
+	switch r.Method {
+	case http.MethodGet:
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			m := guacxml.Default()
+			body, marshalErr := xml.MarshalIndent(m, "", "  ")
+			if marshalErr != nil {
+				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": marshalErr.Error()})
+				return
+			}
+			data = append([]byte(xml.Header), body...)
+		} else if err != nil {
+			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "path": path, "xml": string(data)})
+	case http.MethodPost:
+		if !s.checkToken(r) {
+			writeJSONStatus(w, http.StatusForbidden, map[string]any{"ok": false, "error": "invalid token"})
+			return
+		}
+		var req struct {
+			XML string `json:"xml"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "リクエストを読み取れませんでした"})
+			return
+		}
+		text := strings.TrimSpace(req.XML)
+		if text == "" {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "XML が空です"})
+			return
+		}
+		var doc guacxml.Mapping
+		if err := xml.Unmarshal([]byte(text), &doc); err != nil {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "XML が正しくありません: " + err.Error()})
+			return
+		}
+		if len(doc.Users) == 0 {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "authorize 要素が 1 つもありません。保存するとログインできなくなります"})
+			return
+		}
+		for i := range doc.Users {
+			if strings.TrimSpace(doc.Users[i].Username) == "" {
+				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false, "error": fmt.Sprintf("%d 番目の authorize に username がありません", i+1)})
+				return
+			}
+		}
+		// Keep a copy of the previous file rather than replacing it blindly.
+		if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
+			if err := os.WriteFile(path+".bak", old, 0o600); err != nil {
+				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "バックアップを作成できません: " + err.Error()})
+				return
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, []byte(text+"\n"), 0o600); err != nil {
+			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		s.bus.Addf("[guacwin] user-mapping.xml を XML エディタから保存しました (以前の内容は .bak に残しています)")
+		writeJSON(w, map[string]any{"ok": true, "path": path})
+	default:
+		http.Error(w, "GET or POST only", http.StatusMethodNotAllowed)
+	}
 }
 
 func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) {
@@ -609,6 +931,10 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.Save(); err != nil {
 		redirect(w, r, "/settings", err.Error(), true)
 		return
+	}
+	if props, err := guacxml.LoadProperties(s.cfg.PropertiesPath()); err == nil {
+		props.Set("guacd-port", strconv.Itoa(s.cfg.VM.GuacdPort))
+		_ = props.Save()
 	}
 	s.bus.Addf("[guacwin] 設定を保存しました (ポート変更は再起動後に反映されます)")
 	redirect(w, r, "/settings", "設定を保存しました。ポートを変更した場合は再起動してください", false)

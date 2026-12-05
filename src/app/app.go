@@ -207,8 +207,13 @@ func loadConfig(o options) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(abs)
+	cfg, err := config.LoadForExe(abs, exeDir())
 	if err != nil {
+		return nil, err
+	}
+	// Persist the resolved runtime location so a later start from the tray or
+	// the service finds the same files even without the executable's folder.
+	if err := cfg.Save(); err != nil {
 		return nil, err
 	}
 	if o.port > 0 {
@@ -542,15 +547,24 @@ func runDoctor(args []string) int {
 	fmt.Println("GuacWin " + version.Version + " 環境チェック")
 	fmt.Println("----------------------------------------------------------------")
 	check("設定ファイル", fileExists(config.FilePath(cfg.Root)), config.FilePath(cfg.Root))
-	check("Java (JRE)", fileExists(cfg.Abs(cfg.Tomcat.JavaExe)), cfg.Abs(cfg.Tomcat.JavaExe))
-	check("Tomcat", fileExists(filepath.Join(cfg.Abs(cfg.Tomcat.Home), "bin", "bootstrap.jar")), cfg.Abs(cfg.Tomcat.Home))
-	check("guacamole.war", fileExists(cfg.Abs(cfg.Tomcat.WarPath)), cfg.Abs(cfg.Tomcat.WarPath))
-	check("QEMU", fileExists(cfg.Abs(cfg.VM.QemuExe)), cfg.Abs(cfg.VM.QemuExe))
-	check("Alpine カーネル", fileExists(cfg.Abs(cfg.VM.KernelPath)), cfg.Abs(cfg.VM.KernelPath))
-	check("guacd initramfs", fileExists(cfg.Abs(cfg.VM.InitrdPath)), cfg.Abs(cfg.VM.InitrdPath))
+	check("Java (JRE)", fileExists(cfg.ResourcePath(cfg.Tomcat.JavaExe)), cfg.ResourcePath(cfg.Tomcat.JavaExe))
+	check("Tomcat", fileExists(filepath.Join(cfg.ResourcePath(cfg.Tomcat.Home), "bin", "bootstrap.jar")), cfg.ResourcePath(cfg.Tomcat.Home))
+	check("guacamole.war", fileExists(cfg.ResourcePath(cfg.Tomcat.WarPath)), cfg.ResourcePath(cfg.Tomcat.WarPath))
+	qemu := cfg.ResourcePath(cfg.VM.QemuExe)
+	check("QEMU", fileExists(qemu), qemu)
+	qemuDir := filepath.Dir(qemu)
+	check("QEMU SDL3.dll", fileExists(filepath.Join(qemuDir, "SDL3.dll")), filepath.Join(qemuDir, "SDL3.dll"))
+	check("QEMU ファームウェア", fileExists(filepath.Join(qemuDir, "bios-256k.bin")), filepath.Join(qemuDir, "bios-256k.bin"))
+	check("Alpine カーネル", fileExists(cfg.ResourcePath(cfg.VM.KernelPath)), cfg.ResourcePath(cfg.VM.KernelPath))
+	check("guacd initramfs", fileExists(cfg.ResourcePath(cfg.VM.InitrdPath)), cfg.ResourcePath(cfg.VM.InitrdPath))
 	check("user-mapping.xml", fileExists(cfg.UserMappingPath()), cfg.UserMappingPath())
-	if fileExists(cfg.Abs(cfg.VM.QemuExe)) {
-		fmt.Printf("  アクセラレータ : %s\n", vm.DetectAccel(cfg.Abs(cfg.VM.QemuExe)))
+	if fileExists(qemu) {
+		if version, err := vm.VerifyQemu(qemu); err != nil {
+			fmt.Printf("  QEMU の起動   : NG (%v)\n", err)
+		} else {
+			fmt.Printf("  QEMU の起動   : OK (%s)\n", version)
+		}
+		fmt.Printf("  アクセラレータ : %s\n", vm.DetectAccel(qemu))
 	}
 	fmt.Println("----------------------------------------------------------------")
 	fmt.Println("不足している項目がある場合は scripts\\fetch-runtime.ps1 と guacwin vm prepare を実行してください。")

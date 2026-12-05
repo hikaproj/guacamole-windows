@@ -50,6 +50,8 @@ ShowUnInstDetails show
 BrandingText "${PRODUCT_NAME} - Windows native Apache Guacamole runner"
 RequestExecutionLevel admin
 
+Var SkipRuntime
+
 VIProductVersion "${PRODUCT_FILEVERSION}"
 VIAddVersionKey /LANG=0 "ProductName"     "${PRODUCT_NAME}"
 VIAddVersionKey /LANG=0 "CompanyName"     "${PRODUCT_PUBLISHER}"
@@ -125,7 +127,40 @@ Section "GuacWin 本体 (必須)" SEC_MAIN
   WriteRegDWORD HKLM "${PRODUCT_UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${PRODUCT_UNINST_KEY}" "NoRepair" 1
 
+  ; Marker read by guacwin.exe: an installed copy always keeps its writable
+  ; state in %ProgramData%\GuacWin, never in Program Files.
+  FileOpen $0 "$INSTDIR\.installed" w
+  FileWrite $0 "GuacWin ${PRODUCT_VERSION}$\r$\n"
+  FileClose $0
+
   WriteUninstaller "$INSTDIR\installer\Uninstall-GuacWin.exe"
+SectionEnd
+
+; Runtime download runs before the Finish page so a fresh installation is ready
+; to launch. The writable state goes to %ProgramData%\GuacWin because Program
+; Files is read-only for a normal user.
+Section "実行環境を取得 (Tomcat / JRE / QEMU / guacd)" SEC_RUNTIME
+  ${If} $SkipRuntime == "1"
+    DetailPrint "/SKIP_RUNTIME が指定されたため実行環境の取得を省略します"
+    Goto runtime_done
+  ${EndIf}
+
+  DetailPrint "設定とデータのフォルダーを準備しています"
+  SetShellVarContext all
+  CreateDirectory "$APPDATA\GuacWin"
+  nsExec::ExecToLog 'icacls "$APPDATA\GuacWin" /grant *S-1-5-32-545:(OI)(CI)M /T /C'
+  Pop $0
+  SetShellVarContext current
+
+  DetailPrint "実行環境をダウンロードしています (約 250 MB、数分かかります)"
+  DetailPrint "Tomcat / JRE / QEMU / guacd アプライアンスを取得します"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\fetch-runtime.ps1" -Root "$INSTDIR"'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION|MB_OK "実行環境の取得で問題が発生しました (終了コード $0)。$\r$\nネットワークを確認し、次のコマンドを管理者として実行してください:$\r$\n$\r$\n  powershell -ExecutionPolicy Bypass -File $\"$INSTDIR\scripts\fetch-runtime.ps1$\" -Root $\"$INSTDIR$\""
+  ${EndIf}
+
+  runtime_done:
 SectionEnd
 
 Section "スタートメニューのショートカット" SEC_SHORTCUTS
@@ -196,6 +231,7 @@ Section "Uninstall"
   Delete "$INSTDIR\VERSION"
   Delete "$INSTDIR\CHANGELOG.md"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
+  Delete "$INSTDIR\.installed"
   RMDir "$INSTDIR\installer"
   RMDir "$INSTDIR"
 
@@ -215,6 +251,7 @@ SectionEnd
 ; ---------------------------------------------------------------------------
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "GuacWin の実行ファイル、アイコン、ドキュメントを Program Files に配置します。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_RUNTIME} "Tomcat、JRE、QEMU、guacamole.war、guacd アプライアンスをインストール先の runtime フォルダーへ取得します。約 250 MB をダウンロードします。オフラインでインストールする場合は /SKIP_RUNTIME を付けて実行してください。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "スタートメニューに GuacWin のショートカットを作成します。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "デスクトップに GuacWin のショートカットを作成します。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FIREWALL} "Tomcat のポート 38080 をプライベートネットワークに開放します。LAN の他の端末から Guacamole を使う場合のみ必要です。"
@@ -223,6 +260,15 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onInit
+  ; /SKIP_RUNTIME keeps an offline or minimal install short: the runtime can be
+  ; fetched later with scripts\fetch-runtime.ps1.
+  StrCpy $SkipRuntime "0"
+  ${GetParameters} $R0
+  ${GetOptions} $R0 "/SKIP_RUNTIME" $R1
+  ${IfNot} ${Errors}
+    StrCpy $SkipRuntime "1"
+  ${EndIf}
+
   ; Refuse to install twice into the same folder when a previous install exists.
   ReadRegStr $0 HKLM "${PRODUCT_UNINST_KEY}" "InstallLocation"
   ${If} $0 != ""

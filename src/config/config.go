@@ -83,8 +83,13 @@ type GuacConfig struct {
 
 // Config is the whole settings document.
 type Config struct {
-	// Root is the installation folder. It is not serialised; Load sets it.
+	// Root is the installation folder that holds the writable state. It is not
+	// serialised; Load sets it.
 	Root string `json:"-"`
+	// ExeDir is the folder that holds guacwin.exe. It is recorded so the
+	// read-only runtime (Tomcat, JRE, QEMU, guacamole.war) can stay next to the
+	// executable even when the writable state lives in ProgramData.
+	ExeDir string `json:"exeDir,omitempty"`
 
 	DataDir     string `json:"dataDir"`
 	RuntimeDir  string `json:"runtimeDir"`
@@ -158,9 +163,27 @@ func PortableRoot(dir string) bool {
 // otherwise the per-machine ProgramData folder is used on Windows, because a
 // Program Files installation is read-only for a normal user.
 func DefaultRoot(exeDir string) string {
+	// The installer writes .installed next to guacwin.exe. An installed copy
+	// always keeps its state in ProgramData, even when the person starting it
+	// happens to be an administrator (Program Files must never hold user data).
+	if st, err := os.Stat(filepath.Join(exeDir, ".installed")); err == nil && !st.IsDir() {
+		if root := machineRoot(); root != "" {
+			return root
+		}
+	}
 	if PortableRoot(exeDir) && dirWritable(exeDir) {
 		return exeDir
 	}
+	if runtime.GOOS == "windows" {
+		return machineRoot()
+	}
+	if hd, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(hd, ".guacwin")
+	}
+	return exeDir
+}
+
+func machineRoot() string {
 	if runtime.GOOS == "windows" {
 		if pd := os.Getenv("ProgramData"); pd != "" {
 			return filepath.Join(pd, "GuacWin")
@@ -172,12 +195,20 @@ func DefaultRoot(exeDir string) string {
 	if hd, err := os.UserHomeDir(); err == nil {
 		return filepath.Join(hd, ".guacwin")
 	}
-	return exeDir
+	return ""
 }
 
 // Load reads root/config/guacwin.json, applies defaults for anything missing and
 // writes the file back when it did not exist yet.
-func Load(root string) (*Config, error) {
+func Load(root string) (*Config, error) { return load(root, "") }
+
+// LoadForExe is Load plus the knowledge of where guacwin.exe lives. Paths that
+// point into "runtime" are rebased onto <exeDir>\runtime when that folder
+// exists, which is how an installation below Program Files keeps its download
+// next to the executable while its configuration stays in ProgramData.
+func LoadForExe(root, exeDir string) (*Config, error) { return load(root, exeDir) }
+
+func load(root, exeDir string) (*Config, error) {
 	c := Default(root)
 	path := FilePath(root)
 	data, err := os.ReadFile(path)
@@ -193,6 +224,9 @@ func Load(root string) (*Config, error) {
 	}
 	c.Root = root
 	c.normalise()
+	if exeDir != "" {
+		c.AttachExe(exeDir)
+	}
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
@@ -202,6 +236,78 @@ func Load(root string) (*Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// AttachExe records the folder that holds guacwin.exe and, when a runtime
+// folder exists there that differs from the configured one (the Program Files
+// installation case), rewrites the runtime related paths to point at it. It
+// returns true when anything changed and should be saved.
+func (c *Config) AttachExe(exeDir string) bool {
+	if exeDir == "" {
+		return false
+	}
+	changed := false
+	if c.ExeDir != exeDir {
+		c.ExeDir = exeDir
+		changed = true
+	}
+	if samePath(exeDir, c.Root) {
+		return changed
+	}
+	rt := filepath.Join(exeDir, "runtime")
+	if st, err := os.Stat(rt); err != nil || !st.IsDir() {
+		return changed
+	}
+	setString := func(dst *string, value string) {
+		if *dst != value {
+			*dst = value
+			changed = true
+		}
+	}
+	setString(&c.RuntimeDir, rt)
+	setString(&c.VM.QemuExe, rebaseRuntime(c.VM.QemuExe, c.Root, rt))
+	setString(&c.VM.KernelPath, rebaseRuntime(c.VM.KernelPath, c.Root, rt))
+	setString(&c.VM.InitrdPath, rebaseRuntime(c.VM.InitrdPath, c.Root, rt))
+	setString(&c.Tomcat.Home, rebaseRuntime(c.Tomcat.Home, c.Root, rt))
+	setString(&c.Tomcat.JavaExe, rebaseRuntime(c.Tomcat.JavaExe, c.Root, rt))
+	setString(&c.Tomcat.WarPath, rebaseRuntime(c.Tomcat.WarPath, c.Root, rt))
+	return changed
+}
+
+// rebaseRuntime maps a relative or root-relative path below "runtime" onto the
+// real runtime folder. Other paths are returned unchanged.
+func rebaseRuntime(p, root, runtimeDir string) string {
+	if p == "" {
+		return p
+	}
+	rel := p
+	if filepath.IsAbs(p) || (len(p) > 1 && p[1] == ':') {
+		r, err := filepath.Rel(root, p)
+		if err != nil {
+			return p
+		}
+		rel = r
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == "runtime" {
+		return runtimeDir
+	}
+	if strings.HasPrefix(rel, "runtime/") {
+		return filepath.Join(runtimeDir, filepath.FromSlash(strings.TrimPrefix(rel, "runtime/")))
+	}
+	return p
+}
+
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	aa, err1 := filepath.Abs(a)
+	bb, err2 := filepath.Abs(b)
+	if err1 != nil || err2 != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
 }
 
 func (c *Config) normalise() {
@@ -347,9 +453,46 @@ func (c *Config) DataPath(parts ...string) string {
 	return filepath.Join(append([]string{c.Abs(c.DataDir)}, parts...)...)
 }
 
+// RuntimeBase is the folder holding the downloaded runtime. In an installation
+// where the state lives in ProgramData but the installer downloaded the
+// runtime next to guacwin.exe, the executable's folder wins.
+func (c *Config) RuntimeBase() string {
+	if filepath.IsAbs(c.RuntimeDir) || (len(c.RuntimeDir) > 1 && c.RuntimeDir[1] == ':') {
+		return filepath.Clean(c.RuntimeDir)
+	}
+	p := c.Abs(c.RuntimeDir)
+	if c.ExeDir != "" && !samePath(c.ExeDir, c.Root) {
+		alt := filepath.Join(c.ExeDir, filepath.FromSlash(c.RuntimeDir))
+		if st, err := os.Stat(alt); err == nil && st.IsDir() {
+			return alt
+		}
+	}
+	return p
+}
+
 // RuntimePath resolves a path inside the runtime directory.
 func (c *Config) RuntimePath(parts ...string) string {
-	return filepath.Join(append([]string{c.Abs(c.RuntimeDir)}, parts...)...)
+	return filepath.Join(append([]string{c.RuntimeBase()}, parts...)...)
+}
+
+// ResourcePath resolves a configured runtime file (QEMU, JRE, Tomcat, war,
+// kernel, initrd). Values that start with "runtime" follow RuntimeBase so a
+// moved installation keeps working; absolute paths are used as they are.
+func (c *Config) ResourcePath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if filepath.IsAbs(p) || (len(p) > 1 && p[1] == ':') || strings.HasPrefix(p, `\\`) {
+		return filepath.Clean(p)
+	}
+	rel := filepath.ToSlash(p)
+	if rel == "runtime" {
+		return c.RuntimeBase()
+	}
+	if strings.HasPrefix(rel, "runtime/") {
+		return filepath.Join(c.RuntimeBase(), filepath.FromSlash(strings.TrimPrefix(rel, "runtime/")))
+	}
+	return c.Abs(p)
 }
 
 // LogPath resolves a path inside the log directory.
@@ -373,8 +516,8 @@ func (c *Config) UserMappingPath() string {
 	return filepath.Join(c.GuacamoleHome(), "user-mapping.xml")
 }
 
-// VMDir is where the appliance kernel and initrd live.
-func (c *Config) VMDir() string { return c.DataPath("vm") }
+// VMDir is where the appliance kernel and initrd live (runtime\vm).
+func (c *Config) VMDir() string { return c.RuntimePath("vm") }
 
 // GuacdAddress is the loopback address guacd listens on.
 func (c *Config) GuacdAddress() string {
@@ -401,7 +544,7 @@ func (c *Config) EnsureDirs() error {
 	dirs := []string{
 		filepath.Join(c.Root, "config"),
 		c.Abs(c.DataDir),
-		c.Abs(c.RuntimeDir),
+		c.RuntimeBase(),
 		c.Abs(c.LogDir),
 		c.TomcatBase(),
 		c.GuacamoleHome(),

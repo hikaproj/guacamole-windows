@@ -53,94 +53,6 @@ type Mapping struct {
 	path string
 }
 
-// protocolDefaults lists the parameters that make sense for each protocol, in a
-// sensible order. Values of "" mean "ask the user".
-var protocolDefaults = map[string][]Param{
-	"rdp": {
-		{Name: "hostname", Value: ""},
-		{Name: "port", Value: "3389"},
-		{Name: "username", Value: ""},
-		{Name: "password", Value: ""},
-		{Name: "domain", Value: ""},
-		{Name: "security", Value: "nla"},
-		{Name: "ignore-cert", Value: "true"},
-		{Name: "enable-drive", Value: "true"},
-		{Name: "drive-name", Value: "GuacWin"},
-		{Name: "resize-method", Value: "display-update"},
-		{Name: "color-depth", Value: "32"},
-		{Name: "width", Value: "1280"},
-		{Name: "height", Value: "800"},
-	},
-	"vnc": {
-		{Name: "hostname", Value: ""},
-		{Name: "port", Value: "5900"},
-		{Name: "password", Value: ""},
-		{Name: "color-depth", Value: "32"},
-		{Name: "clipboard-encoding", Value: ""},
-	},
-	"ssh": {
-		{Name: "hostname", Value: ""},
-		{Name: "port", Value: "22"},
-		{Name: "username", Value: ""},
-		{Name: "password", Value: ""},
-		{Name: "font-size", Value: "12"},
-		{Name: "terminal-type", Value: "xterm-256color"},
-		{Name: "scrollback", Value: "1000"},
-	},
-	"telnet": {
-		{Name: "hostname", Value: ""},
-		{Name: "port", Value: "23"},
-		{Name: "username", Value: ""},
-		{Name: "password", Value: ""},
-	},
-}
-
-// Protocols returns the protocols GuacWin offers, in display order.
-func Protocols() []string { return []string{"rdp", "vnc", "ssh", "telnet"} }
-
-// ProtocolLabel returns a short Japanese label for a protocol.
-func ProtocolLabel(p string) string {
-	switch strings.ToLower(p) {
-	case "rdp":
-		return "RDP (Windows デスクトップ)"
-	case "vnc":
-		return "VNC"
-	case "ssh":
-		return "SSH (ターミナル)"
-	case "telnet":
-		return "Telnet"
-	default:
-		return p
-	}
-}
-
-// DefaultParams returns a copy of the default parameter set for protocol, with
-// hostname left empty.
-func DefaultParams(protocol string) []Param {
-	src, ok := protocolDefaults[strings.ToLower(protocol)]
-	if !ok {
-		src = protocolDefaults["rdp"]
-	}
-	out := make([]Param, len(src))
-	copy(out, src)
-	return out
-}
-
-// DefaultPort returns the well known port for a protocol.
-func DefaultPort(protocol string) string {
-	switch strings.ToLower(protocol) {
-	case "rdp":
-		return "3389"
-	case "vnc":
-		return "5900"
-	case "ssh":
-		return "22"
-	case "telnet":
-		return "23"
-	}
-	return ""
-}
-
 // HashPassword returns the lowercase hex SHA-256 of the password, the format the
 // Guacamole XML provider expects when encoding="sha256" is set.
 func HashPassword(pw string) string {
@@ -350,6 +262,8 @@ func (c Connection) Clone() Connection {
 // Sanitise drops empty parameters, trims values and keeps "hostname" first so
 // the generated XML stays readable.
 func (c *Connection) Sanitise() {
+	c.Name = strings.TrimSpace(c.Name)
+	c.Protocol = strings.ToLower(strings.TrimSpace(c.Protocol))
 	kept := make([]Param, 0, len(c.Params))
 	for _, p := range c.Params {
 		p.Name = strings.TrimSpace(p.Name)
@@ -357,20 +271,21 @@ func (c *Connection) Sanitise() {
 		if p.Name == "" {
 			continue
 		}
+		// Known parameters with an empty value mean "use guacd's default",
+		// but a custom parameter is kept even when empty because GuacWin
+		// cannot know what an extension expects.
+		if p.Value == "" && KnownParam(c.Protocol, p.Name) {
+			continue
+		}
 		kept = append(kept, p)
 	}
 	sort.SliceStable(kept, func(i, j int) bool {
 		if kept[i].Name == "hostname" {
-			return true
-		}
-		if kept[j].Name == "hostname" {
-			return false
+			return kept[j].Name != "hostname"
 		}
 		return false
 	})
 	c.Params = kept
-	c.Name = strings.TrimSpace(c.Name)
-	c.Protocol = strings.ToLower(strings.TrimSpace(c.Protocol))
 }
 
 // Validate checks the fields the console edits.
@@ -382,7 +297,7 @@ func (c Connection) Validate() error {
 		return fmt.Errorf("接続 %q のホスト名を入力してください", c.Name)
 	}
 	switch c.Protocol {
-	case "rdp", "vnc", "ssh", "telnet":
+	case "rdp", "vnc", "ssh", "telnet", "kubernetes":
 	default:
 		return fmt.Errorf("接続 %q のプロトコルが不正です: %q", c.Name, c.Protocol)
 	}

@@ -8,6 +8,7 @@
 <title>{{.Title}} | GuacWin</title>
 <link rel="icon" type="image/svg+xml" href="/icons/app.svg">
 <link rel="stylesheet" href="/static/app.css">
+{{if same .Page "xml"}}<script src="/static/monaco/vs/loader.js" defer></script>{{end}}
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -20,7 +21,9 @@
     <nav class="nav">
       <a href="/" class="{{if same .Page "dashboard"}}active{{end}}">{{icon "dashboard"}}<span>ダッシュボード</span></a>
       <a href="/connections" class="{{if same .Page "connections"}}active{{end}}">{{icon "connections"}}<span>接続</span></a>
-      <a href="/settings" class="{{if same .Page "settings"}}active{{end}}">{{icon "settings"}}<span>設定</span></a>
+      <a href="/properties" class="{{if same .Page "properties"}}active{{end}}">{{icon "sliders"}}<span>Guacamole 設定</span></a>
+      <a href="/xml" class="{{if same .Page "xml"}}active{{end}}">{{icon "code"}}<span>XML エディタ</span></a>
+      <a href="/settings" class="{{if same .Page "settings"}}active{{end}}">{{icon "settings"}}<span>GuacWin 設定</span></a>
       <a href="/logs" class="{{if same .Page "logs"}}active{{end}}">{{icon "logs"}}<span>ログ</span></a>
       <a href="/about" class="{{if same .Page "about"}}active{{end}}">{{icon "info"}}<span>このソフトウェア</span></a>
     </nav>

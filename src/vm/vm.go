@@ -80,7 +80,7 @@ func (p Preparer) client() *http.Client {
 
 // Ready reports whether the kernel and the assembled initramfs exist.
 func Ready(cfg *config.Config) bool {
-	for _, path := range []string{cfg.Abs(cfg.VM.KernelPath), cfg.Abs(cfg.VM.InitrdPath)} {
+	for _, path := range []string{cfg.ResourcePath(cfg.VM.KernelPath), cfg.ResourcePath(cfg.VM.InitrdPath)} {
 		st, err := os.Stat(path)
 		if err != nil || st.Size() < 1<<20 {
 			return false
@@ -101,7 +101,7 @@ type Status struct {
 
 // Inspect reports the appliance state without downloading anything.
 func Inspect(cfg *config.Config) Status {
-	st := Status{Kernel: cfg.Abs(cfg.VM.KernelPath), Initrd: cfg.Abs(cfg.VM.InitrdPath)}
+	st := Status{Kernel: cfg.ResourcePath(cfg.VM.KernelPath), Initrd: cfg.ResourcePath(cfg.VM.InitrdPath)}
 	if fi, err := os.Stat(st.Kernel); err == nil {
 		st.KernelMB = float64(fi.Size()) / (1 << 20)
 	}
@@ -123,8 +123,8 @@ func (p Preparer) Prepare(ctx context.Context) error {
 		return err
 	}
 
-	kernelDst := cfg.Abs(cfg.VM.KernelPath)
-	initrdDst := cfg.Abs(cfg.VM.InitrdPath)
+	kernelDst := cfg.ResourcePath(cfg.VM.KernelPath)
+	initrdDst := cfg.ResourcePath(cfg.VM.InitrdPath)
 
 	baseDst := filepath.Join(dir, "initramfs-virt.base")
 
@@ -288,6 +288,29 @@ func AccelArgs(accel string) []string {
 	}
 }
 
+// VerifyQemu starts qemu-system-x86_64.exe with --version and reports the
+// first output line. It turns "the appliance never answers" into a clear
+// message when a DLL or a firmware file is missing.
+func VerifyQemu(qemuExe string) (string, error) {
+	out, err := runQemu(qemuExe, "--version")
+	text := strings.TrimSpace(string(out))
+	first := text
+	if i := strings.IndexAny(first, "\r\n"); i >= 0 {
+		first = first[:i]
+	}
+	if err != nil {
+		detail := first
+		if detail == "" {
+			detail = err.Error()
+		}
+		return detail, fmt.Errorf("QEMU を起動できません: %s", detail)
+	}
+	if !strings.Contains(strings.ToLower(text), "qemu") {
+		return first, fmt.Errorf("QEMU の応答が想定と異なります: %s", first)
+	}
+	return first, nil
+}
+
 // DetectAccel asks QEMU which accelerators it can use on this machine.
 func DetectAccel(qemuExe string) string {
 	out, err := runQemu(qemuExe, "-accel", "help")
@@ -302,6 +325,25 @@ func DetectAccel(qemuExe string) string {
 	return "tcg"
 }
 
+// BiosDir returns the folder that holds the QEMU firmware (bios-256k.bin and
+// friends). The official QEMU for Windows package keeps them either next to
+// qemu-system-x86_64.exe or in its share\ subfolder; older GuacWin versions
+// looked nowhere, so QEMU refused to start with "Could not find firmware".
+func BiosDir(cfg *config.Config) string {
+	qemu := cfg.ResourcePath(cfg.VM.QemuExe)
+	dir := filepath.Dir(qemu)
+	for _, candidate := range []string{
+		dir,
+		filepath.Join(dir, "share"),
+		cfg.VMDir(),
+	} {
+		if fileExists(filepath.Join(candidate, "bios-256k.bin"), 1024) {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // Args builds the QEMU command line for the appliance.
 func Args(cfg *config.Config, accel string) []string {
 	args := []string{
@@ -309,16 +351,22 @@ func Args(cfg *config.Config, accel string) []string {
 		"-machine", "q35",
 		"-m", fmt.Sprintf("%d", cfg.VM.MemoryMB),
 		"-smp", fmt.Sprintf("%d", cfg.VM.CPUs),
+		// No graphics card at all: the appliance is a serial console only.
+		// "-vga none" also removes the need for vgabios-stdvga.bin.
+		"-vga", "none",
 		"-display", "none",
 		"-monitor", "none",
 		"-no-reboot",
 		"-rtc", "base=utc",
-		"-kernel", cfg.Abs(cfg.VM.KernelPath),
-		"-initrd", cfg.Abs(cfg.VM.InitrdPath),
+		"-kernel", cfg.ResourcePath(cfg.VM.KernelPath),
+		"-initrd", cfg.ResourcePath(cfg.VM.InitrdPath),
 		"-append", "console=ttyS0,115200 quiet loglevel=4",
 		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:%d", cfg.VM.GuacdPort, config.GuacdGuestPort),
 		"-device", "virtio-net-pci,netdev=net0,romfile=",
 		"-serial", "stdio",
+	}
+	if dir := BiosDir(cfg); dir != "" {
+		args = append(args, "-L", dir)
 	}
 	args = append(AccelArgs(accel), args...)
 	if len(cfg.VM.ExtraArgs) > 0 {

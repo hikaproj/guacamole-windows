@@ -1,0 +1,37 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "code"}}</span>
+    <div>
+      <h2>user-mapping.xml</h2>
+      <p class="muted small">ユーザーと接続を定義する XML を直接編集します。保存前に XML の妥当性を確認します</p>
+    </div>
+    <span class="pill idle">{{.XMLPath}}</span>
+  </header>
+  <div class="toolbar">
+    <button class="btn primary" id="xml-save">{{icon "save"}}<span>保存</span></button>
+    <button class="btn" id="xml-reload">{{icon "restart"}}<span>再読み込み</span></button>
+    <button class="btn" id="xml-format">{{icon "grid"}}<span>整形</span></button>
+    <span class="pill idle" id="xml-state">読み込み中</span>
+    <span class="muted small" id="xml-detail"></span>
+  </div>
+  <div id="xml-editor" class="monaco-host" aria-label="user-mapping.xml エディタ"></div>
+  <p class="hint">Ctrl+S でも保存できます。保存すると以前の内容は <code>user-mapping.xml.bak</code> に残ります。</p>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "info"}}</span>
+    <div>
+      <h2>XML の書き方</h2>
+      <p class="muted small">Guacamole の XML 認証が読む最小限の構造です</p>
+    </div>
+  </header>
+  <ul class="bullets">
+    <li><code>&lt;authorize username="..." password="..."&gt;</code> が 1 人分のログイン情報です。複数書くと複数ユーザーになります。</li>
+    <li>パスワードは <code>encoding="plain"</code> ならそのまま、<code>encoding="sha256"</code> なら SHA-256 の 16 進文字列です。</li>
+    <li><code>&lt;connection name="..."&gt;</code> の中に <code>&lt;protocol&gt;</code> と <code>&lt;param name="..."&gt;値&lt;/param&gt;</code> を書きます。</li>
+    <li>接続の設定項目は「接続」画面のフォームからも編集できます。こちらは上級者向けです。</li>
+  </ul>
+</section>
+{{end}}

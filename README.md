@@ -15,6 +15,12 @@ Windows 上で [Apache Guacamole](https://guacamole.apache.org/) をそのまま
 > フォーク元のソースコードは含まず、Windows ネイティブで動かすためのランナー GuacWin の一式のみを置いています。
 > フォーク元の履歴はこのリポジトリの履歴に残っています。
 
+> このリポジトリについて
+>
+> GuacWin は Apache Guacamole を Windows ネイティブで動かすための非公式ランナーです。
+> 本家 `apache/guacamole-server` のソースコードを改変したものではなく、公式の配布物をそのまま利用します。
+> 本家は https://github.com/apache/guacamole-server を参照してください。
+
 ```
  ブラウザ
    |
@@ -45,9 +51,9 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 | --- | --- |
 | WSL / Docker | 不要。Hyper-V の有効化も必須ではありません (WHPX があれば使い、無ければ TCG) |
 | 公式ソフトウェア | Guacamole 1.6.0、guacd 1.6.0 (Alpine の公式パッケージ)、Tomcat 9、Temurin JRE 21、Alpine 3.25、QEMU |
-| 管理コンソール | 状態表示、起動・停止・再起動、接続 (RDP/VNC/SSH/Telnet) の編集、ライブログ、設定 |
+| 管理コンソール | 状態表示、起動・停止・再起動、接続 (RDP/VNC/SSH/Telnet/Kubernetes) の編集、Guacamole 設定、Monaco XML エディタ、ライブログ、GuacWin 設定 |
 | ポータブル | `data\` にすべて保存。USB メモリで持ち運べる。レジストリを書かない |
-| インストーラ | Program Files へ配置、スタートメニュー、アンインストーラ、任意でファイアウォール規則と Windows サービス |
+| インストーラ | Program Files へ配置し、実行環境 (約 250 MB) をその場で取得。任意のインストール先、スタートメニュー、アンインストーラ、任意でファイアウォール規則と Windows サービス |
 | 通知領域 | `guacwin-tray.exe` (Win32 API 直叩き、追加ランタイム不要) と PowerShell 版の両方 |
 | 絵文字 | 0 個。すべて 24x24 の自作 SVG アイコンと生成した `.ico` |
 | 依存関係 | Go の標準ライブラリのみ (cgo なし)。ビルドは `go build` だけ |
@@ -70,25 +76,24 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 1. `GuacWin-Setup.exe` を実行します (管理者権限)。
    `installer\Install.cmd` から PowerShell 版インストーラを使うこともできます。
+   インストール先は任意のフォルダーを選べます (空白を含むパスも可)。
+   インストーラはその場で `runtime\` に Tomcat / JRE / QEMU / `guacamole.war` /
+   guacd アプライアンスを取得します (約 250 MB、数分)。完了時点で追加の
+   PowerShell 操作は不要です。オフラインで入れたい場合は
+   `GuacWin-Setup.exe /SKIP_RUNTIME` で取得を省略できます。
 2. セットアップ完了時に「管理コンソールを起動する」を選ぶと
    `http://127.0.0.1:38180/` が開きます。
-3. ダッシュボードの「実行環境の準備」に従い、PowerShell で次を実行します。
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\scripts\fetch-runtime.ps1"
-   ```
-
-   約 250 MB をダウンロードし、`guacd` アプライアンスまで自動で組み立てます。
-4. 「起動」を押し、状態が「稼働中」になったら「Guacamole を開く」を押します。
-5. 初回のユーザー名は `guacadmin`、パスワードは
-   `data\guacamole\user-mapping.xml` に生成されます。
-   管理コンソールの「接続」画面から変更してください。
+3. 「起動」を押し、状態が「稼働中」になったら「Guacamole を開く」を押します。
+4. 初回のユーザー名は `guacadmin`、パスワードは
+   `%ProgramData%\GuacWin\data\guacamole\user-mapping.xml` に生成されます
+   (コンソールのログにも表示されます)。「接続」画面で変更してください。
 
 ## クイックスタート (ポータブル版)
 
 1. `GuacWin-Portable.zip` を任意のフォルダーに展開します (例: `D:\Tools\GuacWin-Portable`)。
 2. `Start-GuacWin.bat` を実行します。
-3. 初回は `scripts\fetch-runtime.ps1 -Root "<展開先>"` で実行環境を取得します。
+3. 初回は `scripts\fetch-runtime.ps1 -Root "<展開先>"` で実行環境を取得します
+   (すでに `GuacWin-Guacd-Appliance.zip` を展開した場合は `-SkipAppliance` で短縮できます)。
 4. 以降は `Start-GuacWin.bat` / `Stop-GuacWin.bat` だけで運用できます。
 
 レジストリもスタートメニューも変更しません。フォルダーを削除すれば元に戻ります。
@@ -129,19 +134,27 @@ guacwin version              バージョン表示
 
 ### 接続の追加
 
-「接続」画面でプロトコルを選び、ホスト名・ポート・ユーザー名・パスワードを入力します。
-保存後、Guacamole クライアントを再読み込みすると接続の一覧に現れます。
+「接続」画面でプロトコルを選ぶと、そのプロトコルの設定フォームに切り替わります。
+ホスト名・ポート・認証・画面・ファイル転送・印刷・音声・パフォーマンス・
+ゲートウェイ・RemoteApp・録画など、Guacamole 1.6.0 の全パラメータを
+日本語の説明付きで編集できます。接続ごとの独自パラメータは
+「その他のパラメータ」に `名前=値` で残せます。
 
-追加パラメータは 1 行 1 つ `key=value` 形式で指定できます。よく使うもの:
+対応プロトコル: RDP / VNC / SSH / Telnet / Kubernetes。
 
-| プロトコル | パラメータ | 意味 |
-| --- | --- | --- |
-| RDP | `security=nla` / `tls` / `rdp` | セキュリティ層 |
-| RDP | `ignore-cert=true` | 自己署名証明書を受け入れる |
-| RDP | `enable-drive=true` / `drive-name=GuacWin` | ローカルフォルダーの共有 |
-| RDP | `resize-method=display-update` | ウィンドウに合わせて解像度を変更 |
-| VNC | `color-depth=32` | 色深度 |
-| SSH | `font-size=14` / `terminal-type=xterm-256color` | 端末の見た目 |
+### Guacamole 設定 (guacamole.properties)
+
+「Guacamole 設定」画面で、`guacd-hostname` `guacd-port` `guacd-ssl`
+`api-session-timeout` `api-max-request-size` `allowed-languages`
+`case-sensitivity` `enable-environment-properties` `extension-priority`
+`log-level` `skip-if-unavailable` を編集できます。コメント行と未知のプロパティは
+保存してもそのまま残ります。
+
+### XML エディタ
+
+「XML エディタ」画面では、同梱の Monaco Editor (オフライン、CDN 不要) で
+`user-mapping.xml` を直接編集できます。XML の構文強調、行番号、整形、
+保存前の妥当性検査に対応し、保存時は以前の内容を `user-mapping.xml.bak` に残します。
 
 ---
 
@@ -152,7 +165,7 @@ guacwin version              バージョン表示
 - Tomcat の待ち受けは既定で `127.0.0.1` です。LAN 公開は設定画面で明示的に切り替えます。
 - `user-mapping.xml` は `data\guacamole\` に作成され、現在のユーザーだけが読めます。
 - パスワードは平文のほか SHA-256 ハッシュでも保存できます。
-- 管理コンソールの CSP は `default-src 'self'` で、外部リソースを読み込みません。
+- 管理コンソールの CSP は `default-src 'self'` で、外部リソースを読み込みません。Monaco Editor は同梱ファイルだけを使います。
 
 詳細は [wiki/Security.md](wiki/Security.md) を参照してください。
 
@@ -230,7 +243,7 @@ Windows 側の同じ場所に展開すれば起動時のダウンロードが無
 | 症状 | 確認すること |
 | --- | --- |
 | 「実行環境が未取得です」 | `scripts\fetch-runtime.ps1` を実行したか。`guacwin doctor` で不足を確認 |
-| guacd が起動しない | ログに `guacd-appliance` の行が出ているか。QEMU のパスと `runtime\vm\` の 2 ファイルを確認 |
+| guacd が起動しない | `guacwin doctor` で QEMU・カーネル・initramfs を確認。`runtime\qemu\` に `SDL3.dll` と `bios-256k.bin` があるか (fetch-runtime が自動で補います) |
 | 起動が遅い (1〜2 分) | netinstall 版は初回に Alpine のリポジトリから guacamole-server を取得します。オフライン版なら数秒です |
 | Tomcat が起動しない | ポート 38080 の競合、`runtime\jre\bin\java.exe` の有無、ヒープサイズ |
 | 画面が真っ白 | ブラウザの開発者ツールで WebSocket を確認。プロキシが WebSocket を遮断していないか |

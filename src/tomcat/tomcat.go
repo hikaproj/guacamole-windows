@@ -26,15 +26,15 @@ import (
 // deploys guacamole.war. It is idempotent and cheap enough to call on every
 // start.
 func Prepare(cfg *config.Config, logf func(string, ...any)) error {
-	home := cfg.Abs(cfg.Tomcat.Home)
+	home := cfg.ResourcePath(cfg.Tomcat.Home)
 	base := cfg.TomcatBase()
 
 	bootstrap := filepath.Join(home, "bin", "bootstrap.jar")
 	if _, err := os.Stat(bootstrap); err != nil {
 		return fmt.Errorf("Tomcat が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", home)
 	}
-	if _, err := os.Stat(cfg.Abs(cfg.Tomcat.JavaExe)); err != nil {
-		return fmt.Errorf("Java (JRE) が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", cfg.Abs(cfg.Tomcat.JavaExe))
+	if _, err := os.Stat(cfg.ResourcePath(cfg.Tomcat.JavaExe)); err != nil {
+		return fmt.Errorf("Java (JRE) が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", cfg.ResourcePath(cfg.Tomcat.JavaExe))
 	}
 
 	for _, d := range []string{base, filepath.Join(base, "logs"), filepath.Join(base, "temp"),
@@ -58,26 +58,28 @@ func Prepare(cfg *config.Config, logf func(string, ...any)) error {
 	}
 
 	// Deploy guacamole.war
-	warSrc := cfg.Abs(cfg.Tomcat.WarPath)
+	warSrc := cfg.ResourcePath(cfg.Tomcat.WarPath)
 	warDst := filepath.Join(base, "webapps", cfg.Guac.ContextPath+".war")
 	if err := copyIfNewer(warSrc, warDst); err != nil {
 		return err
 	}
 
-	// GUACAMOLE_HOME: guacamole.properties always reflects the current settings.
+	// GUACAMOLE_HOME: create guacamole.properties once; afterwards the user owns
+	// it and the console editor keeps comments and extension properties intact.
 	guacHome := cfg.GuacamoleHome()
 	if err := os.MkdirAll(guacHome, 0o755); err != nil {
 		return err
 	}
-	changed, err := guacxml.WriteProperties(cfg.PropertiesPath(), guacxml.PropertiesOptions{
-		GuacdHostname: "127.0.0.1",
-		GuacdPort:     cfg.VM.GuacdPort,
-	})
-	if err != nil {
-		return err
-	}
-	if changed && logf != nil {
-		logf("guacamole.properties を更新しました: %s", cfg.PropertiesPath())
+	if _, err := os.Stat(cfg.PropertiesPath()); errors.Is(err, os.ErrNotExist) {
+		if _, err := guacxml.WriteProperties(cfg.PropertiesPath(), guacxml.PropertiesOptions{
+			GuacdHostname: "127.0.0.1",
+			GuacdPort:     cfg.VM.GuacdPort,
+		}); err != nil {
+			return err
+		}
+		if logf != nil {
+			logf("guacamole.properties を作成しました: %s", cfg.PropertiesPath())
+		}
 	}
 	if _, err := os.Stat(cfg.UserMappingPath()); errors.Is(err, os.ErrNotExist) {
 		m := guacxml.Default()
@@ -145,9 +147,9 @@ type CommandLine struct {
 // Command builds the java command line. Running Bootstrap directly (instead of
 // catalina.bat) keeps one supervised java.exe whose stdout GuacWin can capture.
 func Command(cfg *config.Config) (CommandLine, error) {
-	home := cfg.Abs(cfg.Tomcat.Home)
+	home := cfg.ResourcePath(cfg.Tomcat.Home)
 	base := cfg.TomcatBase()
-	java := cfg.Abs(cfg.Tomcat.JavaExe)
+	java := cfg.ResourcePath(cfg.Tomcat.JavaExe)
 
 	if _, err := os.Stat(java); err != nil {
 		return CommandLine{}, fmt.Errorf("Java が見つかりません: %s", java)
@@ -203,9 +205,9 @@ func Shutdown(cfg *config.Config, timeout time.Duration) error {
 // Ready reports whether the runtime files look complete.
 func Ready(cfg *config.Config) bool {
 	checks := []string{
-		filepath.Join(cfg.Abs(cfg.Tomcat.Home), "bin", "bootstrap.jar"),
-		cfg.Abs(cfg.Tomcat.JavaExe),
-		cfg.Abs(cfg.Tomcat.WarPath),
+		filepath.Join(cfg.ResourcePath(cfg.Tomcat.Home), "bin", "bootstrap.jar"),
+		cfg.ResourcePath(cfg.Tomcat.JavaExe),
+		cfg.ResourcePath(cfg.Tomcat.WarPath),
 	}
 	for _, p := range checks {
 		if st, err := os.Stat(p); err != nil || st.Size() == 0 {

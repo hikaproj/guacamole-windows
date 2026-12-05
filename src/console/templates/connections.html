@@ -55,39 +55,28 @@
         </label>
         <label>
           <span>プロトコル</span>
-          <select name="protocol">
-            {{range $.Protocols}}
-            <option value="{{.}}" {{if same $c.Protocol .}}selected{{end}}>{{protocolName .}}</option>
+          <select name="protocol" class="proto-select">
+            {{range $.Catalog}}
+            <option value="{{.ID}}" {{if same $c.Protocol .ID}}selected{{end}}>{{.Label}}</option>
             {{end}}
           </select>
         </label>
       </div>
-      <div class="row">
-        <label class="grow">
-          <span>ホスト名 / IP アドレス</span>
-          <input type="text" name="hostname" value="{{$c.Get "hostname"}}" required>
-        </label>
-        <label class="narrow">
-          <span>ポート</span>
-          <input type="text" name="port" value="{{$c.Get "port"}}" inputmode="numeric">
-        </label>
-        <label>
-          <span>ユーザー名</span>
-          <input type="text" name="username" value="{{$c.Get "username"}}" autocomplete="off">
-        </label>
-        <label>
-          <span>パスワード</span>
-          <input type="password" name="password" value="" autocomplete="new-password" placeholder="{{if $c.Get "password"}}設定済み (変更する場合のみ入力){{else}}未設定{{end}}">
-        </label>
-      </div>
-      <label>
-        <span>追加パラメータ <small class="muted">1 行に 1 つ、key=value 形式</small></span>
-        <textarea name="params" rows="3" spellcheck="false">{{range $c.Params}}{{if and (ne .Name "hostname") (ne .Name "port") (ne .Name "username") (ne .Name "password")}}{{.Name}}={{.Value}}
-{{end}}{{end}}</textarea>
-      </label>
+      {{template "fields" (fieldsAll $c)}}
+      <details class="pgroup extras">
+        <summary><span>その他のパラメータ</span>{{if customParams $c}}<span class="mark">設定済み</span>{{end}}</summary>
+        <div class="fields">
+          <label class="field">
+            <span class="field-label">独自 / 拡張機能のパラメータ</span>
+            <textarea name="extra" rows="3" spellcheck="false" placeholder="key=value">{{customParams $c}}</textarea>
+            <small class="field-desc">上のフォームにないパラメータを 1 行に 1 つ「名前=値」で指定します。保存しても消えません。</small>
+          </label>
+        </div>
+      </details>
       <div class="form-foot">
         <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
         <button class="btn danger" type="submit" formaction="/connections/delete" onclick="return confirm('この接続を削除します。よろしいですか？')">{{icon "trash"}}<span>削除</span></button>
+        <span class="muted small">保存後、Guacamole クライアントを再読み込みすると反映されます。</span>
       </div>
     </form>
   </article>
@@ -95,7 +84,7 @@
   <article class="card empty">
     {{icon "connections"}}
     <h2>接続がまだありません</h2>
-    <p class="muted">下のフォームから RDP / VNC / SSH の接続先を追加してください。</p>
+    <p class="muted">下のフォームから RDP / VNC / SSH / Telnet / Kubernetes の接続先を追加してください。</p>
   </article>
   {{end}}
 </section>
@@ -105,7 +94,7 @@
     <span class="icon-box">{{icon "add"}}</span>
     <div>
       <h2>接続を追加</h2>
-      <p class="muted small">プロトコルを選ぶと既定のポートとパラメータが入ります</p>
+      <p class="muted small">プロトコルを選ぶと、そのプロトコルの設定項目に切り替わります</p>
     </div>
   </header>
   <form class="form" method="post" action="/connections/save" id="new-connection">
@@ -119,33 +108,22 @@
       </label>
       <label>
         <span>プロトコル</span>
-        <select name="protocol" id="new-protocol">
-          {{range .Protocols}}<option value="{{.}}">{{protocolName .}}</option>{{end}}
+        <select name="protocol" class="proto-select">
+          {{range .Catalog}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
         </select>
       </label>
     </div>
-    <div class="row">
-      <label class="grow">
-        <span>ホスト名 / IP アドレス</span>
-        <input type="text" name="hostname" placeholder="192.168.0.10" required>
-      </label>
-      <label class="narrow">
-        <span>ポート</span>
-        <input type="text" name="port" value="3389" inputmode="numeric" id="new-port">
-      </label>
-      <label>
-        <span>ユーザー名</span>
-        <input type="text" name="username" autocomplete="off">
-      </label>
-      <label>
-        <span>パスワード</span>
-        <input type="password" name="password" autocomplete="new-password">
-      </label>
-    </div>
-    <label>
-      <span>追加パラメータ <small class="muted">空欄ならプロトコルの既定値を使用します</small></span>
-      <textarea name="params" rows="3" spellcheck="false" placeholder="security=nla&#10;ignore-cert=true"></textarea>
-    </label>
+    {{template "fields" (newFields)}}
+    <details class="pgroup extras">
+      <summary><span>その他のパラメータ</span></summary>
+      <div class="fields">
+        <label class="field">
+          <span class="field-label">独自 / 拡張機能のパラメータ</span>
+          <textarea name="extra" rows="3" spellcheck="false" placeholder="key=value"></textarea>
+          <small class="field-desc">上のフォームにないパラメータを 1 行に 1 つ「名前=値」で指定します。</small>
+        </label>
+      </div>
+    </details>
     <div class="form-foot">
       <button class="btn primary" type="submit">{{icon "add"}}<span>追加</span></button>
       <span class="muted small">保存後、Guacamole クライアントを再読み込みすると一覧に表示されます。</span>
