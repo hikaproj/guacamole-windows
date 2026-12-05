@@ -1,0 +1,435 @@
+// Package config loads, defaults and persists the GuacWin settings file.
+//
+// A GuacWin installation is either "installed" (ProgramData\GuacWin) or
+// "portable" (everything below the folder that holds GuacWin.exe). The settings
+// file records paths relative to that root so a portable folder can be moved or
+// copied to a USB stick without editing anything.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// Default TCP ports. They were chosen to avoid the usual suspects (8080 is only
+// used when the user has nothing else on it) and to keep everything on loopback.
+const (
+	DefaultConsolePort  = 18080
+	DefaultGuacPort     = 8080
+	DefaultShutdownPort = 8005
+	DefaultGuacdPort    = 4822
+)
+
+// VMConfig describes the portable QEMU appliance that runs guacd.
+type VMConfig struct {
+	// Enabled turns the appliance on. When false GuacWin expects an already
+	// reachable guacd (for example one running on another machine).
+	Enabled bool `json:"enabled"`
+	// QemuExe is qemu-system-x86_64.exe. Relative paths are resolved against
+	// the GuacWin root so the runtime can be moved together with the app.
+	QemuExe string `json:"qemuExe"`
+	// KernelPath and InitrdPath are the Alpine boot files used by the appliance.
+	KernelPath string `json:"kernelPath"`
+	InitrdPath string `json:"initrdPath"`
+	// MemoryMB and CPUs size the micro VM.
+	MemoryMB int `json:"memoryMB"`
+	CPUs     int `json:"cpus"`
+	// GuacdPort is the host port forwarded to the guest guacd.
+	GuacdPort int `json:"guacdPort"`
+	// Accel is "auto", "whpx" or "tcg".
+	Accel string `json:"accel"`
+	// Diskless installs guacamole-server at boot into the guest RAM disk. When
+	// the initrd was pre-baked with guacd (build-guacd-image.sh -offline) this
+	// is detected automatically and the package install is skipped.
+	OfflineGuacd bool `json:"offlineGuacd"`
+	// ExtraArgs are appended to the QEMU command line verbatim.
+	ExtraArgs []string `json:"extraArgs"`
+}
+
+// TomcatConfig points at the bundled Servlet container and the JRE.
+type TomcatConfig struct {
+	Home         string `json:"home"`
+	JavaExe      string `json:"javaExe"`
+	Port         int    `json:"port"`
+	ShutdownPort int    `json:"shutdownPort"`
+	HeapMB       int    `json:"heapMB"`
+	WarPath      string `json:"warPath"`
+	// BindAddr is the interface Tomcat listens on. 127.0.0.1 keeps Guacamole
+	// reachable only from this computer; 0.0.0.0 publishes it on the LAN.
+	BindAddr string `json:"bindAddr"`
+}
+
+// GuacConfig holds the settings of the Guacamole web application itself.
+type GuacConfig struct {
+	Port        int    `json:"port"`
+	ContextPath string `json:"contextPath"`
+	HomeDir     string `json:"homeDir"`
+	Hostname    string `json:"hostname"`
+	SSL         bool   `json:"ssl"`
+}
+
+// Config is the whole settings document.
+type Config struct {
+	// Root is the installation folder. It is not serialised; Load sets it.
+	Root string `json:"-"`
+
+	DataDir     string `json:"dataDir"`
+	RuntimeDir  string `json:"runtimeDir"`
+	LogDir      string `json:"logDir"`
+	ConsoleAddr string `json:"consoleAddr"`
+	ConsolePort int    `json:"consolePort"`
+	OpenBrowser bool   `json:"openBrowser"`
+	AutoStart   bool   `json:"autoStart"`
+
+	VM     VMConfig     `json:"vm"`
+	Tomcat TomcatConfig `json:"tomcat"`
+	Guac   GuacConfig   `json:"guac"`
+}
+
+// Default returns a configuration whose relative paths are filled in and whose
+// ports are the project defaults.
+func Default(root string) *Config {
+	c := &Config{
+		Root:        root,
+		DataDir:     "data",
+		RuntimeDir:  "runtime",
+		LogDir:      filepath.Join("data", "logs"),
+		ConsoleAddr: "127.0.0.1",
+		ConsolePort: DefaultConsolePort,
+		OpenBrowser: true,
+		AutoStart:   true,
+		VM: VMConfig{
+			Enabled:    true,
+			QemuExe:    filepath.Join("runtime", "qemu", "qemu-system-x86_64.exe"),
+			KernelPath: filepath.Join("runtime", "vm", "vmlinuz-virt"),
+			InitrdPath: filepath.Join("runtime", "vm", "guacd-initramfs.cpio.gz"),
+			MemoryMB:   512,
+			CPUs:       2,
+			GuacdPort:  DefaultGuacdPort,
+			Accel:      "auto",
+		},
+		Tomcat: TomcatConfig{
+			Home:         filepath.Join("runtime", "tomcat"),
+			JavaExe:      filepath.Join("runtime", "jre", "bin", "java.exe"),
+			Port:         DefaultGuacPort,
+			ShutdownPort: DefaultShutdownPort,
+			HeapMB:       768,
+			WarPath:      filepath.Join("runtime", "tomcat", "webapps", "guacamole.war"),
+			BindAddr:     "127.0.0.1",
+		},
+		Guac: GuacConfig{
+			Port:        DefaultGuacPort,
+			ContextPath: "guacamole",
+			HomeDir:     filepath.Join("data", "guacamole"),
+			Hostname:    "127.0.0.1",
+			SSL:         false,
+		},
+	}
+	return c
+}
+
+// FilePath is the location of the settings document for this root.
+func FilePath(root string) string {
+	return filepath.Join(root, "config", "guacwin.json")
+}
+
+// PortableRoot reports whether root looks like a portable folder, i.e. it holds
+// a data directory next to the executable.
+func PortableRoot(dir string) bool {
+	st, err := os.Stat(filepath.Join(dir, "data"))
+	return err == nil && st.IsDir()
+}
+
+// DefaultRoot decides where GuacWin keeps its data when the user did not say.
+// A writable folder with a data directory next to the executable wins (portable);
+// otherwise the per-machine ProgramData folder is used on Windows, because a
+// Program Files installation is read-only for a normal user.
+func DefaultRoot(exeDir string) string {
+	if PortableRoot(exeDir) && dirWritable(exeDir) {
+		return exeDir
+	}
+	if runtime.GOOS == "windows" {
+		if pd := os.Getenv("ProgramData"); pd != "" {
+			return filepath.Join(pd, "GuacWin")
+		}
+		if lad := os.Getenv("LOCALAPPDATA"); lad != "" {
+			return filepath.Join(lad, "GuacWin")
+		}
+	}
+	if hd, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(hd, ".guacwin")
+	}
+	return exeDir
+}
+
+// Load reads root/config/guacwin.json, applies defaults for anything missing and
+// writes the file back when it did not exist yet.
+func Load(root string) (*Config, error) {
+	c := Default(root)
+	path := FilePath(root)
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(data, c); err != nil {
+			return nil, fmt.Errorf("設定ファイルを読み取れません (%s): %w", path, err)
+		}
+	case errors.Is(err, os.ErrNotExist):
+		// keep defaults
+	default:
+		return nil, fmt.Errorf("設定ファイルにアクセスできません (%s): %w", path, err)
+	}
+	c.Root = root
+	c.normalise()
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if err := c.Save(); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+func (c *Config) normalise() {
+	d := Default(c.Root)
+	if c.DataDir == "" {
+		c.DataDir = d.DataDir
+	}
+	if c.RuntimeDir == "" {
+		c.RuntimeDir = d.RuntimeDir
+	}
+	if c.LogDir == "" {
+		c.LogDir = d.LogDir
+	}
+	if c.ConsoleAddr == "" {
+		c.ConsoleAddr = d.ConsoleAddr
+	}
+	if c.ConsolePort == 0 {
+		c.ConsolePort = d.ConsolePort
+	}
+	if c.VM.QemuExe == "" {
+		c.VM.QemuExe = d.VM.QemuExe
+	}
+	if c.VM.KernelPath == "" {
+		c.VM.KernelPath = d.VM.KernelPath
+	}
+	if c.VM.InitrdPath == "" {
+		c.VM.InitrdPath = d.VM.InitrdPath
+	}
+	if c.VM.MemoryMB <= 0 {
+		c.VM.MemoryMB = d.VM.MemoryMB
+	}
+	if c.VM.CPUs <= 0 {
+		c.VM.CPUs = d.VM.CPUs
+	}
+	if c.VM.GuacdPort == 0 {
+		c.VM.GuacdPort = d.VM.GuacdPort
+	}
+	if c.VM.Accel == "" {
+		c.VM.Accel = d.VM.Accel
+	}
+	if c.Tomcat.Home == "" {
+		c.Tomcat.Home = d.Tomcat.Home
+	}
+	if c.Tomcat.JavaExe == "" {
+		c.Tomcat.JavaExe = d.Tomcat.JavaExe
+	}
+	if c.Tomcat.Port == 0 {
+		c.Tomcat.Port = d.Tomcat.Port
+	}
+	if c.Tomcat.ShutdownPort == 0 {
+		c.Tomcat.ShutdownPort = d.Tomcat.ShutdownPort
+	}
+	if c.Tomcat.HeapMB <= 0 {
+		c.Tomcat.HeapMB = d.Tomcat.HeapMB
+	}
+	if c.Tomcat.WarPath == "" {
+		c.Tomcat.WarPath = d.Tomcat.WarPath
+	}
+	if c.Tomcat.BindAddr == "" {
+		c.Tomcat.BindAddr = d.Tomcat.BindAddr
+	}
+	if c.Guac.Port == 0 {
+		c.Guac.Port = c.Tomcat.Port
+	}
+	if c.Guac.ContextPath == "" {
+		c.Guac.ContextPath = d.Guac.ContextPath
+	}
+	if c.Guac.HomeDir == "" {
+		c.Guac.HomeDir = d.Guac.HomeDir
+	}
+	if c.Guac.Hostname == "" {
+		c.Guac.Hostname = d.Guac.Hostname
+	}
+	c.Guac.ContextPath = strings.Trim(c.Guac.ContextPath, "/")
+}
+
+// Validate checks the values a typo could break.
+func (c *Config) Validate() error {
+	ports := map[string]int{
+		"管理コンソール":    c.ConsolePort,
+		"Tomcat":     c.Tomcat.Port,
+		"Tomcat 停止用": c.Tomcat.ShutdownPort,
+		"guacd":      c.VM.GuacdPort,
+	}
+	for name, p := range ports {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("%s のポート番号が範囲外です: %d", name, p)
+		}
+	}
+	seen := map[int]string{}
+	for _, name := range []string{"管理コンソール", "Tomcat", "Tomcat 停止用", "guacd"} {
+		p := ports[name]
+		if other, dup := seen[p]; dup {
+			return fmt.Errorf("%s と %s が同じポート %d を使っています", other, name, p)
+		}
+		seen[p] = name
+	}
+	switch c.VM.Accel {
+	case "auto", "whpx", "tcg":
+	default:
+		return fmt.Errorf("アクセラレータは auto / whpx / tcg のいずれかです: %q", c.VM.Accel)
+	}
+	if c.Tomcat.HeapMB < 256 {
+		return fmt.Errorf("Tomcat のヒープサイズが小さすぎます: %d MB", c.Tomcat.HeapMB)
+	}
+	if c.VM.MemoryMB < 256 {
+		return fmt.Errorf("guacd VM のメモリが小さすぎます: %d MB", c.VM.MemoryMB)
+	}
+	return nil
+}
+
+// Save writes the settings document atomically.
+func (c *Config) Save() error {
+	path := FilePath(c.Root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Abs resolves a possibly relative path against the installation root.
+func (c *Config) Abs(p string) string {
+	if p == "" {
+		return ""
+	}
+	if filepath.IsAbs(p) || (len(p) > 1 && p[1] == ':') || strings.HasPrefix(p, `\\`) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(c.Root, filepath.FromSlash(p))
+}
+
+// DataPath resolves a path inside the data directory.
+func (c *Config) DataPath(parts ...string) string {
+	return filepath.Join(append([]string{c.Abs(c.DataDir)}, parts...)...)
+}
+
+// RuntimePath resolves a path inside the runtime directory.
+func (c *Config) RuntimePath(parts ...string) string {
+	return filepath.Join(append([]string{c.Abs(c.RuntimeDir)}, parts...)...)
+}
+
+// LogPath resolves a path inside the log directory.
+func (c *Config) LogPath(name string) string {
+	return filepath.Join(c.Abs(c.LogDir), name)
+}
+
+// TomcatBase is the writable CATALINA_BASE below the data folder.
+func (c *Config) TomcatBase() string { return c.DataPath("tomcat") }
+
+// GuacamoleHome is GUACAMOLE_HOME: guacamole.properties and user-mapping.xml.
+func (c *Config) GuacamoleHome() string { return c.Abs(c.Guac.HomeDir) }
+
+// PropertiesPath is guacamole.properties.
+func (c *Config) PropertiesPath() string {
+	return filepath.Join(c.GuacamoleHome(), "guacamole.properties")
+}
+
+// UserMappingPath is user-mapping.xml.
+func (c *Config) UserMappingPath() string {
+	return filepath.Join(c.GuacamoleHome(), "user-mapping.xml")
+}
+
+// VMDir is where the appliance kernel and initrd live.
+func (c *Config) VMDir() string { return c.DataPath("vm") }
+
+// GuacdAddress is the loopback address guacd listens on.
+func (c *Config) GuacdAddress() string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.VM.GuacdPort))
+}
+
+// ConsoleAddress is the listen address of the management console.
+func (c *Config) ConsoleAddress() string {
+	return net.JoinHostPort(c.ConsoleAddr, strconv.Itoa(c.ConsolePort))
+}
+
+// ConsoleURL is the browser URL of the management console.
+func (c *Config) ConsoleURL() string {
+	return "http://" + net.JoinHostPort(c.ConsoleAddr, strconv.Itoa(c.ConsolePort)) + "/"
+}
+
+// GuacamoleURL is the browser URL of the Guacamole client.
+func (c *Config) GuacamoleURL() string {
+	return fmt.Sprintf("http://127.0.0.1:%d/%s/", c.Tomcat.Port, c.Guac.ContextPath)
+}
+
+// EnsureDirs creates the writable directories GuacWin needs.
+func (c *Config) EnsureDirs() error {
+	dirs := []string{
+		filepath.Join(c.Root, "config"),
+		c.Abs(c.DataDir),
+		c.Abs(c.RuntimeDir),
+		c.Abs(c.LogDir),
+		c.TomcatBase(),
+		c.GuacamoleHome(),
+		c.VMDir(),
+	}
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return fmt.Errorf("%s を作成できません: %w", d, err)
+		}
+	}
+	return nil
+}
+
+// dirWritable reports whether the current user may create files in dir.
+func dirWritable(dir string) bool {
+	f, err := os.CreateTemp(dir, ".guacwin-write-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
+}
+
+// FindFreePort returns an unused TCP port at or above start.
+func FindFreePort(start int) int {
+	for p := start; p < start+200 && p <= 65535; p++ {
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		return p
+	}
+	return start
+}

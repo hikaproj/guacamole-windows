@@ -1,0 +1,119 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "network"}}</span>
+    <div>
+      <h2>ネットワーク</h2>
+      <p class="muted small">ポートを変更した場合は保存後に再起動してください</p>
+    </div>
+  </header>
+  <form class="form" method="post" action="/settings/save">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="row">
+      <label class="narrow">
+        <span>Tomcat (Guacamole) ポート</span>
+        <input type="number" name="tomcatPort" min="1" max="65535" value="{{.Config.Tomcat.Port}}">
+      </label>
+      <label class="narrow">
+        <span>Tomcat 停止用ポート</span>
+        <input type="number" name="shutdownPort" min="1" max="65535" value="{{.Config.Tomcat.ShutdownPort}}">
+      </label>
+      <label class="narrow">
+        <span>guacd ポート</span>
+        <input type="number" name="guacdPort" min="1" max="65535" value="{{.Config.VM.GuacdPort}}">
+      </label>
+      <label>
+        <span>待ち受けアドレス</span>
+        <select name="bindAddr">
+          <option value="127.0.0.1" {{if same .Config.Tomcat.BindAddr "127.0.0.1"}}selected{{end}}>127.0.0.1 (この PC のみ)</option>
+          <option value="0.0.0.0" {{if same .Config.Tomcat.BindAddr "0.0.0.0"}}selected{{end}}>0.0.0.0 (LAN に公開)</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint">LAN に公開すると、同じネットワークの他の端末から Guacamole にアクセスできます。その場合は Windows ファイアウォールで Tomcat のポートを許可してください。</p>
+
+    <h3 class="sub">guacd アプライアンス</h3>
+    <div class="row">
+      <label class="narrow">
+        <span>メモリ (MB)</span>
+        <input type="number" name="memoryMB" min="256" max="8192" step="64" value="{{.Config.VM.MemoryMB}}">
+      </label>
+      <label class="narrow">
+        <span>仮想 CPU</span>
+        <input type="number" name="cpus" min="1" max="16" value="{{.Config.VM.CPUs}}">
+      </label>
+      <label>
+        <span>アクセラレータ</span>
+        <select name="accel">
+          <option value="auto" {{if same .Config.VM.Accel "auto"}}selected{{end}}>自動 (WHPX があれば使用)</option>
+          <option value="whpx" {{if same .Config.VM.Accel "whpx"}}selected{{end}}>WHPX (Windows Hypervisor Platform)</option>
+          <option value="tcg" {{if same .Config.VM.Accel "tcg"}}selected{{end}}>TCG (ソフトウェア実行)</option>
+        </select>
+      </label>
+      <label class="check">
+        <span>guacd を initramfs に同梱済み (オフライン運用)</span>
+        <input type="checkbox" name="offlineGuacd" {{if .Config.VM.OfflineGuacd}}checked{{end}}>
+      </label>
+    </div>
+    <p class="hint">WHPX を使うには Windows の機能「Windows ハイパーバイザー プラットフォーム」が有効になっている必要があります。無効でも TCG で動作します (初回起動がやや遅くなります)。</p>
+
+    <h3 class="sub">Tomcat</h3>
+    <div class="row">
+      <label class="narrow">
+        <span>ヒープサイズ (MB)</span>
+        <input type="number" name="heapMB" min="256" max="8192" step="64" value="{{.Config.Tomcat.HeapMB}}">
+      </label>
+    </div>
+
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "save"}}<span>設定を保存</span></button>
+      <span class="muted small">保存内容: {{.Config.Root}}\config\guacwin.json</span>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "folder"}}</span>
+    <div>
+      <h2>パス</h2>
+      <p class="muted small">すべてのデータはこのフォルダー内に保存されます</p>
+    </div>
+  </header>
+  <table class="table">
+    <tbody>
+      <tr><th>インストール</th><td><code>{{.Config.Root}}</code></td></tr>
+      <tr><th>データ</th><td><code>{{.Config.DataDir}}</code></td></tr>
+      <tr><th>実行環境</th><td><code>{{.Config.RuntimeDir}}</code></td></tr>
+      <tr><th>GUACAMOLE_HOME</th><td><code>{{.Config.Guac.HomeDir}}</code></td></tr>
+      <tr><th>CATALINA_BASE</th><td><code>{{.Config.TomcatBase}}</code></td></tr>
+      <tr><th>user-mapping.xml</th><td><code>{{.Config.UserMappingPath}}</code></td></tr>
+      <tr><th>guacamole.properties</th><td><code>{{.Config.PropertiesPath}}</code></td></tr>
+      <tr><th>ログ</th><td><code>{{.Config.LogDir}}</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "vm"}}</span>
+    <div>
+      <h2>guacd アプライアンス</h2>
+      <p class="muted small">Alpine Linux + 公式 guacd を起動するための小さな仮想マシン</p>
+    </div>
+    <span class="pill {{if .Status.ApplianceReady}}ok{{else}}idle{{end}}">{{if .Status.ApplianceReady}}準備済み{{else}}未作成{{end}}</span>
+  </header>
+  <table class="table">
+    <tbody>
+      <tr><th>カーネル</th><td><code>{{.Appliance.Kernel}}</code><br><span class="muted small">{{printf "%.1f" .Appliance.KernelMB}} MB</span></td></tr>
+      <tr><th>initramfs</th><td><code>{{.Appliance.Initrd}}</code><br><span class="muted small">{{printf "%.1f" .Appliance.InitrdMB}} MB</span></td></tr>
+      <tr><th>QEMU</th><td><code>{{.Config.VM.QemuExe}}</code></td></tr>
+      <tr><th>構成</th><td>{{if .Appliance.Built}}{{.Appliance.Built}}{{else}}-{{end}}</td></tr>
+    </tbody>
+  </table>
+  <div class="actions">
+    <button class="btn" data-action="prepare-vm">{{icon "download"}}<span>アプライアンスを取得・再作成</span></button>
+    <span class="muted small">初回は Alpine のカーネルと initramfs、apk.static を約 15 MB ダウンロードします。</span>
+  </div>
+</section>
+{{end}}

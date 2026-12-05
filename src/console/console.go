@@ -1,0 +1,697 @@
+// Package console is the local web management console of GuacWin.
+//
+// It binds to loopback only, renders server-side HTML from embedded templates,
+// streams the child process output over Server-Sent Events and edits the two
+// Guacamole configuration files through small forms.
+package console
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"guacwin/assets"
+	"guacwin/src/config"
+	"guacwin/src/guacxml"
+	"guacwin/src/logbus"
+	"guacwin/src/platform"
+	"guacwin/src/supervisor"
+	"guacwin/src/tomcat"
+	"guacwin/src/version"
+	"guacwin/src/vm"
+)
+
+//go:embed templates/*.html static/*
+var content embed.FS
+
+// Server is the management console.
+type Server struct {
+	cfg   *config.Config
+	sup   *supervisor.Supervisor
+	bus   *logbus.Bus
+	token string
+	pages map[string]*template.Template
+	mux   *http.ServeMux
+	srv   *http.Server
+}
+
+// New builds the console. It does not start listening.
+func New(cfg *config.Config, sup *supervisor.Supervisor, bus *logbus.Bus) (*Server, error) {
+	s := &Server{
+		cfg:   cfg,
+		sup:   sup,
+		bus:   bus,
+		token: randomToken(),
+		pages: map[string]*template.Template{},
+		mux:   http.NewServeMux(),
+	}
+	funcs := template.FuncMap{
+		"icon":         func(name string) template.HTML { return template.HTML(assets.SVG(name)) },
+		"stateLabel":   stateLabel,
+		"stateClass":   stateClass,
+		"protocolName": guacxml.ProtocolLabel,
+		"int":          func(i int) string { return strconv.Itoa(i) },
+		"pct": func(part, total float64) string {
+			if total <= 0 {
+				return "0"
+			}
+			v := part / total * 100
+			return strconv.FormatFloat(v, 'f', 0, 64)
+		},
+		"datetime": func(t time.Time) string { return t.Format("2006-01-02 15:04:05") },
+		"clock":    func(t time.Time) string { return t.Format("15:04:05") },
+		"lower":    strings.ToLower,
+		"add":      func(a, b int) int { return a + b },
+		"same":     func(a, b any) bool { return fmt.Sprint(a) == fmt.Sprint(b) },
+	}
+	names := []string{"dashboard", "connections", "settings", "logs", "about"}
+	for _, name := range names {
+		tpl, err := template.New("layout").Funcs(funcs).ParseFS(content,
+			"templates/layout.html", "templates/"+name+".html")
+		if err != nil {
+			return nil, fmt.Errorf("テンプレート %s を読み込めません: %w", name, err)
+		}
+		s.pages[name] = tpl
+	}
+	s.routes()
+	return s, nil
+}
+
+func randomToken() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "guacwin"
+	}
+	return hex.EncodeToString(buf)
+}
+
+// URL returns the address the console listens on.
+func (s *Server) URL() string { return s.cfg.ConsoleURL() }
+
+// Token is the per-run form token (exposed for the tray to open an authorised URL).
+func (s *Server) Token() string { return s.token }
+
+func (s *Server) routes() {
+	staticFS, _ := fs.Sub(content, "static")
+	s.mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
+	s.mux.HandleFunc("/icons/", s.handleIcon)
+	s.mux.HandleFunc("/api/status", s.handleStatus)
+	s.mux.HandleFunc("/api/logs", s.handleLogStream)
+	s.mux.HandleFunc("/api/action", s.handleAction)
+	s.mux.HandleFunc("/api/open", s.handleOpen)
+	s.mux.HandleFunc("/connections/save", s.handleSaveConnection)
+	s.mux.HandleFunc("/connections/delete", s.handleDeleteConnection)
+	s.mux.HandleFunc("/account/save", s.handleSaveAccount)
+	s.mux.HandleFunc("/settings/save", s.handleSaveSettings)
+	s.mux.HandleFunc("/logs", s.handleLogsPage)
+	s.mux.HandleFunc("/connections", s.handleConnectionsPage)
+	s.mux.HandleFunc("/settings", s.handleSettingsPage)
+	s.mux.HandleFunc("/about", s.handleAboutPage)
+	s.mux.HandleFunc("/", s.handleDashboard)
+}
+
+// handler wraps everything with security headers, host checking and routing.
+func (s *Server) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy",
+			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'")
+		if !s.hostAllowed(r) {
+			http.Error(w, "127.0.0.1 からのみアクセスできます", http.StatusForbidden)
+			return
+		}
+		s.mux.ServeHTTP(w, r)
+	})
+}
+
+// hostAllowed blocks DNS rebinding: only loopback host names are accepted.
+func (s *Server) hostAllowed(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
+}
+
+// ListenAndServe starts the HTTP server and blocks.
+func (s *Server) ListenAndServe() error {
+	s.srv = &http.Server{
+		Addr:              s.cfg.ConsoleAddress(),
+		Handler:           s.handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	ln, err := net.Listen("tcp", s.cfg.ConsoleAddress())
+	if err != nil {
+		return fmt.Errorf("管理コンソールを %s で起動できません: %w", s.cfg.ConsoleAddress(), err)
+	}
+	return s.srv.Serve(ln)
+}
+
+// Shutdown stops the HTTP server.
+func (s *Server) Shutdown(ctx context.Context) error {
+	if s.srv == nil {
+		return nil
+	}
+	return s.srv.Shutdown(ctx)
+}
+
+// ---------------------------------------------------------------- pages
+
+type pageData struct {
+	Page      string
+	Title     string
+	Token     string
+	Version   string
+	Commit    string
+	Status    supervisor.Status
+	Config    *config.Config
+	Appliance vm.Status
+	Mapping   *guacxml.Mapping
+	Account   *guacxml.User
+	Notice    string
+	Problem   string
+	Logs      []logbus.Line
+	Now       time.Time
+	Hostname  string
+	Protocols []string
+}
+
+func (s *Server) base(page, title string) pageData {
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	problem := ""
+	if err != nil {
+		problem = err.Error()
+		m = guacxml.Default()
+	}
+	hostname, _ := os.Hostname()
+	return pageData{
+		Page:      page,
+		Title:     title,
+		Token:     s.token,
+		Version:   version.Version,
+		Commit:    version.Commit,
+		Status:    s.sup.Status(),
+		Config:    s.cfg,
+		Appliance: vm.Inspect(s.cfg),
+		Mapping:   m,
+		Account:   m.PrimaryUser(),
+		Problem:   problem,
+		Now:       time.Now(),
+		Hostname:  hostname,
+		Protocols: guacxml.Protocols(),
+	}
+}
+
+func (s *Server) render(w http.ResponseWriter, page string, data pageData) {
+	tpl, ok := s.pages[page]
+	if !ok {
+		http.Error(w, "unknown page", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := tpl.ExecuteTemplate(w, "layout.html", data); err != nil {
+		// The response may already be partially written; log instead of crashing.
+		s.bus.Addf("[guacwin] テンプレート %s の描画に失敗しました: %v", page, err)
+	}
+}
+
+func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	data := s.base("dashboard", "ダッシュボード")
+	data.Logs = s.bus.Tail(120)
+	data.Notice, data.Problem = flash(r, data.Problem)
+	s.render(w, "dashboard", data)
+}
+
+func (s *Server) handleConnectionsPage(w http.ResponseWriter, r *http.Request) {
+	data := s.base("connections", "接続")
+	data.Notice, data.Problem = flash(r, data.Problem)
+	s.render(w, "connections", data)
+}
+
+func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
+	data := s.base("settings", "設定")
+	data.Notice, data.Problem = flash(r, data.Problem)
+	s.render(w, "settings", data)
+}
+
+func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
+	data := s.base("logs", "ログ")
+	data.Logs = s.bus.Tail(400)
+	s.render(w, "logs", data)
+}
+
+func (s *Server) handleAboutPage(w http.ResponseWriter, r *http.Request) {
+	data := s.base("about", "このソフトウェアについて")
+	s.render(w, "about", data)
+}
+
+// ---------------------------------------------------------------- api
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.sup.Status())
+}
+
+func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkToken(r) {
+		http.Error(w, "invalid token", http.StatusForbidden)
+		return
+	}
+	if s.sup.Status().State != supervisor.Running {
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"ok": false, "error": "起動していません"})
+		return
+	}
+	if err := platform.OpenBrowser(s.cfg.GuacamoleURL()); err != nil {
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "url": s.cfg.GuacamoleURL()})
+}
+
+func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkToken(r) {
+		http.Error(w, "invalid token", http.StatusForbidden)
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "リクエストが不正です"})
+		return
+	}
+	var err error
+	switch req.Action {
+	case "start":
+		if s.cfg.VM.Enabled && !vm.Ready(s.cfg) {
+			err = errors.New("guacd アプライアンスが未作成です。先に「アプライアンスを取得」を実行してください")
+			break
+		}
+		if !tomcat.Ready(s.cfg) {
+			err = errors.New("Tomcat / JRE / guacamole.war が見つかりません。scripts\\fetch-runtime.ps1 を実行してください")
+			break
+		}
+		err = s.sup.Start()
+	case "stop":
+		err = s.sup.Stop()
+	case "restart":
+		err = s.sup.Restart()
+	case "prepare-vm":
+		go func() {
+			p := vm.Preparer{Cfg: s.cfg, Log: s.bus.Addf, Force: false}
+			if err := p.Prepare(context.Background()); err != nil {
+				s.bus.Addf("[guacwin] アプライアンスの作成に失敗しました: %v", err)
+			} else {
+				s.bus.Addf("[guacwin] アプライアンスを作成しました")
+			}
+		}()
+	case "prepare-tomcat":
+		err = tomcat.Prepare(s.cfg, func(f string, a ...any) { s.bus.Addf("[guacwin] "+f, a...) })
+	default:
+		err = fmt.Errorf("不明な操作です: %q", req.Action)
+	}
+	if err != nil {
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "state": s.sup.Status().State})
+}
+
+func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	tail := 200
+	if v := r.URL.Query().Get("tail"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 2000 {
+			tail = n
+		}
+	}
+	send := func(l logbus.Line) bool {
+		payload, err := json.Marshal(map[string]string{
+			"t":    l.Time.Format("15:04:05"),
+			"text": l.Text,
+		})
+		if err != nil {
+			return true
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+			return false
+		}
+		return true
+	}
+	for _, l := range s.bus.Tail(tail) {
+		if !send(l) {
+			return
+		}
+	}
+	flusher.Flush()
+
+	ch, cancel := s.bus.Subscribe()
+	defer cancel()
+
+	keep := time.NewTicker(20 * time.Second)
+	defer keep.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case l, ok := <-ch:
+			if !ok {
+				return
+			}
+			if !send(l) {
+				return
+			}
+			flusher.Flush()
+		case <-keep.C:
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleIcon(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/icons/"), ".svg")
+	data := assets.SVG(name)
+	if data == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(data)
+}
+
+// ---------------------------------------------------------------- forms
+
+func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkToken(r) {
+		http.Error(w, "invalid token", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/connections", "フォームを読み取れませんでした", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	account := strings.TrimSpace(r.FormValue("account"))
+	user := m.User(account)
+	if user == nil {
+		user = m.PrimaryUser()
+	}
+
+	conn := guacxml.Connection{
+		Name:     r.FormValue("name"),
+		Protocol: r.FormValue("protocol"),
+	}
+	conn.Set("hostname", r.FormValue("hostname"))
+	conn.Set("port", r.FormValue("port"))
+	conn.Set("username", r.FormValue("username"))
+	if pw := r.FormValue("password"); pw != "" {
+		conn.Set("password", pw)
+	}
+	if extra := strings.TrimSpace(r.FormValue("params")); extra != "" {
+		for _, line := range strings.Split(extra, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			k, v, found := strings.Cut(line, "=")
+			if !found {
+				continue
+			}
+			conn.Set(strings.TrimSpace(k), strings.TrimSpace(v))
+		}
+	}
+	conn.Sanitise()
+	if err := conn.Validate(); err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+
+	idx := -1
+	if v := r.FormValue("index"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			idx = n
+		}
+	}
+	if idx >= 0 && idx < len(user.Connections) {
+		// Keep the stored password when the form left it empty.
+		if conn.Get("password") == "" {
+			conn.Set("password", user.Connections[idx].Get("password"))
+		}
+		user.Connections[idx] = conn
+	} else {
+		user.Connections = append(user.Connections, conn)
+	}
+	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] 接続 %q を保存しました (再読み込みで反映されます)", conn.Name)
+	redirect(w, r, "/connections", "接続を保存しました", false)
+}
+
+func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/connections", "フォームを読み取れませんでした", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	user := m.User(strings.TrimSpace(r.FormValue("account")))
+	if user == nil {
+		user = m.PrimaryUser()
+	}
+	idx, err := strconv.Atoi(r.FormValue("index"))
+	if err != nil || idx < 0 || idx >= len(user.Connections) {
+		redirect(w, r, "/connections", "削除する接続が見つかりません", true)
+		return
+	}
+	name := user.Connections[idx].Name
+	user.Connections = append(user.Connections[:idx], user.Connections[idx+1:]...)
+	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] 接続 %q を削除しました", name)
+	redirect(w, r, "/connections", "接続を削除しました", false)
+}
+
+func (s *Server) handleSaveAccount(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/connections", "フォームを読み取れませんでした", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	user := m.PrimaryUser()
+	newName := strings.TrimSpace(r.FormValue("username"))
+	if newName != "" {
+		user.Username = newName
+	}
+	pw := r.FormValue("password")
+	if pw != "" {
+		if len(pw) < 8 {
+			redirect(w, r, "/connections", "パスワードは 8 文字以上にしてください", true)
+			return
+		}
+		user.SetPassword(pw, r.FormValue("encoding"))
+	}
+	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	redirect(w, r, "/connections", "ログイン情報を保存しました", false)
+}
+
+func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/settings", "フォームを読み取れませんでした", true)
+		return
+	}
+	c := *s.cfg // copy so a validation error leaves the live config untouched
+	atoi := func(key string, dst *int) {
+		if v := strings.TrimSpace(r.FormValue(key)); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				*dst = n
+			}
+		}
+	}
+	atoi("tomcatPort", &c.Tomcat.Port)
+	atoi("shutdownPort", &c.Tomcat.ShutdownPort)
+	atoi("guacdPort", &c.VM.GuacdPort)
+	atoi("heapMB", &c.Tomcat.HeapMB)
+	atoi("memoryMB", &c.VM.MemoryMB)
+	atoi("cpus", &c.VM.CPUs)
+	if v := r.FormValue("bindAddr"); v != "" {
+		c.Tomcat.BindAddr = strings.TrimSpace(v)
+	}
+	if v := r.FormValue("accel"); v != "" {
+		c.VM.Accel = v
+	}
+	c.Guac.Port = c.Tomcat.Port
+	c.VM.OfflineGuacd = r.FormValue("offlineGuacd") == "on"
+	if err := c.Validate(); err != nil {
+		redirect(w, r, "/settings", err.Error(), true)
+		return
+	}
+	// Apply the validated copy back into the live configuration.
+	*s.cfg = c
+	if err := s.cfg.Save(); err != nil {
+		redirect(w, r, "/settings", err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] 設定を保存しました (ポート変更は再起動後に反映されます)")
+	redirect(w, r, "/settings", "設定を保存しました。ポートを変更した場合は再起動してください", false)
+}
+
+// ---------------------------------------------------------------- helpers
+
+// checkToken validates the per-run CSRF token from the header or the form.
+func (s *Server) checkToken(r *http.Request) bool {
+	got := r.Header.Get("X-GuacWin-Token")
+	if got == "" {
+		got = r.FormValue("token")
+	}
+	if len(got) != len(s.token) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
+func flash(r *http.Request, problem string) (notice, issue string) {
+	q := r.URL.Query()
+	return q.Get("notice"), problem
+}
+
+func redirect(w http.ResponseWriter, r *http.Request, path, message string, isError bool) {
+	key := "notice"
+	if isError {
+		key = "problem"
+	}
+	http.Redirect(w, r, path+"?"+key+"="+urlEncode(message), http.StatusSeeOther)
+}
+
+func urlEncode(s string) string {
+	var b strings.Builder
+	for _, r := range []byte(s) {
+		c := rune(r)
+		switch {
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~':
+			b.WriteByte(r)
+		default:
+			fmt.Fprintf(&b, "%%%02X", r)
+		}
+	}
+	return b.String()
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONStatus(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func stateLabel(s supervisor.State) string {
+	switch s {
+	case supervisor.Running:
+		return "稼働中"
+	case supervisor.Starting:
+		return "起動中"
+	case supervisor.Stopping:
+		return "停止中"
+	case supervisor.Failed:
+		return "エラー"
+	default:
+		return "停止"
+	}
+}
+
+func stateClass(s supervisor.State) string {
+	switch s {
+	case supervisor.Running:
+		return "ok"
+	case supervisor.Starting, supervisor.Stopping:
+		return "busy"
+	case supervisor.Failed:
+		return "bad"
+	default:
+		return "idle"
+	}
+}

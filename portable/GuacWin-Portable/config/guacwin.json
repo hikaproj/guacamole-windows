@@ -1,0 +1,37 @@
+{
+  "dataDir": "data",
+  "runtimeDir": "runtime",
+  "logDir": "data/logs",
+  "consoleAddr": "127.0.0.1",
+  "consolePort": 18080,
+  "openBrowser": true,
+  "autoStart": true,
+  "vm": {
+    "enabled": true,
+    "qemuExe": "runtime/qemu/qemu-system-x86_64.exe",
+    "kernelPath": "runtime/vm/vmlinuz-virt",
+    "initrdPath": "runtime/vm/guacd-initramfs.cpio.gz",
+    "memoryMB": 512,
+    "cpus": 2,
+    "guacdPort": 4822,
+    "accel": "auto",
+    "offlineGuacd": false,
+    "extraArgs": []
+  },
+  "tomcat": {
+    "home": "runtime/tomcat",
+    "javaExe": "runtime/jre/bin/java.exe",
+    "port": 8080,
+    "shutdownPort": 8005,
+    "heapMB": 768,
+    "warPath": "runtime/tomcat/webapps/guacamole.war",
+    "bindAddr": "127.0.0.1"
+  },
+  "guac": {
+    "port": 8080,
+    "contextPath": "guacamole",
+    "homeDir": "data/guacamole",
+    "hostname": "127.0.0.1",
+    "ssl": false
+  }
+}

@@ -1,0 +1,148 @@
+# Troubleshooting
+
+まず `guacwin doctor` を実行してください。設定ファイル、JRE、Tomcat、guacamole.war、
+QEMU、カーネル、initramfs、user-mapping.xml の有無を一覧します。
+
+```
+GuacWin 1.0.0 環境チェック
+----------------------------------------------------------------
+  [OK] 設定ファイル        C:\ProgramData\GuacWin\config\guacwin.json
+  [OK] Java (JRE)          C:\ProgramData\GuacWin\runtime\jre\bin\java.exe
+  ...
+```
+
+## 症状別
+
+### 「実行環境が未取得です」と表示される
+
+`runtime\` に必要なファイルがありません。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\fetch-runtime.ps1
+guacwin vm prepare
+```
+
+### guacd が起動しない / 状態がエラーのまま
+
+1. 「ログ」画面で `guacd-appliance` の行を探します。
+2. 次のメッセージ別に対処します。
+
+| ログ | 原因と対処 |
+| --- | --- |
+| `guacd-appliance ERROR: could not install guacamole-server` | ゲストからインターネットに出られません。プロキシ環境では `GUACWIN_ALPINE_MIRROR` で社内ミラーを指定するか、オフライン版 (`vm/build-guacd-image.sh --offline`) を使ってください |
+| `guacd-appliance ERROR: apk.static not found` | `guacwin vm prepare` で initramfs を作り直してください |
+| 何も出ない | QEMU 自体が起動していません。`guacwin doctor` で QEMU のパスを確認し、`vm\start-guacd-vm.ps1` を直接実行してエラーを見てください |
+| `QEMU を起動できません` | ウイルス対策ソフトが QEMU をブロックしている可能性があります。除外設定を追加してください |
+
+3. QEMU を単体で試します。
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File vm\start-guacd-vm.ps1 -Accel tcg
+   ```
+
+   シリアルコンソールの出力がそのまま表示されます。
+
+### 起動に 1〜2 分かかる
+
+netinstall 版のアプライアンスは、起動のたびに `guacamole-server` (約 26 MB) を
+Alpine のリポジトリから導入します。頻繁に再起動する場合はオフライン版を作ってください。
+
+```bash
+./vm/build-guacd-image.sh --offline     # Linux で実行
+```
+
+できた `runtime/vm/guacd-initramfs.cpio.gz` を Windows 側の同じ場所にコピーし、
+設定の「guacd を initramfs に同梱済み」を有効にします。
+
+### 加速度 (WHPX) が使えない
+
+`guacwin doctor` の「アクセラレータ」が `tcg` の場合は WHPX が無効です。
+機能を有効にするには管理者 PowerShell で次を実行し、再起動します。
+
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
+```
+
+有効にできない環境 (仮想マシンの中など) では TCG のままで構いません。
+起動は遅くなりますが動作に差はありません。
+
+### Tomcat が起動しない
+
+| 確認 | 対処 |
+| --- | --- |
+| ポート 8080 の競合 | `netstat -ano | findstr :8080` で確認し、設定画面でポートを変える |
+| ヒープ不足 | 設定のヒープサイズを 512〜1024 MB に調整 |
+| `Tomcat が見つかりません` | `runtime\tomcat\bin\bootstrap.jar` の有無。`fetch-runtime.ps1 -SkipJava -SkipQemu` で再取得 |
+| java が即終了 | ログに `Error occurred during initialization of VM` が出ていないか。32 bit の JRE を混在させていないか |
+
+### Guacamole の画面が真っ白 / 接続が切れる
+
+- ブラウザの開発者ツール (F12) の Console と Network を確認します。
+- WebSocket (`ws://127.0.0.1:8080/guacamole/websocket-tunnel`) が失敗している場合、
+  プロキシやセキュリティソフトが WebSocket を遮断しています。`127.0.0.1` を除外してください。
+- リバースプロキシ経由の場合は `Upgrade` と `Connection` ヘッダーの転送が必要です。
+
+### 「Guacamole の応答がありません」で止まる
+
+Tomcat は起動しているが `guacamole.war` のデプロイに失敗している可能性があります。
+`data\tomcat\logs\localhost.*.log` を確認してください。
+`runtime\tomcat\webapps\guacamole.war` が壊れている場合は再取得します。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\fetch-runtime.ps1 -SkipJava -SkipQemu -Force
+```
+
+### RDP で証明書エラーになる
+
+接続の追加パラメータに `ignore-cert=true` を入れます。
+ドメイン環境で NLA が必要な場合は `security=nla`、`domain=CORP` も指定します。
+
+### 文字化けする (日本語入力・表示)
+
+- RDP: `enable-drive` は関係ありません。Windows 側のキーボードレイアウトと
+  `ignore-cert` の設定を確認してください。
+- SSH: `terminal-type=xterm-256color` と `font-size` を調整します。
+
+### 管理コンソールにアクセスできない
+
+- URL は `http://127.0.0.1:18080/` です。`https` ではありません。
+- `--port` で変更した場合はそのポートを使ってください。
+- `127.0.0.1` 以外のアドレスでは応答しません (Host 検証で 403 になります)。
+- 「別の起動・停止処理を実行中です」と出る場合は数秒待ってから操作してください。
+
+### 設定を初期化したい
+
+1. `Stop-GuacWin.bat` (または `guacwin stop`) で停止します。
+2. `config\guacwin.json` を削除します (次回起動時に既定値で作り直されます)。
+3. 接続も初期化する場合は `data\guacamole\user-mapping.xml` を削除します。
+   初回起動時にランダムなパスワードで再生成されます。
+
+### ポートが既に使われている
+
+```powershell
+netstat -ano | findstr :18080
+netstat -ano | findstr :8080
+netstat -ano | findstr :4822
+```
+
+設定画面で別のポートに変更するか、競合しているプロセスを停止してください。
+
+## ログの読み方
+
+| 接頭辞 | 出力元 |
+| --- | --- |
+| `guacd \|` | QEMU のシリアルコンソール (Alpine の起動、guacd のログ) |
+| `tomcat \|` | java の標準出力・標準エラー (Tomcat、Guacamole の例外) |
+| `[guacwin]` | GuacWin 自身 (起動・停止・設定変更・エラー) |
+
+`data\tomcat\logs\` には Tomcat の詳細ログ (catalina、localhost、access) があります。
+
+## それでも解決しない場合
+
+次の情報を添えて報告してください。
+
+1. `guacwin doctor` の出力
+2. `guacwin status --json` の出力
+3. 管理コンソール「ログ」の内容 (保存ボタンでテキストにできます)
+4. Windows のバージョンと、WHPX が有効かどうか
+5. 使用しているウイルス対策ソフト

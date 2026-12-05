@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="guacwin-token" content="{{.Token}}">
+<meta name="color-scheme" content="dark light">
+<title>{{.Title}} | GuacWin</title>
+<link rel="icon" type="image/svg+xml" href="/icons/app.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">{{icon "app"}}</span>
+      <span class="brand-text"><strong>GuacWin</strong><small>v{{.Version}}</small></span>
+    </div>
+    <nav class="nav">
+      <a href="/" class="{{if same .Page "dashboard"}}active{{end}}">{{icon "dashboard"}}<span>ダッシュボード</span></a>
+      <a href="/connections" class="{{if same .Page "connections"}}active{{end}}">{{icon "connections"}}<span>接続</span></a>
+      <a href="/settings" class="{{if same .Page "settings"}}active{{end}}">{{icon "settings"}}<span>設定</span></a>
+      <a href="/logs" class="{{if same .Page "logs"}}active{{end}}">{{icon "logs"}}<span>ログ</span></a>
+      <a href="/about" class="{{if same .Page "about"}}active{{end}}">{{icon "info"}}<span>このソフトウェア</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="state-pill {{stateClass .Status.State}}">
+        <span class="dot"></span>{{stateLabel .Status.State}}
+      </div>
+      <div class="muted small">guacd {{.Status.GuacdAddr}}</div>
+      <div class="muted small">Tomcat :{{.Config.Tomcat.Port}}</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h1>{{.Title}}</h1>
+        <p class="muted small">{{.Hostname}} / 管理コンソール {{.Status.ConsoleURL}}</p>
+      </div>
+      <div class="top-actions">
+        {{if same .Status.State "running"}}
+        <a class="btn primary" href="{{.Status.GuacamoleURL}}" target="_blank" rel="noopener">{{icon "open"}}<span>Guacamole を開く</span></a>
+        {{end}}
+        <a class="btn ghost" href="/logs">{{icon "logs"}}<span>ログ</span></a>
+      </div>
+    </header>
+
+    {{if .Notice}}<div class="flash ok">{{icon "check"}}<span>{{.Notice}}</span></div>{{end}}
+    {{if .Problem}}<div class="flash bad">{{icon "warning"}}<span>{{.Problem}}</span></div>{{end}}
+
+{{template "content" .}}
+
+    <footer class="foot">
+      <span>GuacWin {{.Version}} (build {{.Commit}})</span>
+      <span>Apache Guacamole / Apache Tomcat は Apache License 2.0、Alpine Linux は MIT ライセンスで提供されています。</span>
+    </footer>
+  </main>
+</div>
+</body>
+</html>

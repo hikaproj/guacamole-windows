@@ -1,0 +1,161 @@
+{{define "content"}}
+<section class="grid three">
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "vm"}}</span>
+      <div>
+        <h2>guacd (QEMU アプライアンス)</h2>
+        <p class="muted small">Alpine Linux 上の公式 guacd</p>
+      </div>
+      <span class="pill {{stateClass .Status.Guacd.State}}" data-state-for="guacd">{{stateLabel .Status.Guacd.State}}</span>
+    </header>
+    <dl class="kv">
+      <dt>待ち受け</dt><dd>{{.Status.GuacdAddr}}</dd>
+      <dt>状態の詳細</dt><dd>{{.Status.Guacd.Detail}}</dd>
+      {{if .Status.Guacd.PID}}<dt>PID</dt><dd>{{.Status.Guacd.PID}}</dd>{{end}}
+      {{if .Status.Guacd.Uptime}}<dt>稼働時間</dt><dd>{{.Status.Guacd.Uptime}}</dd>{{end}}
+      <dt>アクセラレータ</dt><dd>{{if .Status.Accel}}{{.Status.Accel}}{{else}}未起動{{end}}</dd>
+    </dl>
+  </article>
+
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "server"}}</span>
+      <div>
+        <h2>Tomcat + guacamole.war</h2>
+        <p class="muted small">Windows ネイティブの Servlet コンテナ</p>
+      </div>
+      <span class="pill {{stateClass .Status.Tomcat.State}}" data-state-for="tomcat">{{stateLabel .Status.Tomcat.State}}</span>
+    </header>
+    <dl class="kv">
+      <dt>URL</dt><dd><a href="{{.Status.GuacamoleURL}}" target="_blank" rel="noopener">{{.Status.GuacamoleURL}}</a></dd>
+      <dt>状態の詳細</dt><dd>{{.Status.Tomcat.Detail}}</dd>
+      {{if .Status.Tomcat.PID}}<dt>PID</dt><dd>{{.Status.Tomcat.PID}}</dd>{{end}}
+      {{if .Status.Tomcat.Uptime}}<dt>稼働時間</dt><dd>{{.Status.Tomcat.Uptime}}</dd>{{end}}
+      <dt>ヒープ</dt><dd>{{.Config.Tomcat.HeapMB}} MB</dd>
+    </dl>
+  </article>
+
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "shield"}}</span>
+      <div>
+        <h2>公開範囲</h2>
+        <p class="muted small">既定ではこの PC からのみ接続できます</p>
+      </div>
+    </header>
+    <dl class="kv">
+      <dt>管理コンソール</dt><dd>{{.Status.ConsoleURL}}</dd>
+      <dt>Guacamole</dt><dd>{{.Config.Tomcat.BindAddr}}:{{.Config.Tomcat.Port}}</dd>
+      <dt>guacd</dt><dd>127.0.0.1:{{.Config.VM.GuacdPort}} (ループバックのみ)</dd>
+      <dt>認証</dt><dd>user-mapping.xml (XML 認証)</dd>
+    </dl>
+  </article>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "power"}}</span>
+    <div>
+      <h2>操作</h2>
+      <p class="muted small">起動・停止・再起動はバックグラウンドで実行されます</p>
+    </div>
+  </header>
+  <div class="actions">
+    <button class="btn primary" data-action="start" {{if or (same .Status.State "running") (same .Status.State "starting")}}disabled{{end}}>{{icon "play"}}<span>起動</span></button>
+    <button class="btn" data-action="stop" {{if or (same .Status.State "stopped") (same .Status.State "stopping")}}disabled{{end}}>{{icon "stop"}}<span>停止</span></button>
+    <button class="btn" data-action="restart">{{icon "restart"}}<span>再起動</span></button>
+    <button class="btn ghost" data-action="open" data-open="1" {{if not (same .Status.State "running")}}disabled{{end}}>{{icon "open"}}<span>ブラウザで開く</span></button>
+    <span class="spacer"></span>
+    <span class="muted small" id="action-result"></span>
+  </div>
+</section>
+
+{{if or (not .Status.RuntimeReady) (not .Status.ApplianceReady)}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>実行環境の準備</h2>
+      <p class="muted small">初回は次の 2 つを用意する必要があります</p>
+    </div>
+  </header>
+  <ul class="checklist">
+    <li class="{{if .Status.RuntimeReady}}done{{else}}todo{{end}}">
+      {{if .Status.RuntimeReady}}{{icon "check"}}{{else}}{{icon "download"}}{{end}}
+      <div>
+        <strong>Tomcat / JRE / guacamole.war</strong>
+        <p class="muted small">PowerShell で <code>scripts\fetch-runtime.ps1</code> を実行すると公式配布物を取得します。</p>
+      </div>
+    </li>
+    <li class="{{if .Status.ApplianceReady}}done{{else}}todo{{end}}">
+      {{if .Status.ApplianceReady}}{{icon "check"}}{{else}}{{icon "download"}}{{end}}
+      <div>
+        <strong>guacd アプライアンス (Alpine + guacd)</strong>
+        <p class="muted small">
+          {{if .Status.ApplianceReady}}
+          準備済み: カーネル {{printf "%.1f" .Appliance.KernelMB}} MB / initramfs {{printf "%.1f" .Appliance.InitrdMB}} MB
+          {{else}}
+          <button class="btn small" data-action="prepare-vm">{{icon "download"}}<span>アプライアンスを取得</span></button>
+          {{end}}
+        </p>
+      </div>
+    </li>
+  </ul>
+</section>
+{{end}}
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "logs"}}</span>
+    <div>
+      <h2>最新のログ</h2>
+      <p class="muted small">guacd のシリアルコンソールと Tomcat の標準出力</p>
+    </div>
+    <a class="btn ghost small" href="/logs">{{icon "open"}}<span>すべて表示</span></a>
+  </header>
+  <pre class="log" id="log" data-tail="80" data-live="1">{{range .Logs}}<span class="log-line"><span class="log-time">{{clock .Time}}</span> {{.Text}}</span>
+{{end}}</pre>
+</section>
+
+<section class="grid two">
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "connections"}}</span>
+      <div>
+        <h2>接続</h2>
+        <p class="muted small">{{len .Account.Connections}} 件のリモート接続</p>
+      </div>
+      <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>編集</span></a>
+    </header>
+    {{if .Account.Connections}}
+    <ul class="conn-list">
+      {{range .Account.Connections}}
+      <li>
+        <span class="proto">{{.Protocol}}</span>
+        <span class="conn-name">{{.Name}}</span>
+        <span class="muted small">{{.Summary}}</span>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">接続がまだありません。</p>
+    {{end}}
+  </article>
+
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "key"}}</span>
+      <div>
+        <h2>ログイン情報</h2>
+        <p class="muted small">Guacamole クライアントのサインイン</p>
+      </div>
+      <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>変更</span></a>
+    </header>
+    <dl class="kv">
+      <dt>ユーザー名</dt><dd>{{.Account.Username}}</dd>
+      <dt>パスワード</dt><dd>{{if same .Account.Encoding "sha256"}}SHA-256 で保存{{else}}平文で保存{{end}}</dd>
+    </dl>
+  </article>
+</section>
+{{end}}

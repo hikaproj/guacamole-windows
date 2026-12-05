@@ -1,0 +1,279 @@
+// Package tomcat prepares and describes the bundled Apache Tomcat instance that
+// serves guacamole.war.
+//
+// GuacWin never installs a Windows service for Tomcat and never touches the
+// registry: CATALINA_HOME stays read-only inside runtime\tomcat while everything
+// writable (conf, logs, temp, webapps, work) lives below data\tomcat. That keeps
+// the portable edition truly portable.
+package tomcat
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"guacwin/src/config"
+	"guacwin/src/guacxml"
+)
+
+// Prepare creates CATALINA_BASE, writes server.xml for the configured ports and
+// deploys guacamole.war. It is idempotent and cheap enough to call on every
+// start.
+func Prepare(cfg *config.Config, logf func(string, ...any)) error {
+	home := cfg.Abs(cfg.Tomcat.Home)
+	base := cfg.TomcatBase()
+
+	bootstrap := filepath.Join(home, "bin", "bootstrap.jar")
+	if _, err := os.Stat(bootstrap); err != nil {
+		return fmt.Errorf("Tomcat が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", home)
+	}
+	if _, err := os.Stat(cfg.Abs(cfg.Tomcat.JavaExe)); err != nil {
+		return fmt.Errorf("Java (JRE) が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", cfg.Abs(cfg.Tomcat.JavaExe))
+	}
+
+	for _, d := range []string{base, filepath.Join(base, "logs"), filepath.Join(base, "temp"),
+		filepath.Join(base, "webapps"), filepath.Join(base, "work")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+
+	// conf/ is copied once from CATALINA_HOME so that web.xml (the default
+	// servlet mapping Guacamole needs) and logging.properties are available.
+	confDst := filepath.Join(base, "conf")
+	if _, err := os.Stat(filepath.Join(confDst, "web.xml")); errors.Is(err, os.ErrNotExist) {
+		if err := copyTree(filepath.Join(home, "conf"), confDst); err != nil {
+			return fmt.Errorf("Tomcat の conf をコピーできません: %w", err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(confDst, "server.xml"), []byte(ServerXML(cfg)), 0o644); err != nil {
+		return err
+	}
+
+	// Deploy guacamole.war
+	warSrc := cfg.Abs(cfg.Tomcat.WarPath)
+	warDst := filepath.Join(base, "webapps", cfg.Guac.ContextPath+".war")
+	if err := copyIfNewer(warSrc, warDst); err != nil {
+		return err
+	}
+
+	// GUACAMOLE_HOME: guacamole.properties always reflects the current settings.
+	guacHome := cfg.GuacamoleHome()
+	if err := os.MkdirAll(guacHome, 0o755); err != nil {
+		return err
+	}
+	changed, err := guacxml.WriteProperties(cfg.PropertiesPath(), guacxml.PropertiesOptions{
+		GuacdHostname: "127.0.0.1",
+		GuacdPort:     cfg.VM.GuacdPort,
+	})
+	if err != nil {
+		return err
+	}
+	if changed && logf != nil {
+		logf("guacamole.properties を更新しました: %s", cfg.PropertiesPath())
+	}
+	if _, err := os.Stat(cfg.UserMappingPath()); errors.Is(err, os.ErrNotExist) {
+		m := guacxml.Default()
+		if err := m.Save(cfg.UserMappingPath()); err != nil {
+			return err
+		}
+		if logf != nil {
+			logf("user-mapping.xml を作成しました (初期ユーザー: %s / パスワード: %s)",
+				m.PrimaryUser().Username, m.PrimaryUser().Password)
+			logf("パスワードは管理コンソールの「接続」画面から変更できます。")
+		}
+	}
+	return nil
+}
+
+// ServerXML renders a minimal but complete Tomcat 9 server.xml.
+func ServerXML(cfg *config.Config) string {
+	bind := strings.TrimSpace(cfg.Tomcat.BindAddr)
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
+	redirectPort := cfg.Tomcat.Port + 363 // 8080 -> 8443 by default
+	var b strings.Builder
+	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
+<!-- GuacWin が自動生成します。手で編集しても次回起動時に上書きされます。 -->
+<Server port="%d" shutdown="SHUTDOWN">
+  <Listener className="org.apache.catalina.startup.VersionLoggerListener" />
+  <Listener className="org.apache.catalina.core.JreMemoryLeakPreventionListener" />
+  <Listener className="org.apache.catalina.core.ThreadLocalLeakPreventionListener" />
+
+  <Service name="Catalina">
+    <Connector port="%d"
+               protocol="HTTP/1.1"
+               address="%s"
+               connectionTimeout="20000"
+               redirectPort="%d"
+               URIEncoding="UTF-8"
+               compression="on"
+               compressibleMimeType="text/html,text/css,application/javascript,application/json,image/svg+xml"
+               maxThreads="200" />
+
+    <Engine name="Catalina" defaultHost="localhost">
+      <Host name="localhost" appBase="webapps" unpackWARs="true" autoDeploy="false" deployOnStartup="true">
+        <Valve className="org.apache.catalina.valves.AccessLogValve"
+               directory="logs"
+               prefix="access"
+               suffix=".log"
+               pattern="%%h %%l %%u %%t &quot;%%r&quot; %%s %%b" />
+      </Host>
+    </Engine>
+  </Service>
+</Server>
+`, cfg.Tomcat.ShutdownPort, cfg.Tomcat.Port, bind, redirectPort)
+	return b.String()
+}
+
+// CommandLine describes how to start Tomcat in the foreground.
+type CommandLine struct {
+	Exe  string
+	Args []string
+	Env  []string
+	Dir  string
+}
+
+// Command builds the java command line. Running Bootstrap directly (instead of
+// catalina.bat) keeps one supervised java.exe whose stdout GuacWin can capture.
+func Command(cfg *config.Config) (CommandLine, error) {
+	home := cfg.Abs(cfg.Tomcat.Home)
+	base := cfg.TomcatBase()
+	java := cfg.Abs(cfg.Tomcat.JavaExe)
+
+	if _, err := os.Stat(java); err != nil {
+		return CommandLine{}, fmt.Errorf("Java が見つかりません: %s", java)
+	}
+
+	sep := string(os.PathListSeparator)
+	classpath := strings.Join([]string{
+		filepath.Join(home, "bin", "bootstrap.jar"),
+		filepath.Join(home, "bin", "tomcat-juli.jar"),
+	}, sep)
+
+	tmp := filepath.Join(base, "temp")
+	logconf := filepath.Join(base, "conf", "logging.properties")
+
+	args := []string{
+		"-Dcatalina.home=" + home,
+		"-Dcatalina.base=" + base,
+		"-Djava.io.tmpdir=" + tmp,
+		"-Djava.util.logging.config.file=" + logconf,
+		"-Djava.util.logging.manager=org.apache.juli.ClassLoaderLogManager",
+		"-Dfile.encoding=UTF-8",
+		"-Duser.timezone=UTC",
+		fmt.Sprintf("-Xms%dm", minInt(256, cfg.Tomcat.HeapMB)),
+		fmt.Sprintf("-Xmx%dm", cfg.Tomcat.HeapMB),
+		"-classpath", classpath,
+		"org.apache.catalina.startup.Bootstrap",
+		"start",
+	}
+
+	env := append(os.Environ(),
+		"GUACAMOLE_HOME="+cfg.GuacamoleHome(),
+		"CATALINA_HOME="+home,
+		"CATALINA_BASE="+base,
+		"JAVA_HOME="+filepath.Dir(filepath.Dir(java)),
+	)
+
+	return CommandLine{Exe: java, Args: args, Env: env, Dir: base}, nil
+}
+
+// Shutdown sends the SHUTDOWN command to Tomcat's shutdown port.
+func Shutdown(cfg *config.Config, timeout time.Duration) error {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Tomcat.ShutdownPort))
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	_, err = conn.Write([]byte("SHUTDOWN\r\n"))
+	return err
+}
+
+// Ready reports whether the runtime files look complete.
+func Ready(cfg *config.Config) bool {
+	checks := []string{
+		filepath.Join(cfg.Abs(cfg.Tomcat.Home), "bin", "bootstrap.jar"),
+		cfg.Abs(cfg.Tomcat.JavaExe),
+		cfg.Abs(cfg.Tomcat.WarPath),
+	}
+	for _, p := range checks {
+		if st, err := os.Stat(p); err != nil || st.Size() == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// URL is the Guacamole client URL.
+func URL(cfg *config.Config) string { return cfg.GuacamoleURL() }
+
+func copyIfNewer(src, dst string) error {
+	si, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("guacamole.war が見つかりません: %s", src)
+	}
+	if di, err := os.Stat(dst); err == nil && di.Size() == si.Size() && !si.ModTime().After(di.ModTime()) {
+		return nil
+	}
+	return copyFile(src, dst)
+}
+
+func copyFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".tmp"
+	out, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		return copyFile(path, target)
+	})
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

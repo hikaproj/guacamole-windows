@@ -1,0 +1,124 @@
+# Architecture
+
+GuacWin は 3 つのプロセスで構成されます。すべて Windows 上で動き、WSL も Docker も使いません。
+
+```mermaid
+flowchart LR
+    subgraph PC["Windows PC"]
+        B["ブラウザ<br/>Edge / Chrome / Firefox"]
+        subgraph GW["guacwin.exe"]
+            W["管理コンソール<br/>127.0.0.1:18080"]
+            S["スーパーバイザ<br/>(起動・停止・監視)"]
+        end
+        T["Tomcat 9<br/>java.exe<br/>127.0.0.1:8080"]
+        Q["QEMU<br/>qemu-system-x86_64.exe"]
+        subgraph VM["Alpine Linux 3.25 (RAM ディスク)"]
+            G["guacd 1.6.0<br/>0.0.0.0:4822"]
+        end
+        D[("data\\guacamole<br/>user-mapping.xml<br/>guacamole.properties")]
+    end
+    R["RDP / VNC / SSH の<br/>接続先"]
+
+    B -->|HTTP| W
+    B -->|HTTP/WebSocket| T
+    W -->|状態・操作| S
+    S -->|起動・停止| T
+    S -->|起動・停止| Q
+    T --> D
+    T -->|guacd プロトコル<br/>127.0.0.1:4822| Q
+    Q -.->|hostfwd tcp:127.0.0.1:4822-:4822| G
+    G -->|RDP 3389 / VNC 5900 / SSH 22| R
+```
+
+## プロセスとポート
+
+| プロセス | 実行ファイル | 待ち受け | 備考 |
+| --- | --- | --- | --- |
+| 管理コンソール | `guacwin.exe` | `127.0.0.1:18080` | ループバックのみ。Host 検証 + トークン |
+| Tomcat | `runtime\jre\bin\java.exe` | `127.0.0.1:8080` | 設定で `0.0.0.0` に変更可能 |
+| guacd | QEMU ゲスト | ホスト `127.0.0.1:4822` | ゲスト内は `0.0.0.0:4822` |
+| Tomcat 停止用 | (同一 JVM) | `127.0.0.1:8005` | `SHUTDOWN` コマンドのみ |
+
+ポートは `config\guacwin.json` で変更できます。重複するポート番号は保存時に拒否されます。
+
+## 起動シーケンス
+
+1. 設定を読み、`data\` `runtime\` `config\` の存在を確認する。
+2. QEMU を起動し、シリアルコンソールを管理コンソールのログに流す。
+3. ゲストの `/init` が virtio-net を読み込み、`10.0.2.15/24` を設定する。
+4. `guacd` が同梱されていなければ、Alpine のリポジトリから `guacamole-server` を導入する。
+5. ホストが `127.0.0.1:4822` の待ち受けを確認する (最大 300 秒)。
+6. Tomcat の `CATALINA_BASE` を用意し、`guacamole.war` をデプロイして java を起動する。
+7. `http://127.0.0.1:8080/guacamole/` が応答するまで待つ (最大 240 秒)。
+8. 状態を「稼働中」に更新する。
+
+停止は逆順です。Tomcat には停止ポートへ `SHUTDOWN` を送ってから待ち、
+QEMU はステートレスなのでプロセスツリーごと終了します (taskkill /T /F)。
+
+## なぜ guacd だけ仮想マシンなのか
+
+`guacd` は Linux 前提でビルドされており、Windows ネイティブのバイナリは公式に提供されていません。
+GuacWin はこの 1 点だけを仮想マシンで解決し、それ以外 (Web アプリ、Servlet コンテナ、JRE) は
+すべて Windows ネイティブで動かします。
+
+| 方法 | 採否 | 理由 |
+| --- | --- | --- |
+| WSL2 | 不採用 | ユーザーの制約。Hyper-V とカーネルの導入が必要 |
+| Docker Desktop | 不採用 | 同上。ライセンスと常駐負荷も大きい |
+| QEMU + Alpine RAM ディスク | 採用 | 追加ドライバ不要、ステートレス、1 ファイルで完結 |
+
+## アプライアンスの作り方
+
+`guacwin vm prepare` は次の 2 ファイルを `runtime\vm\` に作ります。
+
+| ファイル | 内容 |
+| --- | --- |
+| `vmlinuz-virt` | Alpine の netboot カーネル (約 13 MB) |
+| `guacd-initramfs.cpio.gz` | Alpine の `initramfs-virt` に `/init` と `etc/apk/repositories` を追加したもの (約 9.5 MB) |
+
+`/init` は `vm\guacd-init.sh` です。proc/sys/dev をマウントし、virtio-net を読み込み、
+QEMU のユーザーモードネットワーク (`10.0.2.15/24`、GW `10.0.2.2`) を設定してから
+`guacd -f -b 0.0.0.0 -l 4822` を前面で実行します。ログはすべてシリアルコンソールに出るため、
+管理コンソールのログ欄にそのまま現れます。
+
+オフライン版は `vm/build-guacd-image.sh --offline` (Linux) で作成します。
+`apk.static` を `--usermode` で使い、`guacamole-server` をあらかじめ rootfs に展開してから
+cpio に詰め直します。起動時のダウンロードが無くなるため、起動は数秒になります。
+
+## ディレクトリの役割
+
+```
+<root>\
+  guacwin.exe            管理コンソールとスーパーバイザ
+  config\guacwin.json    設定 (相対パスで保存)
+  data\
+    guacamole\           GUACAMOLE_HOME
+      guacamole.properties
+      user-mapping.xml
+    tomcat\              CATALINA_BASE (conf, logs, temp, webapps, work)
+    vm\                  アプライアンスのキャッシュ
+    logs\
+  runtime\
+    tomcat\              CATALINA_HOME (読み取り専用)
+    jre\
+    qemu\
+    vm\                  カーネルと initramfs
+    cache\               ダウンロードしたアーカイブ
+```
+
+`CATALINA_HOME` は書き換えず、書き込みが必要なものはすべて `data\tomcat` に置きます。
+これによりポータブル版はフォルダーを移動しても、インストーラ版は Program Files を
+汚さずに動作します。
+
+## 状態モデル
+
+| 状態 | 意味 |
+| --- | --- |
+| `stopped` | 停止 |
+| `starting` | 起動処理中 (VM のブート、Tomcat のデプロイを含む) |
+| `running` | guacd と Tomcat の両方が応答 |
+| `stopping` | 停止処理中 |
+| `error` | いずれかのプロセスが予期せず終了、または準備不足 |
+
+状態は管理コンソールの `/api/status` で JSON として取得できます。
+起動・停止は非同期で、二重実行は「別の起動・停止処理を実行中です」として拒否されます。

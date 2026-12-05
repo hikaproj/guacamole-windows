@@ -1,0 +1,155 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "key"}}</span>
+    <div>
+      <h2>ログイン情報</h2>
+      <p class="muted small">Guacamole クライアントにサインインするアカウントです</p>
+    </div>
+  </header>
+  <form class="form" method="post" action="/account/save">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="row">
+      <label>
+        <span>ユーザー名</span>
+        <input type="text" name="username" value="{{.Account.Username}}" autocomplete="username" required>
+      </label>
+      <label>
+        <span>新しいパスワード <small class="muted">(空欄なら変更しません)</small></span>
+        <input type="password" name="password" autocomplete="new-password" minlength="8" placeholder="8 文字以上">
+      </label>
+      <label>
+        <span>保存形式</span>
+        <select name="encoding">
+          <option value="plain" {{if not (same .Account.Encoding "sha256")}}selected{{end}}>平文 (確認しやすい)</option>
+          <option value="sha256" {{if same .Account.Encoding "sha256"}}selected{{end}}>SHA-256 ハッシュ</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
+      <span class="muted small">現在のパスワードは表示できません (必要なら再設定してください)。</span>
+    </div>
+  </form>
+</section>
+
+<section class="stack">
+  {{range $i, $c := .Account.Connections}}
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "display"}}</span>
+      <div>
+        <h2>{{$c.Name}}</h2>
+        <p class="muted small">{{protocolName $c.Protocol}} / {{$c.Summary}}</p>
+      </div>
+      <span class="pill {{$c.Protocol}}">{{$c.Protocol}}</span>
+    </header>
+    <form class="form" method="post" action="/connections/save">
+      <input type="hidden" name="token" value="{{$.Token}}">
+      <input type="hidden" name="index" value="{{$i}}">
+      <input type="hidden" name="account" value="{{$.Account.Username}}">
+      <div class="row">
+        <label class="grow">
+          <span>接続名</span>
+          <input type="text" name="name" value="{{$c.Name}}" required>
+        </label>
+        <label>
+          <span>プロトコル</span>
+          <select name="protocol">
+            {{range $.Protocols}}
+            <option value="{{.}}" {{if same $c.Protocol .}}selected{{end}}>{{protocolName .}}</option>
+            {{end}}
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="grow">
+          <span>ホスト名 / IP アドレス</span>
+          <input type="text" name="hostname" value="{{$c.Get "hostname"}}" required>
+        </label>
+        <label class="narrow">
+          <span>ポート</span>
+          <input type="text" name="port" value="{{$c.Get "port"}}" inputmode="numeric">
+        </label>
+        <label>
+          <span>ユーザー名</span>
+          <input type="text" name="username" value="{{$c.Get "username"}}" autocomplete="off">
+        </label>
+        <label>
+          <span>パスワード</span>
+          <input type="password" name="password" value="" autocomplete="new-password" placeholder="{{if $c.Get "password"}}設定済み (変更する場合のみ入力){{else}}未設定{{end}}">
+        </label>
+      </div>
+      <label>
+        <span>追加パラメータ <small class="muted">1 行に 1 つ、key=value 形式</small></span>
+        <textarea name="params" rows="3" spellcheck="false">{{range $c.Params}}{{if and (ne .Name "hostname") (ne .Name "port") (ne .Name "username") (ne .Name "password")}}{{.Name}}={{.Value}}
+{{end}}{{end}}</textarea>
+      </label>
+      <div class="form-foot">
+        <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
+        <button class="btn danger" type="submit" formaction="/connections/delete" onclick="return confirm('この接続を削除します。よろしいですか？')">{{icon "trash"}}<span>削除</span></button>
+      </div>
+    </form>
+  </article>
+  {{else}}
+  <article class="card empty">
+    {{icon "connections"}}
+    <h2>接続がまだありません</h2>
+    <p class="muted">下のフォームから RDP / VNC / SSH の接続先を追加してください。</p>
+  </article>
+  {{end}}
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "add"}}</span>
+    <div>
+      <h2>接続を追加</h2>
+      <p class="muted small">プロトコルを選ぶと既定のポートとパラメータが入ります</p>
+    </div>
+  </header>
+  <form class="form" method="post" action="/connections/save" id="new-connection">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="index" value="-1">
+    <input type="hidden" name="account" value="{{.Account.Username}}">
+    <div class="row">
+      <label class="grow">
+        <span>接続名</span>
+        <input type="text" name="name" placeholder="例: 開発サーバー (RDP)" required>
+      </label>
+      <label>
+        <span>プロトコル</span>
+        <select name="protocol" id="new-protocol">
+          {{range .Protocols}}<option value="{{.}}">{{protocolName .}}</option>{{end}}
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label class="grow">
+        <span>ホスト名 / IP アドレス</span>
+        <input type="text" name="hostname" placeholder="192.168.0.10" required>
+      </label>
+      <label class="narrow">
+        <span>ポート</span>
+        <input type="text" name="port" value="3389" inputmode="numeric" id="new-port">
+      </label>
+      <label>
+        <span>ユーザー名</span>
+        <input type="text" name="username" autocomplete="off">
+      </label>
+      <label>
+        <span>パスワード</span>
+        <input type="password" name="password" autocomplete="new-password">
+      </label>
+    </div>
+    <label>
+      <span>追加パラメータ <small class="muted">空欄ならプロトコルの既定値を使用します</small></span>
+      <textarea name="params" rows="3" spellcheck="false" placeholder="security=nla&#10;ignore-cert=true"></textarea>
+    </label>
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "add"}}<span>追加</span></button>
+      <span class="muted small">保存後、Guacamole クライアントを再読み込みすると一覧に表示されます。</span>
+    </div>
+  </form>
+</section>
+{{end}}

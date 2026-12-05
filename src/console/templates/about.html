@@ -1,0 +1,64 @@
+{{define "content"}}
+<section class="grid two">
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "app"}}</span>
+      <div>
+        <h2>GuacWin {{.Version}}</h2>
+        <p class="muted small">Windows ネイティブ Apache Guacamole ランナー</p>
+      </div>
+    </header>
+    <dl class="kv">
+      <dt>バージョン</dt><dd>{{.Version}}</dd>
+      <dt>ビルド</dt><dd>{{.Commit}}</dd>
+      <dt>プラットフォーム</dt><dd>Windows (amd64)</dd>
+      <dt>管理コンソール</dt><dd>{{.Status.ConsoleURL}}</dd>
+      <dt>ライセンス</dt><dd>Apache License 2.0</dd>
+    </dl>
+    <p class="hint">
+      GuacWin は WSL も Docker も使いません。QEMU の小さな Alpine ゲストで公式 guacd を、
+      Windows 上で公式 Tomcat を動かし、両者を 127.0.0.1 のポートフォワードでつなぎます。
+    </p>
+  </article>
+
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "grid"}}</span>
+      <div>
+        <h2>構成コンポーネント</h2>
+        <p class="muted small">すべて公式配布物を使用しています</p>
+      </div>
+    </header>
+    <table class="table">
+      <thead><tr><th>コンポーネント</th><th>バージョン</th><th>ライセンス</th></tr></thead>
+      <tbody>
+        <tr><td>Apache Guacamole (guacamole.war)</td><td>1.6.0</td><td>Apache-2.0</td></tr>
+        <tr><td>guacd (guacamole-server, Alpine)</td><td>1.6.0</td><td>Apache-2.0</td></tr>
+        <tr><td>Apache Tomcat</td><td>9.0.x</td><td>Apache-2.0</td></tr>
+        <tr><td>Eclipse Temurin JRE</td><td>21</td><td>GPL-2.0 + Classpath</td></tr>
+        <tr><td>Alpine Linux</td><td>3.25</td><td>MIT</td></tr>
+        <tr><td>QEMU</td><td>10.x</td><td>GPL-2.0</td></tr>
+      </tbody>
+    </table>
+  </article>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "shield"}}</span>
+    <div>
+      <h2>セキュリティの前提</h2>
+    </div>
+  </header>
+  <ul class="bullets">
+    <li>管理コンソールは <code>127.0.0.1:{{.Config.ConsolePort}}</code> でのみ待ち受け、Host ヘッダーとトークンで保護しています。</li>
+    <li>guacd は 127.0.0.1 にのみポートフォワードされます。LAN から直接 guacd に接続することはできません。</li>
+    <li>Guacamole の待ち受けアドレスは既定で 127.0.0.1 です。LAN 公開は設定画面で明示的に切り替えます。</li>
+    <li>user-mapping.xml はデータフォルダー内に作成され、権限は現在のユーザーのみです。</li>
+    <li>リモート先のパスワードは、必要に応じて SHA-256 ハッシュで保存できます。</li>
+  </ul>
+  <p class="hint">
+    このソフトウェアは Apache Guacamole の非公式ランチャーです。Apache Software Foundation とは関係ありません。
+  </p>
+</section>
+{{end}}

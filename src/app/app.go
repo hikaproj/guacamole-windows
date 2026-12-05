@@ -1,0 +1,668 @@
+// Package app wires the command line interface, the management console, the
+// supervisor and the platform helpers together.
+//
+// Modes:
+//
+//	guacwin console   local web console (default) and optional auto start
+//	guacwin tray      notification area icon next to the console
+//	guacwin start     start the stack in the foreground
+//	guacwin stop      stop the stack
+//	guacwin status    print the state (human readable or --json)
+//	guacwin open      open the Guacamole client in the browser
+//	guacwin setup     create configuration files and CATALINA_BASE
+//	guacwin vm        prepare the guacd appliance
+//	guacwin doctor    check the local environment
+//	guacwin firewall  add/remove the Windows Firewall rule
+//	guacwin service   install/uninstall/start/stop the Windows service
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"guacwin/src/config"
+	"guacwin/src/console"
+	"guacwin/src/logbus"
+	"guacwin/src/platform"
+	"guacwin/src/supervisor"
+	"guacwin/src/tomcat"
+	"guacwin/src/version"
+	"guacwin/src/vm"
+)
+
+// usage is printed for -h and for unknown commands.
+const usage = `GuacWin - Windows ネイティブ Apache Guacamole ランナー
+
+使い方:
+  guacwin [console] [options]   管理コンソールを起動します (既定)
+  guacwin tray                  通知領域のアイコンとして常駐します
+  guacwin start [--wait]        スタックを起動します (前面で実行)
+  guacwin stop                  スタックを停止します
+  guacwin status [--json]       状態を表示します
+  guacwin open                  Guacamole をブラウザで開きます
+  guacwin setup                 設定ファイルと CATALINA_BASE を作成します
+  guacwin vm prepare [--force]  guacd アプライアンスを取得・作成します
+  guacwin doctor                環境を点検します
+  guacwin firewall add|remove   Windows ファイアウォール規則を操作します
+  guacwin service <command>     Windows サービスを操作します
+  guacwin version               バージョンを表示します
+
+共通オプション:
+  --root DIR        インストール先フォルダーを明示します
+  --port N          管理コンソールのポート (既定 18080)
+  --no-browser      ブラウザを自動で開きません
+  --no-autostart    コンソール起動時にスタックを自動起動しません
+  --json            機械可読な出力 (status)
+`
+
+// Main is the entry point shared by guacwin.exe and guacwin-tray.exe.
+func Main(args []string) int {
+	if len(args) == 0 {
+		return runConsole(nil)
+	}
+	// A leading option means "console with these options".
+	if strings.HasPrefix(args[0], "-") && args[0] != "-h" && args[0] != "--help" &&
+		args[0] != "--version" && args[0] != "-v" && args[0] != "/?" {
+		return runConsole(args)
+	}
+	cmd := args[0]
+	rest := args[1:]
+
+	switch cmd {
+	case "-h", "--help", "help", "/?":
+		fmt.Print(usage)
+		return 0
+	case "version", "--version", "-v":
+		fmt.Printf("GuacWin %s (build %s)\n", version.Version, version.Commit)
+		return 0
+	case "console", "serve", "ui":
+		return runConsole(rest)
+	case "tray":
+		return runTray(rest)
+	case "start":
+		return runStart(rest)
+	case "stop":
+		return runStop(rest)
+	case "restart":
+		return runRestart(rest)
+	case "status":
+		return runStatus(rest)
+	case "open":
+		return runOpen(rest)
+	case "setup":
+		return runSetup(rest)
+	case "vm":
+		return runVM(rest)
+	case "doctor":
+		return runDoctor(rest)
+	case "firewall":
+		return runFirewall(rest)
+	case "service":
+		return runService(rest)
+	case "service-run":
+		return runServiceHost(rest)
+	default:
+		fmt.Fprintf(os.Stderr, "不明なコマンドです: %s\n\n%s", cmd, usage)
+		return 2
+	}
+}
+
+// ---------------------------------------------------------------- options
+
+type options struct {
+	root        string
+	port        int
+	noBrowser   bool
+	noAutostart bool
+	json        bool
+	wait        bool
+	force       bool
+	quiet       bool
+	extra       []string
+}
+
+func parseOptions(args []string) (options, error) {
+	var o options
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		next := func() (string, error) {
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("%s には値が必要です", a)
+			}
+			i++
+			return args[i], nil
+		}
+		switch {
+		case a == "--root":
+			v, err := next()
+			if err != nil {
+				return o, err
+			}
+			o.root = v
+		case strings.HasPrefix(a, "--root="):
+			o.root = strings.TrimPrefix(a, "--root=")
+		case a == "--port":
+			v, err := next()
+			if err != nil {
+				return o, err
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return o, fmt.Errorf("--port の値が不正です: %s", v)
+			}
+			o.port = n
+		case a == "--no-browser":
+			o.noBrowser = true
+		case a == "--no-autostart":
+			o.noAutostart = true
+		case a == "--json":
+			o.json = true
+		case a == "--wait":
+			o.wait = true
+		case a == "--force":
+			o.force = true
+		case a == "--quiet" || a == "-q":
+			o.quiet = true
+		case a == "-h" || a == "--help":
+			o.extra = append(o.extra, "help")
+		default:
+			o.extra = append(o.extra, a)
+		}
+	}
+	return o, nil
+}
+
+// exeDir is the folder that holds the running executable.
+func exeDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		wd, _ := os.Getwd()
+		return wd
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe)
+}
+
+// loadConfig resolves the root and loads guacwin.json.
+func loadConfig(o options) (*config.Config, error) {
+	root := o.root
+	if root == "" {
+		root = strings.TrimSpace(os.Getenv("GUACWIN_ROOT"))
+	}
+	if root == "" {
+		root = config.DefaultRoot(exeDir())
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(abs)
+	if err != nil {
+		return nil, err
+	}
+	if o.port > 0 {
+		cfg.ConsolePort = o.port
+	}
+	if err := cfg.EnsureDirs(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// ---------------------------------------------------------------- console
+
+// runtimeApp bundles the objects every long running mode needs.
+type runtimeApp struct {
+	cfg *config.Config
+	bus *logbus.Bus
+	sup *supervisor.Supervisor
+	srv *console.Server
+}
+
+func newRuntime(cfg *config.Config) (*runtimeApp, error) {
+	bus := logbus.New(logbus.DefaultCapacity)
+	sup := supervisor.New(cfg, bus)
+	srv, err := console.New(cfg, sup, bus)
+	if err != nil {
+		return nil, err
+	}
+	return &runtimeApp{cfg: cfg, bus: bus, sup: sup, srv: srv}, nil
+}
+
+// Serve runs the console until ctx is cancelled.
+func (a *runtimeApp) Serve(ctx context.Context) error {
+	errc := make(chan error, 1)
+	go func() { errc <- a.srv.ListenAndServe() }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = a.srv.Shutdown(shutdownCtx)
+		return nil
+	}
+}
+
+func runConsole(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if len(o.extra) > 0 && o.extra[0] == "help" {
+		fmt.Print(usage)
+		return 0
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+
+	app, err := newRuntime(cfg)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	if !o.noAutostart && cfg.AutoStart {
+		if err := app.sup.Start(); err != nil {
+			app.bus.Addf("[guacwin] 自動起動を開始できませんでした: %v", err)
+		}
+	}
+
+	app.bus.Addf("[guacwin] GuacWin %s を開始しました", version.Version)
+	app.bus.Addf("[guacwin] 管理コンソール: %s", cfg.ConsoleURL())
+	app.bus.Addf("[guacwin] Guacamole: %s", cfg.GuacamoleURL())
+	if !o.quiet {
+		banner(cfg, app)
+		// Mirror the log to the console so a start failure (missing runtime,
+		// template error, ...) is visible without opening the browser.
+		go func() {
+			ch, cancelSub := app.bus.Subscribe()
+			defer cancelSub()
+			for line := range ch {
+				fmt.Println(line.Text)
+			}
+		}()
+	}
+	if cfg.OpenBrowser && !o.noBrowser {
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			if err := platform.OpenBrowser(cfg.ConsoleURL()); err != nil {
+				app.bus.Addf("[guacwin] ブラウザを自動で開けませんでした: %v", err)
+			}
+		}()
+	}
+
+	err = app.Serve(ctx)
+	app.sup.StopSync(25 * time.Second)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		app.bus.Addf("[guacwin] 終了: %v", err)
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func banner(cfg *config.Config, app *runtimeApp) {
+	fmt.Println()
+	fmt.Println("  GuacWin " + version.Version + " - " + version.Tagline)
+	fmt.Println("  ----------------------------------------------------------------")
+	fmt.Println("  管理コンソール : " + cfg.ConsoleURL())
+	fmt.Println("  Guacamole      : " + cfg.GuacamoleURL())
+	fmt.Println("  guacd          : " + cfg.GuacdAddress())
+	fmt.Println("  データ         : " + cfg.Abs(cfg.DataDir))
+	fmt.Println("  停止するには Ctrl+C を押してください。")
+	fmt.Println()
+}
+
+// ---------------------------------------------------------------- start/stop
+
+func runStart(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	app, err := newRuntime(cfg)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	app.bus.Subscribe()
+	ch, cancelSub := app.bus.Subscribe()
+	go func() {
+		for line := range ch {
+			fmt.Println(line.Text)
+		}
+	}()
+	defer cancelSub()
+
+	if err := app.sup.Start(); err != nil {
+		fatal(err)
+		return 1
+	}
+	st := app.sup.WaitReady(10 * time.Minute)
+	if st.State != supervisor.Running {
+		fmt.Fprintf(os.Stderr, "起動に失敗しました: %s\n", st.LastError)
+		app.sup.StopSync(20 * time.Second)
+		return 1
+	}
+	fmt.Println("起動しました: " + cfg.GuacamoleURL())
+	if !o.wait {
+		return 0
+	}
+	fmt.Println("停止するには Ctrl+C を押してください。")
+	<-ctx.Done()
+	app.sup.StopSync(25 * time.Second)
+	return 0
+}
+
+func runStop(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	app, err := newRuntime(cfg)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	if err := app.sup.Stop(); err != nil && !errors.Is(err, supervisor.ErrBusy) {
+		fatal(err)
+		return 1
+	}
+	app.sup.WaitReady(60 * time.Second)
+	fmt.Println("停止しました。")
+	return 0
+}
+
+func runRestart(args []string) int {
+	if code := runStop(args); code != 0 {
+		return code
+	}
+	return runStart(args)
+}
+
+func runStatus(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	app, err := newRuntime(cfg)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	st := app.sup.Status()
+	if o.json {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(st)
+	} else {
+		fmt.Printf("状態            : %s\n", st.State)
+		fmt.Printf("guacd           : %s (%s)\n", st.Guacd.State, st.Guacd.Detail)
+		fmt.Printf("Tomcat          : %s (%s)\n", st.Tomcat.State, st.Tomcat.Detail)
+		fmt.Printf("Guacamole       : %s\n", st.GuacamoleURL)
+		fmt.Printf("管理コンソール  : %s\n", st.ConsoleURL)
+		fmt.Printf("アプライアンス  : %v\n", st.ApplianceReady)
+		fmt.Printf("実行環境        : %v\n", st.RuntimeReady)
+		if st.LastError != "" {
+			fmt.Printf("最後のエラー    : %s\n", st.LastError)
+		}
+	}
+	switch st.State {
+	case supervisor.Running:
+		return 0
+	case supervisor.Stopped:
+		return 0
+	default:
+		return 1
+	}
+}
+
+func runOpen(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	url := cfg.GuacamoleURL()
+	if err := platform.OpenBrowser(url); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println("開きました: " + url)
+	return 0
+}
+
+func runSetup(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	logf := func(f string, a ...any) { fmt.Printf(f+"\n", a...) }
+	if err := cfg.Save(); err != nil {
+		fatal(err)
+		return 1
+	}
+	logf("設定ファイル: %s", config.FilePath(cfg.Root))
+	if err := tomcat.Prepare(cfg, logf); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	logf("CATALINA_BASE: %s", cfg.TomcatBase())
+	logf("GUACAMOLE_HOME: %s", cfg.GuacamoleHome())
+	logf("準備が完了しました。'guacwin console' で管理コンソールを起動できます。")
+	return 0
+}
+
+func runVM(args []string) int {
+	if len(args) == 0 || args[0] != "prepare" {
+		fmt.Println("使い方: guacwin vm prepare [--force] [--root DIR]")
+		return 2
+	}
+	o, err := parseOptions(args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	p := vm.Preparer{Cfg: cfg, Force: o.force, Log: func(f string, a ...any) { fmt.Printf(f+"\n", a...) }}
+	if err := p.Prepare(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println("guacd アプライアンスの準備が完了しました。")
+	return 0
+}
+
+func runDoctor(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	fmt.Println("GuacWin " + version.Version + " 環境チェック")
+	fmt.Println("----------------------------------------------------------------")
+	check("設定ファイル", fileExists(config.FilePath(cfg.Root)), config.FilePath(cfg.Root))
+	check("Java (JRE)", fileExists(cfg.Abs(cfg.Tomcat.JavaExe)), cfg.Abs(cfg.Tomcat.JavaExe))
+	check("Tomcat", fileExists(filepath.Join(cfg.Abs(cfg.Tomcat.Home), "bin", "bootstrap.jar")), cfg.Abs(cfg.Tomcat.Home))
+	check("guacamole.war", fileExists(cfg.Abs(cfg.Tomcat.WarPath)), cfg.Abs(cfg.Tomcat.WarPath))
+	check("QEMU", fileExists(cfg.Abs(cfg.VM.QemuExe)), cfg.Abs(cfg.VM.QemuExe))
+	check("Alpine カーネル", fileExists(cfg.Abs(cfg.VM.KernelPath)), cfg.Abs(cfg.VM.KernelPath))
+	check("guacd initramfs", fileExists(cfg.Abs(cfg.VM.InitrdPath)), cfg.Abs(cfg.VM.InitrdPath))
+	check("user-mapping.xml", fileExists(cfg.UserMappingPath()), cfg.UserMappingPath())
+	if fileExists(cfg.Abs(cfg.VM.QemuExe)) {
+		fmt.Printf("  アクセラレータ : %s\n", vm.DetectAccel(cfg.Abs(cfg.VM.QemuExe)))
+	}
+	fmt.Println("----------------------------------------------------------------")
+	fmt.Println("不足している項目がある場合は scripts\\fetch-runtime.ps1 と guacwin vm prepare を実行してください。")
+	return 0
+}
+
+func check(name string, ok bool, detail string) {
+	mark := "NG"
+	if ok {
+		mark = "OK"
+	}
+	fmt.Printf("  [%s] %s%s%s\n", mark, name, padForEastAsian(name, 18), detail)
+}
+
+// padForEastAsian pads a label to width columns, counting full width characters
+// (Japanese, Chinese, Korean) as two columns so the report lines up in a
+// Windows console with a Japanese code page.
+func padForEastAsian(s string, width int) string {
+	w := 0
+	for _, r := range s {
+		if isWide(r) {
+			w += 2
+		} else {
+			w++
+		}
+	}
+	if w >= width {
+		return " "
+	}
+	return strings.Repeat(" ", width-w)
+}
+
+func isWide(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x115F,
+		r >= 0x2E80 && r <= 0xA4CF,
+		r >= 0xAC00 && r <= 0xD7A3,
+		r >= 0xF900 && r <= 0xFAFF,
+		r >= 0xFE30 && r <= 0xFE6F,
+		r >= 0xFF00 && r <= 0xFF60,
+		r >= 0xFFE0 && r <= 0xFFE6:
+		return true
+	}
+	return false
+}
+
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Size() > 0
+}
+
+func runFirewall(args []string) int {
+	if len(args) == 0 {
+		fmt.Println("使い方: guacwin firewall add|remove [--port N]")
+		return 2
+	}
+	o, err := parseOptions(args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	if !platform.IsAdmin() {
+		fmt.Fprintln(os.Stderr, "ファイアウォール規則の変更には管理者権限が必要です。")
+		return 1
+	}
+	port := strconv.Itoa(cfg.Tomcat.Port)
+	name := "GuacWin (Guacamole HTTP " + port + ")"
+	switch args[0] {
+	case "add":
+		out, err := platform.Run("netsh.exe", "advfirewall", "firewall", "add", "rule",
+			"name="+name, "dir=in", "action=allow", "protocol=TCP", "localport="+port, "profile=private")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "規則を追加できませんでした: %v\n%s\n", err, out)
+			return 1
+		}
+		fmt.Println("ファイアウォール規則を追加しました: " + name)
+	case "remove":
+		out, err := platform.Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name="+name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "規則を削除できませんでした: %v\n%s\n", err, out)
+			return 1
+		}
+		fmt.Println("ファイアウォール規則を削除しました: " + name)
+	default:
+		fmt.Println("使い方: guacwin firewall add|remove [--port N]")
+		return 2
+	}
+	return 0
+}
+
+// ---------------------------------------------------------------- helpers
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "エラー: "+err.Error())
+}
+
+// signalContext returns a context cancelled by Ctrl+C or SIGTERM.
+func signalContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}

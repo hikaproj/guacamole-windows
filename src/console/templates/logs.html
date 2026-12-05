@@ -1,0 +1,37 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "logs"}}</span>
+    <div>
+      <h2>ライブログ</h2>
+      <p class="muted small">guacd のシリアルコンソール (guacd |) と Tomcat (tomcat |) の出力</p>
+    </div>
+    <span class="pill busy" id="stream-state">接続中</span>
+  </header>
+  <div class="toolbar">
+    <input type="search" id="log-filter" placeholder="絞り込み (例: guacd, ERROR)" autocomplete="off">
+    <label class="check"><input type="checkbox" id="log-follow" checked> 最新に追従</label>
+    <label class="check"><input type="checkbox" id="log-wrap" checked> 折り返し</label>
+    <span class="spacer"></span>
+    <button class="btn small ghost" id="log-clear">{{icon "trash"}}<span>表示をクリア</span></button>
+    <button class="btn small ghost" id="log-download">{{icon "download"}}<span>保存</span></button>
+  </div>
+  <pre class="log tall" id="log" data-tail="400" data-live="1">{{range .Logs}}<span class="log-line"><span class="log-time">{{clock .Time}}</span> {{.Text}}</span>
+{{end}}</pre>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "info"}}</span>
+    <div>
+      <h2>ログの読み方</h2>
+    </div>
+  </header>
+  <dl class="kv">
+    <dt>guacd |</dt><dd>仮想マシンの起動、Alpine の初期化、guacd の待ち受け状況</dd>
+    <dt>tomcat |</dt><dd>Tomcat の起動メッセージ、Guacamole のデプロイ結果、例外</dd>
+    <dt>[guacwin]</dt><dd>GuacWin 自身の操作ログ (起動・停止・設定変更)</dd>
+  </dl>
+  <p class="hint">guacd が応答しない場合は、この画面に <code>guacd-appliance</code> で始まる行が出ていないか確認してください。</p>
+</section>
+{{end}}
