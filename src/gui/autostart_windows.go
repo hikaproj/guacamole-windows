@@ -30,7 +30,6 @@ const (
 	wsGroup            = 0x00020000
 	wsBorder           = 0x00800000
 	wsVScroll          = 0x00200000
-	wsExClientEdge     = 0x00000200
 
 	esMultiline   = 0x0004
 	esAutoVScroll = 0x0040
@@ -76,6 +75,7 @@ const (
 	clearTypeQuality  = 5
 	defaultPitch      = 0
 	ffDontCare        = 0
+	idiApplication    = 32512
 	vkReturn          = 0x0D
 	mbOK              = 0x00000000
 	mbIconError       = 0x00000010
@@ -127,6 +127,7 @@ var (
 	procUpdateWindow      = user32.NewProc("UpdateWindow")
 	procMessageBox        = user32.NewProc("MessageBoxW")
 	procLoadImage         = user32.NewProc("LoadImageW")
+	procLoadIcon          = user32.NewProc("LoadIconW")
 	procSetProcessDPIAwar = user32.NewProc("SetProcessDPIAware")
 	procDestroyIcon       = user32.NewProc("DestroyIcon")
 	procGetDpiForSystem   = user32.NewProc("GetDpiForSystem")
@@ -445,7 +446,7 @@ func loadAppIcon(cfg *config.Config, size int) syscall.Handle {
 			}
 		}
 	}
-	h, _, _ := procLoadImage.Call(0, uintptr(32512), imageIcon, uintptr(size), uintptr(size), lrDefaultSize) // IDI_APPLICATION
+	h, _, _ := procLoadIcon.Call(0, idiApplication)
 	return syscall.Handle(h)
 }
 

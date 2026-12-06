@@ -301,20 +301,6 @@ func runAutoStartStatus(args []string) int {
 	return 0
 }
 
-// autoStartAppPath finds guacwin-autostart.exe next to the running program.
-// The installer puts it beside guacwin.exe; the portable edition and the CI
-// artifact folder do the same.
-func autoStartAppPath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-		exe = resolved
-	}
-	return platform.FindAutoStartApp(exe)
-}
-
 // openAutoStartApp starts the settings window. The program asks for
 // administrator rights in its own manifest, so Windows shows the usual UAC
 // confirmation and the window then manages the service directly.
