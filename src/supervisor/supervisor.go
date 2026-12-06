@@ -21,9 +21,11 @@ import (
 	"time"
 
 	"guacwin/src/config"
+	"guacwin/src/guacproxy"
 	"guacwin/src/guacxml"
 	"guacwin/src/logbus"
 	"guacwin/src/platform"
+	"guacwin/src/session"
 	"guacwin/src/tomcat"
 	"guacwin/src/vm"
 )
@@ -95,6 +97,11 @@ type Supervisor struct {
 	op      string
 	lastErr string
 	accel   string
+
+	// gw is the session gateway, present only while per-user session rules
+	// need it. It owns the public Tomcat port while Tomcat listens on the
+	// internal one.
+	gw *guacproxy.Server
 }
 
 // New creates a supervisor in the stopped state.
@@ -221,6 +228,13 @@ func (s *Supervisor) startAll() {
 	s.bus.Addf("[guacwin] スタックを起動します")
 	if err := s.cfg.EnsureDirs(); err != nil {
 		s.fail(s.guacd, err)
+		return
+	}
+
+	// Load the session rules before anything binds a port: they decide
+	// whether Tomcat keeps the public port or moves behind the gateway.
+	if _, err := s.prepareSessionRules(); err != nil {
+		s.fail(s.tomcat, err)
 		return
 	}
 
@@ -479,7 +493,7 @@ func (s *Supervisor) startTomcat() error {
 	s.setState(s.tomcat, Starting, "Tomcat を準備しています")
 	// A java.exe left behind by an earlier run keeps 38080 and 38005 busy; stop
 	// it before Tomcat tries to bind.
-	if err := s.clearStaleProcesses("java", []int{cfg.Tomcat.Port, cfg.Tomcat.ShutdownPort}); err != nil {
+	if err := s.clearStaleProcesses("java", []int{cfg.Tomcat.Port, cfg.TomcatHTTPPort(), cfg.Tomcat.ShutdownPort}); err != nil {
 		s.fail(s.tomcat, err)
 		return err
 	}
@@ -516,7 +530,91 @@ func (s *Supervisor) startTomcat() error {
 	s.mu.Unlock()
 	s.bus.Addf("[guacwin] java PID %d", p.PID())
 	go s.watch(s.tomcat, p, w)
+
+	if err := s.startSessionGateway(cfg); err != nil {
+		s.fail(s.tomcat, err)
+		return err
+	}
 	return nil
+}
+
+// prepareSessionRules loads guacwin-session-timeouts.json, keeps
+// api-session-timeout in step with it and decides the Tomcat port.
+func (s *Supervisor) prepareSessionRules() (*session.Store, error) {
+	store, err := s.cfg.SessionStore()
+	if err != nil {
+		// A broken file must not stop Guacamole: the standard rule still works.
+		s.bus.Addf("[guacwin] 警告: セッション期限の設定を読み取れません (%v)。標準の設定で続行します", err)
+	}
+	if err := s.cfg.SyncSessionTimeout(store); err != nil {
+		s.bus.Addf("[guacwin] 警告: guacamole.properties にセッション期限を書き込めません: %v", err)
+	}
+	if !store.RequiresGateway() {
+		s.cfg.SetTomcatHTTPPort(0)
+		s.bus.Addf("[guacwin] ログインセッションの期限: %s (全ユーザー共通)", standardLabel(store))
+		return store, nil
+	}
+	internal := s.cfg.InternalTomcatPort()
+	if internal == s.cfg.Tomcat.Port || internal < 1 || internal > 65535 {
+		return store, fmt.Errorf("セッションゲートウェイ用の内部ポートを決められません (Tomcat ポート %d)", s.cfg.Tomcat.Port)
+	}
+	for _, taken := range []int{s.cfg.ConsolePort, s.cfg.Tomcat.ShutdownPort, s.cfg.VM.GuacdPort} {
+		if internal == taken {
+			return store, fmt.Errorf("セッションゲートウェイの内部ポート %d が他の設定と重なります。Tomcat ポートを変更してください", internal)
+		}
+	}
+	s.cfg.SetTomcatHTTPPort(internal)
+	s.bus.Addf("[guacwin] ログインセッションの期限: 標準 %s、個別設定 %d 人", standardLabel(store), len(store.Usernames()))
+	s.bus.Addf("[guacwin] セッションゲートウェイ: %s -> Tomcat %d (個別期限を適用します)", s.cfg.SessionGatewayListen(), internal)
+	return store, nil
+}
+
+func standardLabel(store *session.Store) string {
+	if store.StandardMinutes() == 0 {
+		return "無期限"
+	}
+	return fmt.Sprintf("%d 分", store.StandardMinutes())
+}
+
+// startSessionGateway opens the public port and forwards to Tomcat on the
+// internal port when the rules need per-user enforcement.
+func (s *Supervisor) startSessionGateway(cfg *config.Config) error {
+	if cfg.TomcatHTTPPort() == cfg.Tomcat.Port {
+		return nil
+	}
+	store, err := cfg.SessionStore()
+	if err != nil {
+		s.bus.Addf("[guacwin] 警告: セッション期限の設定を読み直せません: %v", err)
+	}
+	gw, err := guacproxy.New(guacproxy.Options{
+		Listen: cfg.SessionGatewayListen(),
+		Target: cfg.SessionGatewayTarget(),
+		Rules:  store,
+		Logf:   s.bus.Addf,
+	})
+	if err != nil {
+		return err
+	}
+	if err := gw.Start(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.gw = gw
+	s.mu.Unlock()
+	return nil
+}
+
+// stopSessionGateway closes the public port again.
+func (s *Supervisor) stopSessionGateway() {
+	s.mu.Lock()
+	gw := s.gw
+	s.gw = nil
+	s.mu.Unlock()
+	if gw != nil {
+		if err := gw.Close(); err != nil {
+			s.bus.Addf("[guacwin] セッションゲートウェイの停止に失敗しました: %v", err)
+		}
+	}
 }
 
 // watch records an unexpected exit.
@@ -555,6 +653,10 @@ func (s *Supervisor) watch(c *component, p *platform.Process, w *logbus.Writer) 
 
 func (s *Supervisor) stopAll() {
 	s.bus.Addf("[guacwin] スタックを停止します")
+	// The gateway owns the public port; drop it first so a new start can bind
+	// it again immediately.
+	s.stopSessionGateway()
+	s.cfg.SetTomcatHTTPPort(0)
 
 	s.mu.Lock()
 	tomcatProc := s.tomcat.proc

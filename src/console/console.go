@@ -28,9 +28,11 @@ import (
 
 	"guacwin/assets"
 	"guacwin/src/config"
+	"guacwin/src/consoleclient"
 	"guacwin/src/guacxml"
 	"guacwin/src/logbus"
 	"guacwin/src/platform"
+	"guacwin/src/session"
 	"guacwin/src/supervisor"
 	"guacwin/src/tomcat"
 	"guacwin/src/version"
@@ -46,13 +48,27 @@ type Server struct {
 	sup   *supervisor.Supervisor
 	bus   *logbus.Bus
 	token string
-	pages map[string]*template.Template
-	mux   *http.ServeMux
-	srv   *http.Server
+	// service is true when the console runs inside the Windows service. A
+	// browser started from session 0 would be invisible to the user, so the
+	// pages then return the Guacamole URL instead of opening it themselves.
+	service bool
+	pages   map[string]*template.Template
+	mux     *http.ServeMux
+	srv     *http.Server
+}
+
+// Option customises the console at construction time.
+type Option func(*Server)
+
+// WithServiceMode marks the console as the one running inside the Windows
+// service: it is managed over the loopback port and cannot open a browser on
+// the user's desktop (the service has no desktop).
+func WithServiceMode() Option {
+	return func(s *Server) { s.service = true }
 }
 
 // New builds the console. It does not start listening.
-func New(cfg *config.Config, sup *supervisor.Supervisor, bus *logbus.Bus) (*Server, error) {
+func New(cfg *config.Config, sup *supervisor.Supervisor, bus *logbus.Bus, opts ...Option) (*Server, error) {
 	s := &Server{
 		cfg:   cfg,
 		sup:   sup,
@@ -60,6 +76,11 @@ func New(cfg *config.Config, sup *supervisor.Supervisor, bus *logbus.Bus) (*Serv
 		token: randomToken(),
 		pages: map[string]*template.Template{},
 		mux:   http.NewServeMux(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
 	}
 	funcs := template.FuncMap{
 		"icon":          func(name string) template.HTML { return template.HTML(assets.SVG(name)) },
@@ -152,10 +173,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/connections/save", s.handleSaveConnection)
 	s.mux.HandleFunc("/connections/delete", s.handleDeleteConnection)
 	s.mux.HandleFunc("/connections/rename", s.handleRenameConnection)
+	s.mux.HandleFunc("/connections/fix-loopback", s.handleFixLoopbackConnections)
 	s.mux.HandleFunc("/account/save", s.handleSaveAccount)
 	s.mux.HandleFunc("/accounts/add", s.handleAddAccount)
 	s.mux.HandleFunc("/accounts/delete", s.handleDeleteAccount)
 	s.mux.HandleFunc("/settings/save", s.handleSaveSettings)
+	s.mux.HandleFunc("/session/save", s.handleSaveSession)
 	s.mux.HandleFunc("/settings/autostart/apply", s.handleApplyAutoStart)
 	s.mux.HandleFunc("/settings/autostart/app", s.handleOpenAutoStartApp)
 	s.mux.HandleFunc("/properties/save", s.handleSaveProperties)
@@ -201,6 +224,10 @@ func (s *Server) hostAllowed(r *http.Request) bool {
 }
 
 // ListenAndServe starts the HTTP server and blocks.
+//
+// The per-run token is written to the data directory before the socket is
+// opened, so a tray or a second console that starts a moment later can send
+// requests to this one instead of starting a second stack.
 func (s *Server) ListenAndServe() error {
 	s.srv = &http.Server{
 		Addr:              s.cfg.ConsoleAddress(),
@@ -211,7 +238,22 @@ func (s *Server) ListenAndServe() error {
 	if err != nil {
 		return fmt.Errorf("管理コンソールを %s で起動できません: %w", s.cfg.ConsoleAddress(), err)
 	}
+	s.writeTokenFile()
 	return s.srv.Serve(ln)
+}
+
+// writeTokenFile stores the form token for the tray and for a second console.
+// A failure to write it is not fatal: the console itself still works, and a
+// later start simply reports that it could not control the running one.
+func (s *Server) writeTokenFile() {
+	path := consoleclient.TokenPath(s.cfg.DataPath())
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		s.bus.Addf("[guacwin] 管理コンソールのトークンを書き込めません: %v", err)
+		return
+	}
+	if err := os.WriteFile(path, []byte(s.token+"\n"), 0o600); err != nil {
+		s.bus.Addf("[guacwin] 管理コンソールのトークンを書き込めません: %v", err)
+	}
 }
 
 // Shutdown stops the HTTP server.
@@ -219,7 +261,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.srv == nil {
 		return nil
 	}
-	return s.srv.Shutdown(ctx)
+	err := s.srv.Shutdown(ctx)
+	// Nobody can control a stopped console: drop the token so a tray that
+	// starts later does not try to attach to it.
+	_ = os.Remove(consoleclient.TokenPath(s.cfg.DataPath()))
+	return err
 }
 
 // ---------------------------------------------------------------- pages
@@ -268,6 +314,35 @@ type pageData struct {
 	// AutoStartAppAvailable reports that guacwin-autostart.exe sits next to the
 	// launcher, so the settings page can offer to open it.
 	AutoStartAppAvailable bool
+
+	// Session describes the login session expiry rules (standard plus the
+	// per-user overrides) for the settings and connections pages.
+	Session sessionView
+	// LoopbackUses lists connections whose host is the local machine, which
+	// the guacd appliance cannot reach as written.
+	LoopbackUses []guacxml.LoopbackUse
+	// AccountSessionMode and AccountSessionMinutes are the rule of the account
+	// the connections page edits.
+	AccountSessionMode    string
+	AccountSessionMinutes int
+}
+
+// sessionView feeds the "ログインセッションの期限" card and the account form.
+type sessionView struct {
+	StandardMode    string
+	StandardMinutes int
+	ServerMinutes   int
+	Gateway         bool
+	Users           []sessionRow
+	// StandardLabel is the human readable standard ("60 分" / "無期限").
+	StandardLabel string
+}
+
+type sessionRow struct {
+	Username string
+	Label    string
+	Mode     string
+	Minutes  int
 }
 
 // fieldView feeds templates/fields.html: one protocol's parameter groups with
@@ -361,6 +436,35 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 			autoMode = autoStatus.OSMode
 		}
 	}
+	sessionRules, sessionErr := s.cfg.SessionStore()
+	if sessionErr != nil && problem == "" {
+		problem = sessionErr.Error()
+	}
+	view := sessionView{StandardLabel: "60 分", StandardMode: session.ModeMinutes, StandardMinutes: 60}
+	if sessionRules != nil {
+		view.StandardMode = sessionRules.Standard.Normalize().Mode
+		view.StandardMinutes = sessionRules.Standard.Normalize().Minutes
+		view.ServerMinutes = sessionRules.ServerMinutes()
+		view.Gateway = sessionRules.RequiresGateway()
+		view.StandardLabel = standardRuleLabel(sessionRules)
+		for _, name := range sessionRules.Usernames() {
+			rule, _ := sessionRules.Rule(name)
+			view.Users = append(view.Users, sessionRow{
+				Username: name,
+				Label:    rule.Normalize().Label(sessionRules.StandardMinutes()),
+				Mode:     rule.Normalize().Mode,
+				Minutes:  rule.Normalize().Minutes,
+			})
+		}
+	}
+	accountMode := session.ModeStandard
+	accountMinutes := 0
+	if sessionRules != nil && account != nil {
+		if rule, ok := sessionRules.Rule(account.Username); ok {
+			accountMode = rule.Normalize().Mode
+			accountMinutes = rule.Normalize().Minutes
+		}
+	}
 	return pageData{
 		Page:                    page,
 		Title:                   title,
@@ -392,6 +496,10 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		AutoStartNeedsElevation: autoStatus.NeedsElevation,
 		AutoStartPrivileged:     autoStatus.Privileged,
 		AutoStartAppAvailable:   autoStartAppAvailable(),
+		LoopbackUses:            m.LoopbackConnections(),
+		Session:                 view,
+		AccountSessionMode:      accountMode,
+		AccountSessionMinutes:   accountMinutes,
 	}
 }
 
@@ -456,8 +564,23 @@ func (s *Server) handleAboutPage(w http.ResponseWriter, r *http.Request) {
 
 // ---------------------------------------------------------------- api
 
+// statusDocument is the /api/status answer: the supervisor snapshot plus the
+// fields that let another GuacWin process recognise this console (product and
+// version) and know whether it may act on its behalf (service).
+type statusDocument struct {
+	supervisor.Status
+	Product string `json:"product"`
+	Version string `json:"version"`
+	Service bool   `json:"service"`
+}
+
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.sup.Status())
+	writeJSON(w, statusDocument{
+		Status:  s.sup.Status(),
+		Product: consoleclient.Product,
+		Version: version.Version,
+		Service: s.service,
+	})
 }
 
 func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
@@ -471,6 +594,13 @@ func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.sup.Status().State != supervisor.Running {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"ok": false, "error": "起動していません"})
+		return
+	}
+	// A browser started by a Windows service lives in session 0, where nobody
+	// can see it. Return the URL and let the page open it in the user's own
+	// session instead.
+	if s.service {
+		writeJSON(w, map[string]any{"ok": true, "url": s.cfg.GuacamoleURL(), "external": true})
 		return
 	}
 	if err := platform.OpenBrowser(s.cfg.GuacamoleURL()); err != nil {
@@ -722,6 +852,13 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	conn.Sanitise()
+	// guacd runs inside the QEMU appliance: 127.0.0.1 there is the appliance
+	// itself, not this PC. Point such a connection at the host alias so the
+	// connection the user just typed actually works.
+	rewroteHost := false
+	if s.cfg.VM.Enabled {
+		rewroteHost = conn.RewriteLoopbackHost()
+	}
 	if err := conn.Validate(); err != nil {
 		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
 		return
@@ -742,7 +879,12 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.bus.Addf("[guacwin] 接続 %q を保存しました (アカウント %q / 再読み込みで反映されます)", conn.Name, user.Username)
-	redirectAccount(w, r, "/connections", user.Username, "接続を保存しました", false)
+	notice := "接続を保存しました"
+	if rewroteHost {
+		notice = "接続を保存しました。接続先 127.0.0.1 は、guacd から見たこの PC の " + guacxml.GuestHostAlias + " に変換しました"
+		s.bus.Addf("[guacwin] 接続先 127.0.0.1 を %s に変換しました (guacd は QEMU 内で動作するため)", guacxml.GuestHostAlias)
+	}
+	redirectAccount(w, r, "/connections", user.Username, notice, false)
 }
 
 // handleSaveProperties writes guacamole.properties while keeping comments and
@@ -761,6 +903,7 @@ func (s *Server) handleSaveProperties(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/properties", err.Error(), true)
 		return
 	}
+	previousSessionTimeout := strings.TrimSpace(props.Value("api-session-timeout"))
 	for _, p := range guacxml.PropertiesCatalog() {
 		value := strings.TrimSpace(r.FormValue("prop." + p.Name))
 		if p.Type == "checkbox" {
@@ -779,6 +922,20 @@ func (s *Server) handleSaveProperties(w http.ResponseWriter, r *http.Request) {
 			if p.Name == "guacd-port" && (n < 1 || n > 65535) {
 				redirect(w, r, "/properties", "guacd のポートは 1〜65535 で入力してください", true)
 				return
+			}
+		}
+		if p.Name == "api-session-timeout" && value != previousSessionTimeout {
+			// The generic properties page changed the standard session
+			// timeout. Keep the rules file (the source of truth for the
+			// per-user rules and for the value written back to this property)
+			// in step with it.
+			if n, convErr := strconv.Atoi(value); convErr == nil && n >= 1 {
+				if store, storeErr := s.cfg.SessionStore(); storeErr == nil {
+					store.Standard = session.Rule{Mode: session.ModeMinutes, Minutes: n}
+					if saveErr := s.cfg.SaveSessionStore(store); saveErr != nil {
+						s.bus.Addf("[guacwin] 警告: セッション期限の設定を更新できません: %v", saveErr)
+					}
+				}
 			}
 		}
 		props.Set(p.Name, value)
@@ -926,6 +1083,37 @@ func (s *Server) handleUserMappingXML(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleFixLoopbackConnections rewrites every connection that still names the
+// host's loopback address, so existing entries work with the appliance.
+func (s *Server) handleFixLoopbackConnections(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if !s.cfg.VM.Enabled {
+		redirect(w, r, "/connections", "guacd アプライアンスが無効のため変換は不要です", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	changed := m.RewriteLoopbackHosts()
+	if len(changed) == 0 {
+		redirect(w, r, "/connections", "変換する接続はありません", false)
+		return
+	}
+	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	for _, name := range changed {
+		s.bus.Addf("[guacwin] 接続先を %s に変換しました: %s", guacxml.GuestHostAlias, name)
+	}
+	redirect(w, r, "/connections", fmt.Sprintf("%d 件の接続先を %s に変換しました。Guacamole を再読み込みすると反映されます", len(changed), guacxml.GuestHostAlias), false)
+}
+
 func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || !s.checkToken(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -1027,6 +1215,12 @@ func (s *Server) handleSaveAccount(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/connections", accErr.Error(), true)
 		return
 	}
+	oldName := user.Username
+	rule, ruleErr := parseSessionRule(r)
+	if ruleErr != nil {
+		redirectAccount(w, r, "/connections", user.Username, ruleErr.Error(), true)
+		return
+	}
 	if err := m.RenameUser(user, r.FormValue("username")); err != nil {
 		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
 		return
@@ -1061,8 +1255,32 @@ func (s *Server) handleSaveAccount(w http.ResponseWriter, r *http.Request) {
 		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
 		return
 	}
+	if err := s.saveAccountSessionRule(oldName, user.Username, rule); err != nil {
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
+		return
+	}
 	s.bus.Addf("[guacwin] アカウント %q のログイン情報を保存しました", user.Username)
 	redirectAccount(w, r, "/connections", user.Username, "ログイン情報を保存しました", false)
+}
+
+// saveAccountSessionRule stores the session rule of one account, moving it when
+// the account was renamed.
+func (s *Server) saveAccountSessionRule(oldName, newName string, rule session.Rule) error {
+	store, err := s.cfg.SessionStore()
+	if err != nil {
+		s.bus.Addf("[guacwin] 警告: セッション期限の設定を読み取れません: %v", err)
+	}
+	if oldName != "" && !strings.EqualFold(oldName, newName) {
+		store.DeleteUser(oldName)
+	}
+	store.SetUser(newName, rule)
+	if err := s.cfg.SaveSessionStore(store); err != nil {
+		return fmt.Errorf("セッション期限を保存できません: %v", err)
+	}
+	if rule.Mode != session.ModeStandard {
+		s.bus.Addf("[guacwin] アカウント %q のセッション期限: %s (反映には再起動が必要です)", newName, rule.Label(store.StandardMinutes()))
+	}
+	return nil
 }
 
 // handleAddAccount appends a new <authorize> block with no connections.
@@ -1121,6 +1339,12 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
 		redirect(w, r, "/connections", err.Error(), true)
 		return
+	}
+	if store, serr := s.cfg.SessionStore(); serr == nil {
+		store.DeleteUser(account)
+		if err := s.cfg.SaveSessionStore(store); err != nil {
+			s.bus.Addf("[guacwin] 警告: セッション期限の設定を更新できません: %v", err)
+		}
 	}
 	s.bus.Addf("[guacwin] アカウント %q を削除しました", account)
 	redirect(w, r, "/connections", "アカウントを削除しました", false)
@@ -1299,6 +1523,75 @@ func (s *Server) handleApplyAutoStart(w http.ResponseWriter, r *http.Request) {
 	}
 	s.bus.Addf("[guacwin] 自動起動を OS に反映しました (%s)", autoStartModeName(mode))
 	redirect(w, r, "/settings", "自動起動を OS に反映しました ("+autoStartModeName(mode)+")", false)
+}
+
+// standardRuleLabel renders the standard rule for the pages.
+func standardRuleLabel(store *session.Store) string {
+	if store == nil {
+		return "60 分"
+	}
+	if store.StandardMinutes() == 0 {
+		return "無期限"
+	}
+	return fmt.Sprintf("%d 分", store.StandardMinutes())
+}
+
+// parseSessionRule reads the account form's session fields.
+func parseSessionRule(r *http.Request) (session.Rule, error) {
+	mode := strings.TrimSpace(r.FormValue("sessionTimeout"))
+	switch mode {
+	case session.ModeUnlimited:
+		return session.Rule{Mode: session.ModeUnlimited}, nil
+	case session.ModeMinutes:
+		minutes, err := strconv.Atoi(strings.TrimSpace(r.FormValue("sessionMinutes")))
+		if err != nil || minutes < 1 {
+			return session.Standard, errors.New("セッション期限の分数は 1 以上で入力してください")
+		}
+		if minutes > session.MaxMinutes {
+			return session.Standard, fmt.Errorf("セッション期限は %d 分以下にしてください", session.MaxMinutes)
+		}
+		return session.Rule{Mode: session.ModeMinutes, Minutes: minutes}, nil
+	default:
+		return session.Standard, nil
+	}
+}
+
+// handleSaveSession stores the standard login session timeout.
+func (s *Server) handleSaveSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/settings", "フォームを読み取れませんでした", true)
+		return
+	}
+	store, err := s.cfg.SessionStore()
+	if err != nil {
+		s.bus.Addf("[guacwin] 警告: セッション期限の設定を読み直します: %v", err)
+	}
+	var standard session.Rule
+	if r.FormValue("standardUnlimited") != "" {
+		standard = session.Rule{Mode: session.ModeUnlimited}
+	} else {
+		minutes, convErr := strconv.Atoi(strings.TrimSpace(r.FormValue("standardMinutes")))
+		if convErr != nil || minutes < 1 || minutes > session.MaxMinutes {
+			redirect(w, r, "/settings", fmt.Sprintf("標準のセッション期限は 1〜%d 分で入力してください", session.MaxMinutes), true)
+			return
+		}
+		standard = session.Rule{Mode: session.ModeMinutes, Minutes: minutes}
+	}
+	store.Standard = standard
+	if err := s.cfg.SaveSessionStore(store); err != nil {
+		redirect(w, r, "/settings", err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] ログインセッションの標準期限を %s に変更しました", standardRuleLabel(store))
+	notice := "ログインセッションの標準期限を保存しました。反映にはスタックの再起動が必要です"
+	if store.RequiresGateway() {
+		notice += " (個別設定があるため、次回起動時にセッションゲートウェイも有効になります)"
+	}
+	redirect(w, r, "/settings", notice, false)
 }
 
 // ---------------------------------------------------------------- helpers

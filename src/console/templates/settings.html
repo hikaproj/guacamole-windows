@@ -153,6 +153,50 @@
 </section>
 {{end}}
 
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "clock"}}</span>
+    <div>
+      <h2>ログインセッションの期限</h2>
+      <p class="muted small">操作しないまま、いつまで Guacamole へのサインインを保持するかを決めます</p>
+    </div>
+    <span class="pill {{if .Session.Gateway}}busy{{else}}idle{{end}}">{{if .Session.Gateway}}個別設定あり{{else}}全ユーザー共通{{end}}</span>
+  </header>
+  <form class="form" method="post" action="/session/save">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="row">
+      <label class="narrow">
+        <span>標準の期限 (分)</span>
+        <input type="number" name="standardMinutes" min="1" max="525600" value="{{if same .Session.StandardMode "minutes"}}{{.Session.StandardMinutes}}{{end}}" placeholder="60">
+      </label>
+      <label class="check">
+        <span>標準を無期限にする</span>
+        <input type="checkbox" name="standardUnlimited" {{if same .Session.StandardMode "unlimited"}}checked{{end}}>
+      </label>
+      <div class="form-foot">
+        <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
+      </div>
+    </div>
+    <p class="hint">操作がないままこの時間が過ぎるとサインインが切れ、ログイン画面に戻ります。接続中のデスクトップは操作中として扱われます。0 分は指定できません (Guacamole ではセッションがほぼ即時に切れるため)。変更はスタックの再起動後に反映されます。</p>
+  </form>
+  <h3 class="sub">ユーザーごとの期限</h3>
+  {{if .Session.Users}}
+  <table class="table">
+    <tbody>
+      {{range .Session.Users}}
+      <tr>
+        <th><a href="/connections?account={{urlquery .Username}}">{{icon "key"}} {{.Username}}</a></th>
+        <td>{{.Label}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted small">すべてのユーザーが標準に従います。個別に変えるには「接続」画面のアカウント設定で期限を選んでください。</p>
+  {{end}}
+  <p class="muted small">Guacamole 本体が持つ期限は全ユーザー共通の 1 つだけです。個別の期限があるときは、GuacWin が標準をいちばん長い期限まで広げ、各ユーザーの期限をループバックのセッションゲートウェイで適用します (Tomcat は内部ポートで待ち受け、URL とポートは変わりません)。</p>
+</section>
+
 {{if .AutoStartAppAvailable}}
 <section class="card">
   <header class="card-head">

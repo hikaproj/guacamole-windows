@@ -30,6 +30,13 @@ WSL も Docker も使わず、公式の `guacamole.war` を Windows ネイティ
 3. 続いて Tomcat が `guacamole.war` を展開し、`guacd` に接続します。
 4. ブラウザで `http://127.0.0.1:38080/guacamole/` を開くと、接続の一覧が表示されます。
 
+## この版 (v1.1.1) のポイント
+
+- Windows サービスが管理コンソールも起動します (ログオン前から画面で操作できます)。
+- ログインセッションの期限を「標準」と「ユーザーごと」の両方で設定できます。
+- 接続先の `127.0.0.1` は、guacd から見たこの PC の `10.0.2.2` に自動で変換されます。
+- サービスが動いたままでも、新しいバージョンを安全に上書きインストールできます。
+
 ## 動作環境
 
 | 項目 | 要件 |
@@ -69,7 +76,7 @@ guacwin vm prepare       # guacd アプライアンスの作成
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.0.exe` | `GuacWin-Setup-User-1.1.0.exe` | `GuacWin-Portable-1.1.0.zip` |
+| ファイル | `GuacWin-Setup-1.1.1.exe` | `GuacWin-Setup-User-1.1.1.exe` | `GuacWin-Portable-1.1.1.zip` |
 | UAC | 必要 | 不要 | 不要 |
 | プログラム | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | 展開先 |
 | データ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` |

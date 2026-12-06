@@ -122,6 +122,11 @@ type Config struct {
 	VM     VMConfig     `json:"vm"`
 	Tomcat TomcatConfig `json:"tomcat"`
 	Guac   GuacConfig   `json:"guac"`
+
+	// listenPort moves Tomcat to an internal port for this run while the
+	// session gateway owns the public one. It is never serialised: it is
+	// decided at every start from the session rules.
+	listenPort int `json:"-"`
 }
 
 // Default returns a configuration whose relative paths are filled in and whose

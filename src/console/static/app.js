@@ -49,7 +49,15 @@
     postJSON(isOpen ? "/api/open" : "/api/action", isOpen ? {} : { action: action })
       .then(function (data) {
         if (data.ok) {
-          say(isOpen ? "ブラウザを起動しました" : "要求を受け付けました", false);
+          // When the console runs inside the Windows service it cannot start a
+          // browser on the user's desktop; it returns the URL and the page
+          // opens it in the user's own session.
+          if (data.external && data.url) {
+            window.open(data.url, "_blank", "noopener");
+            say("Guacamole を新しいタブで開きました", false);
+          } else {
+            say(isOpen ? "ブラウザを起動しました" : "要求を受け付けました", false);
+          }
         } else {
           say(data.error || "失敗しました", true);
         }

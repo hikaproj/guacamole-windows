@@ -1,10 +1,10 @@
-; ---------------------------------------------------------------------------
+﻿; ---------------------------------------------------------------------------
 ; GuacWin NSIS installer (machine wide, administrator)
 ;
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.0" "-DPRODUCT_FILEVERSION=1.1.0.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.1" "-DPRODUCT_FILEVERSION=1.1.1.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
 ;
@@ -26,10 +26,10 @@ SetCompressor /SOLID lzma
 ; 64-bit view (SetRegView is called inside .onInit, WriteInstallRegistry and
 ; the uninstall section; the directive is not valid at file scope).
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.0"
+  !define PRODUCT_VERSION "1.1.1"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.0.0"
+  !define PRODUCT_FILEVERSION "1.1.1.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
@@ -614,6 +614,14 @@ Section "-ApplySilentAutoStart"
   ${EndIf}
   ${If} $AutoMode == ""
   ${AndIf} $AutoStartService != "1"
+    ; A silent upgrade without arguments: put back the service that
+    ; StopExistingInstall stopped, so a scheduled or remote upgrade does not
+    ; leave Guacamole down until someone logs on.
+    ${If} $OldServiceRunning == "1"
+      DetailPrint "アップグレード前に動作していた Windows サービス GuacWin を開始します"
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" start GuacWin'
+      Pop $0
+    ${EndIf}
     Goto silent_done
   ${EndIf}
   ${If} $AutoMode != ""

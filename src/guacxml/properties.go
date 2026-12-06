@@ -44,7 +44,7 @@ var propertyCatalog = []Property{
 	},
 	{
 		Name: "api-session-timeout", Label: "セッションの有効期間 (分)",
-		Description: "操作がないまま Guacamole のログインセッションを保持する分数です。既定は 60 分です。",
+		Description: "操作がないまま Guacamole のログインセッションを保持する分数です (全ユーザー共通)。既定は 60 分です。0 や小さい値を入れるとセッションがほぼ即時に切れます。ユーザーごとの期限は「設定」画面の「ログインセッションの期限」で設定してください。",
 		Type:        "number", Default: "60", Placeholder: "60",
 	},
 	{

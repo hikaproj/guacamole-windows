@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
-  -ldflags "-s -w -X guacwin/src/version.Version=1.1.0" \
+  -ldflags "-s -w -X guacwin/src/version.Version=1.1.1" \
   -o dist/guacwin.exe ./src/cmd/guacwin
 ```
 
@@ -141,8 +141,8 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
 1. `dist\payload\` にインストーラ用のファイルを集める
-2. `makensis "-DPRODUCT_VERSION=1.1.0" "-DPRODUCT_FILEVERSION=1.1.0.0" installer\guacwin.nsi` で `dist\GuacWin-Setup-1.1.0.exe`、
-   同じく `installer\guacwin-user.nsi` で `dist\GuacWin-Setup-User-1.1.0.exe` を作る
+2. `makensis "-DPRODUCT_VERSION=1.1.1" "-DPRODUCT_FILEVERSION=1.1.1.1" installer\guacwin.nsi` で `dist\GuacWin-Setup-1.1.1.exe`、
+   同じく `installer\guacwin-user.nsi` で `dist\GuacWin-Setup-User-1.1.1.exe` を作る
 3. `dist\GuacWin-Installer-1.0.7.zip`、`dist\GuacWin-Portable-1.0.7.zip`、`dist\GuacWin-Full-Source-1.0.7.zip` を作る
 4. `runtime\vm\` にアプライアンスがあれば `dist\GuacWin-Guacd-Appliance-1.0.7.zip` も作る
 
@@ -157,7 +157,7 @@ Linux では `scripts/make-dist.sh` が同じ処理を行います (makensis は
 - [ ] 2 つのインストーラが警告 0 でコンパイルできる
 - [ ] `guacwin vm prepare` が成功し、`runtime\vm\` に 2 ファイルができる
 - [ ] 絵文字が含まれていない (`python3 scripts/check-emoji.py` が 0 件)
-- [ ] `GuacWin-Setup-1.1.0.exe` と `GuacWin-Setup-User-1.1.0.exe` のインストールとアンインストールを実機で確認
+- [ ] `GuacWin-Setup-1.1.1.exe` と `GuacWin-Setup-User-1.1.1.exe` のインストールとアンインストールを実機で確認
 - [ ] `guacwin-autostart.exe` が UAC を出して開き、各ボタンが冪等に動くことを実機で確認
 - [ ] アンインストール後に `runtime` とインストール先のフォルダーが残らないことを確認
 - [ ] 旧バージョン (v1.0.0 / 1.0.1 / 1.0.2) からの上書きインストールを確認

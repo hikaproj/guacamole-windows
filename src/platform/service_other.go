@@ -33,3 +33,6 @@ func SetServiceStartMode(mode string) (string, error) { return "", ErrServicesUn
 
 // ServiceSupported reports false outside Windows.
 func ServiceSupported() bool { return false }
+
+// ServiceRunning reports false outside Windows.
+func ServiceRunning() bool { return false }

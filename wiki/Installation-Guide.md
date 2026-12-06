@@ -9,9 +9,9 @@
 
 WSL、Docker、Hyper-V の機能追加は不要です。
 
-## 方法 1: 管理者用インストーラ (GuacWin-Setup-1.1.0.exe)
+## 方法 1: 管理者用インストーラ (GuacWin-Setup-1.1.1.exe)
 
-1. `GuacWin-Setup-1.1.0.exe` を実行します。
+1. `GuacWin-Setup-1.1.1.exe` を実行します。
    SmartScreen の警告が出た場合は「詳細情報」から「実行」を選びます
    (署名がないため。ビルド元が不明な場合は実行しないでください)。
 2. コンポーネントを選びます。
@@ -61,7 +61,7 @@ WSL、Docker、Hyper-V の機能追加は不要です。
 `%ProgramData%\GuacWin` の設定と `runtime` は残り、実行環境は足りない分だけ補います。
 
 インストーラは完了前に `runtime\` へ実行環境 (約 250 MB) を自動で取得します。
-オフラインで入れたい場合は `GuacWin-Setup-1.1.0.exe /SKIP_RUNTIME` で省略できます。
+オフラインで入れたい場合は `GuacWin-Setup-1.1.1.exe /SKIP_RUNTIME` で省略できます。
 サイレントインストールでは `/AUTOSTART=none|service|service-delayed|logon|keep`、
 `/AUTOSTART_DELAY=秒`、`/START_SERVICE` も使えます。
 `/CLEAN_RUNTIME` を付けると、ダウンロード済みの `runtime` も削除して取り直します。
@@ -70,11 +70,11 @@ WSL、Docker、Hyper-V の機能追加は不要です。
 ログのパスと「実行環境の取得を再実行」ボタン、実行するコマンドを画面に表示します。
 自動で最後まで終わった場合はこの画面は出ません。
 
-## 方法 1-B: ローカルユーザー用インストーラ (GuacWin-Setup-User-1.1.0.exe)
+## 方法 1-B: ローカルユーザー用インストーラ (GuacWin-Setup-User-1.1.1.exe)
 
 管理者権限も UAC も使わず、現在のユーザーだけにインストールします。
 
-1. `GuacWin-Setup-User-1.1.0.exe` を実行します。
+1. `GuacWin-Setup-User-1.1.1.exe` を実行します。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 自動起動は「変更しない / 自動起動しない / ログオン後」から選びます (HKCU の Run キー)。
 4. レジストリは `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin` だけを

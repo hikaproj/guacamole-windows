@@ -4,7 +4,7 @@
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.0" "-DPRODUCT_FILEVERSION=1.1.0.0" installer/guacwin-user.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.1" "-DPRODUCT_FILEVERSION=1.1.1.0" installer/guacwin-user.nsi
 ;
 ; Output: dist/GuacWin-Setup-User-<version>.exe
 ;
@@ -23,10 +23,10 @@ Unicode true
 SetCompressor /SOLID lzma
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.0"
+  !define PRODUCT_VERSION "1.1.1"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.0.0"
+  !define PRODUCT_FILEVERSION "1.1.1.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"

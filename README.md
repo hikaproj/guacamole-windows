@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.0">
+  <img src="assets/badges/version.svg" alt="version 1.1.1">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -55,7 +55,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.0.exe` | `GuacWin-Setup-User-1.1.0.exe` | `GuacWin-Portable-1.1.0.zip` |
+| ファイル | `GuacWin-Setup-1.1.1.exe` | `GuacWin-Setup-User-1.1.1.exe` | `GuacWin-Portable-1.1.1.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -98,18 +98,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.0)
+## 配布ファイル (v1.1.1)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.0.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.0.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.0.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.0.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.0.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.0.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.1.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.1.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.1.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.1.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.1.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.1.zip` | 完全なソースツリー |
 
 ---
 
@@ -117,7 +117,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.0.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.1.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
 3. 「自動起動と Windows サービス」ページで、起動のタイミングを選びます。
    - 現在の設定を変更しない
@@ -134,7 +134,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.0.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.1.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 自動起動は「ログオン後」だけ選べます (HKCU の Run キー)。Windows サービスは登録しません。
 4. アンインストールはスタートメニューの「GuacWin をアンインストール」から。HKCU の登録と
@@ -142,7 +142,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.0.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.1.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -184,6 +184,21 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 スケジュールタスクを自動で片付けます。管理コンソールから切り替える場合、ユーザー側
 (HKCU) はその場で、コンピューター側 (サービスなど) だけを UAC で適用します。
 
+### サービスと管理コンソール
+
+Windows サービスは guacd と Tomcat だけでなく、**管理コンソールも同じプロセスで**
+起動します。サービスが動いていれば、ログオンしていなくても
+<http://127.0.0.1:38180/> でダッシュボード・接続・設定・XML エディタ・ログ・
+起動 / 停止 / 再起動が使えます。
+
+- `guacwin-tray.exe` や `guacwin.exe console` を後から起動しても、既に動いている
+  管理コンソールを見つけて接続します (二重起動しません)。トレイのメニューは
+  そのコンソールの API を呼びます。
+- 管理コンソールのポートが他のプログラムに使われていて起動できない場合でも、
+  guacd と Tomcat は動作を続けます。理由は `logs\guacwin.log` に残ります。
+- サービス (セッション 0) からはブラウザを開けないため、「ブラウザで開く」は
+  画面側で新しいタブを開きます。
+
 ### インストーラの専用ページ
 
 管理者用インストーラは「自動起動と Windows サービス」ページでタイミングとサービス開始を
@@ -191,8 +206,8 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.0.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.0.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.1.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/AUTOSTART` は `none` / `service` / `service-delayed` / `logon` / `keep`、
@@ -213,11 +228,30 @@ GuacWin-Setup-User-1.1.0.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 | Guacamole 設定 | `guacamole.properties` の標準項目を日本語の説明付きで編集 |
 | XML エディタ | `user-mapping.xml` を Monaco Editor で編集 (構文強調、整形、保存前検証、`.bak` 作成) |
 | ログ | guacd と Tomcat のライブログ (Server-Sent Events) |
-| 設定 | ポート、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、パス、自動起動・サービス設定アプリを開くボタン |
+| 設定 | ポート、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、ログインセッションの期限 (標準)、パス、自動起動・サービス設定アプリを開くボタン |
 | このアプリについて | バージョン、ビルド、制作元 (Hikaproj)、ライセンス (MIT)、構成コンポーネント |
 
 ポートを変えた場合は、保存後に「再起動」で反映されます。管理コンソールは Host ヘッダーと
 フォームトークンで保護され、`127.0.0.1` / `localhost` / `::1` 以外からのアクセスを拒否します。
+
+### ログインセッションの期限 (標準 / ユーザーごと)
+
+Guacamole のログインセッションは、無操作のまま一定時間が過ぎると切れます。
+
+- **標準 (全ユーザー共通)**: 「設定」画面の「ログインセッションの期限」で分数を指定するか、
+  「無期限」を選びます。値は `guacamole.properties` の `api-session-timeout` に書き込まれます。
+- **ユーザーごと**: 「接続」画面のアカウント設定で「標準に従う」「個別に指定 (分)」
+  「無期限」から選びます。設定は `GUACAMOLE_HOME\guacwin-session-timeouts.json` に保存されます。
+
+Guacamole 1.6.0 の期限は全ユーザー共通の 1 つだけです。個別の期限があるときは、GuacWin が
+`api-session-timeout` をいちばん長い期限まで自動で広げ、Tomcat を内部ポート (公開ポート + 1000)
+で待ち受けさせ、公開ポートのセッションゲートウェイがユーザーごとの無操作時間を適用します。
+接続中のデスクトップ (WebSocket のトンネルが開いている間) は操作中として扱います。期限が
+切れるとログイン画面に戻り、トークンは Tomcat 側でも破棄されます。全ユーザーが標準に従う
+ときはゲートウェイを使わず、Guacamole 本体だけで動作します。
+
+`api-session-timeout` に 0 を入れるとセッションがほぼ即時に切れる (Guacamole の仕様) ため、
+画面では 1 分以上を必須にしています。
 
 ---
 
@@ -235,7 +269,7 @@ guacwin setup                 設定ファイルと CATALINA_BASE を作成し�
 guacwin vm prepare [--force]  guacd アプライアンスを取得・作成します
 guacwin doctor                環境を点検します
 guacwin firewall add|remove   Windows ファイアウォール規則を操作します
-guacwin service <command>     Windows サービスを操作します (install / uninstall / start / stop / status)
+guacwin service <command>     Windows サービスを操作します (install / uninstall / start / stop / status / run)
 guacwin autostart <command>   自動起動の OS 登録を確認・適用します (status / apply)
 guacwin-autostart.exe         自動起動・サービス設定の GUI (UAC あり)
 ```
@@ -265,6 +299,30 @@ Windows IoT Enterprise、Windows Embedded、LTSC、Windows Server Core のよう
 5. **日本語・空白を含むパス**: すべてのコマンドラインを `CommandLineToArgvW` の規則で
    引用符処理し、`C:\Program Files` や `C:\ユーザー\...` でも動くことを単体テストで確認しています。
 6. **外部 DLL に依存しません。** 3 つの exe はすべて `CGO_ENABLED=0` の純 Go です。
+
+---
+
+## 接続先とローカル IP (QEMU 内の guacd)
+
+guacd は QEMU の仮想マシン (Alpine Linux) の中で動き、その外側の Windows とは
+QEMU のユーザーモードネットワーク (SLIRP, `10.0.2.0/24`) でつながっています。
+
+| 接続先として書く値 | guacd から見た意味 | そのまま使えるか |
+| --- | --- | --- |
+| `192.168.x.x` / `10.x.x.x` / `172.16-31.x.x` | ホストが届く LAN の機器 | 使えます (NAT 経由) |
+| `169.254.x.x` | リンクローカル | ホストが届けば使えます |
+| ホスト名 (`desktop.lan` など) | ホストの DNS で解決 | 使えます |
+| `10.0.2.2` | **この Windows PC 自身** (ホストのループバック) | 使えます |
+| `127.0.0.1` / `localhost` / `::1` | 仮想マシン自身 | そのままではこの PC に届きません |
+
+このため、接続先に `127.0.0.1` や `localhost` を入れて保存すると、GuacWin が
+`10.0.2.2` に自動で変換します (「接続」画面に変換の案内が出ます)。既存の接続は
+「接続」画面の「すべて 10.0.2.2 に変換」でまとめて直せます。`guacwin doctor` でも
+該当する接続を一覧できます。
+
+`-netdev user` は `restrict=off` を明示しており、VM 内にファイアウォールや到達制限は
+ありません。`10.0.2.0/24` を LAN で実際に使っている場合だけ、そのセグメントの機器とは
+アドレスが重なるため、ホスト名か別のセグメントの IP を使ってください。
 
 ---
 

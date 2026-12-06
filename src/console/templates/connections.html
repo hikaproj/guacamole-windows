@@ -1,4 +1,30 @@
 {{define "content"}}
+{{if and .Config.VM.Enabled .LoopbackUses}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>接続先 127.0.0.1 の接続があります</h2>
+      <p class="muted small">guacd は QEMU の仮想マシン内で動くため、127.0.0.1 はこの PC ではなく仮想マシン自身を指します。この PC の RDP/VNC/SSH に接続するには <code>10.0.2.2</code> を指定します</p>
+    </div>
+  </header>
+  <table class="table">
+    <tbody>
+      {{range .LoopbackUses}}
+      <tr><th>{{.Username}}</th><td>{{.Connection}} <span class="muted small">({{.Host}})</span></td></tr>
+      {{end}}
+    </tbody>
+  </table>
+  <form class="form" method="post" action="/connections/fix-loopback">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "restart"}}<span>すべて 10.0.2.2 に変換</span></button>
+      <span class="muted small">LAN 内の IP (192.168.x.x など) とホスト名はそのまま使えます。変換の必要があるのは 127.0.0.1 / localhost だけです。</span>
+    </div>
+  </form>
+</section>
+{{end}}
+
 <section class="card">
   <header class="card-head">
     <span class="icon-box">{{icon "key"}}</span>
@@ -34,7 +60,20 @@
           <option value="sha256" {{if same .Account.Encoding "sha256"}}selected{{end}}>SHA-256 ハッシュ</option>
         </select>
       </label>
+      <label>
+        <span>ログインセッションの期限</span>
+        <select name="sessionTimeout">
+          <option value="standard" {{if same .AccountSessionMode "standard"}}selected{{end}}>標準に従う ({{.Session.StandardLabel}})</option>
+          <option value="minutes" {{if same .AccountSessionMode "minutes"}}selected{{end}}>個別に指定</option>
+          <option value="unlimited" {{if same .AccountSessionMode "unlimited"}}selected{{end}}>無期限</option>
+        </select>
+      </label>
+      <label class="narrow">
+        <span>個別の分数</span>
+        <input type="number" name="sessionMinutes" min="1" max="525600" value="{{if .AccountSessionMinutes}}{{.AccountSessionMinutes}}{{end}}" placeholder="分 (個別に指定のとき)">
+      </label>
     </div>
+    <p class="hint">個別の期限を設定すると、Guacamole 本体の全ユーザー共通の期限は、いちばん長い期限まで自動で広げられます (各ユーザーの期限は GuacWin のセッションゲートウェイが適用します)。変更はスタックの再起動後に反映されます。</p>
     <div class="form-foot">
       <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
       <span class="muted small">現在のパスワードは表示できません。平文から SHA-256 へはこのまま変更できます。SHA-256 から平文へ戻すときは新しいパスワードを入力してください。</span>

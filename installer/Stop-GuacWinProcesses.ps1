@@ -43,7 +43,7 @@ $LASTEXITCODE = 0
 # The host ports GuacWin listens on. The old process that keeps one of them is
 # what makes the next start fail with
 # "Could not set up host forwarding rule" or "Address already in use".
-$script:GuacWinPorts = @(34822, 38080, 38005, 38180)
+$script:GuacWinPorts = @(34822, 38080, 38005, 38180, 39080)
 
 function Write-Line {
     param([string]$Message)
@@ -329,7 +329,7 @@ else {
 }
 
 # 終了を待つ (ファイルのロックが外れるまで少し時間がかかる)
-$names = @("guacwin.exe", "guacwin-tray.exe")
+$names = @("guacwin.exe", "guacwin-tray.exe", "guacwin-autostart.exe")
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
     $remaining = 0
@@ -359,6 +359,53 @@ if ($Root -ne "") {
         -PathContains @("\runtime\qemu\", "\GuacWin\runtime\qemu\") -Label "qemu-system-x86_64.exe"
     Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $Root "runtime\jre") `
         -PathContains @("\runtime\jre\") -Label "java.exe"
+}
+
+# A process that has just exited can still hold its image file for a moment.
+# The installer replaces these files right after this script, and a locked file
+# is what used to show "Error opening file for writing" during an update.
+function Wait-FileUnlocked {
+    param(
+        [string[]]$Paths,
+        [int]$TimeoutSeconds
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $locked = @($Paths)
+    while ($locked.Count -gt 0 -and (Get-Date) -lt $deadline) {
+        $still = @()
+        foreach ($path in $locked) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            try {
+                $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                $stream.Close()
+                $stream.Dispose()
+            }
+            catch {
+                $still += $path
+            }
+        }
+        $locked = $still
+        if ($locked.Count -gt 0) { Start-Sleep -Milliseconds 300 }
+    }
+    foreach ($path in $locked) {
+        Write-Line ("    [!] まだ書き込めません: {0}" -f $path)
+    }
+    return ($locked.Count -eq 0)
+}
+
+if ($Root -ne "") {
+    Write-Line "[*] ファイルのロックが外れるのを待っています"
+    $targets = @(
+        (Join-Path $Root "guacwin.exe"),
+        (Join-Path $Root "guacwin-tray.exe"),
+        (Join-Path $Root "guacwin-autostart.exe"),
+        (Join-Path $Root "runtime\tomcat\bin\bootstrap.jar"),
+        (Join-Path $Root "runtime\tomcat\webapps\guacamole.war"),
+        (Join-Path $Root "runtime\jre\bin\java.exe")
+    )
+    if (Wait-FileUnlocked -Paths $targets -TimeoutSeconds $TimeoutSeconds) {
+        Write-Line "    [OK] 上書きできる状態になりました"
+    }
 }
 
 # Final sweep: whatever still holds a GuacWin port is asked to leave.

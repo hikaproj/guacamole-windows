@@ -32,6 +32,7 @@ import (
 
 	"guacwin/src/config"
 	"guacwin/src/console"
+	"guacwin/src/consoleclient"
 	"guacwin/src/guacxml"
 	"guacwin/src/logbus"
 	"guacwin/src/platform"
@@ -254,20 +255,87 @@ func loadConfig(o options) (*config.Config, error) {
 
 // runtimeApp bundles the objects every long running mode needs.
 type runtimeApp struct {
-	cfg *config.Config
-	bus *logbus.Bus
-	sup *supervisor.Supervisor
-	srv *console.Server
+	cfg  *config.Config
+	bus  *logbus.Bus
+	sup  *supervisor.Supervisor
+	srv  *console.Server
+	log  *logbus.FileSink
+	opts []console.Option
 }
 
-func newRuntime(cfg *config.Config) (*runtimeApp, error) {
+func newRuntime(cfg *config.Config, opts ...console.Option) (*runtimeApp, error) {
 	bus := logbus.New(logbus.DefaultCapacity)
 	sup := supervisor.New(cfg, bus)
-	srv, err := console.New(cfg, sup, bus)
+	srv, err := console.New(cfg, sup, bus, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return &runtimeApp{cfg: cfg, bus: bus, sup: sup, srv: srv}, nil
+	app := &runtimeApp{cfg: cfg, bus: bus, sup: sup, srv: srv, opts: opts}
+	// Keep a file copy of the log. A service has no console window, so this is
+	// the only place its startup failures are visible afterwards.
+	if sink, err := logbus.MirrorFile(bus, cfg.LogPath("guacwin.log"), logbus.DefaultMaxBytes); err == nil {
+		app.log = sink
+	}
+	return app, nil
+}
+
+// Close releases the objects that are not supervised processes.
+func (a *runtimeApp) Close() {
+	if a != nil && a.log != nil {
+		a.log.Close()
+	}
+}
+
+// errServiceConsoleDown means the Windows service runs but its management
+// console does not answer on the configured port. Starting a second stack would
+// fight the service for Tomcat's ports, so the desktop start reports it instead.
+var errServiceConsoleDown = errors.New("Windows サービスは動作していますが、管理コンソールが応答しません")
+
+// runningConsole returns the GuacWin console that already answers on the
+// configured port, or nil. A non-nil error with a nil result means the port is
+// held by another program (or by a service whose console is not reachable).
+func runningConsole(cfg *config.Config) (*consoleclient.Info, error) {
+	if info, err := consoleclient.Probe(cfg.ConsoleAddress(), 2*time.Second); err == nil {
+		return info, nil
+	}
+	// The service may be starting right now (at boot, or right after an
+	// upgrade). Wait for its console before deciding to open a second stack:
+	// two stacks against the same ports is exactly the state where Guacamole
+	// works but the console shows nothing useful.
+	if platform.ServiceRunning() {
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			time.Sleep(500 * time.Millisecond)
+			if info, err := consoleclient.Probe(cfg.ConsoleAddress(), 2*time.Second); err == nil {
+				return info, nil
+			}
+		}
+		if !consoleclient.PortInUse(cfg.ConsoleAddress(), 700*time.Millisecond) {
+			return nil, errServiceConsoleDown
+		}
+	}
+	if consoleclient.PortInUse(cfg.ConsoleAddress(), 700*time.Millisecond) {
+		return nil, consoleclient.ErrNotGuacWin
+	}
+	return nil, nil
+}
+
+// attachConsole uses the console that already runs (normally the one inside
+// the Windows service) instead of opening a second one.
+func attachConsole(cfg *config.Config, info *consoleclient.Info, o options) int {
+	source := "GuacWin"
+	if info.Service {
+		source = "Windows サービスの GuacWin"
+	}
+	fmt.Fprintln(os.Stderr, source+" の管理コンソールが既に起動しています。")
+	fmt.Fprintln(os.Stderr, "  管理コンソール: "+cfg.ConsoleURL())
+	if info.Version != "" && info.Version != version.Version {
+		fmt.Fprintln(os.Stderr, "  バージョン: "+info.Version+" (この実行ファイルは "+version.Version+")")
+	}
+	if cfg.OpenBrowser && !o.noBrowser {
+		_ = platform.OpenBrowser(cfg.ConsoleURL())
+	}
+	return 0
 }
 
 // Serve runs the console until ctx is cancelled.
@@ -303,15 +371,21 @@ func runConsole(args []string) int {
 
 	// One console per machine: a second one would start a second QEMU and a
 	// second Tomcat against the same ports, which is how an orphan QEMU used to
-	// appear. Report the running instance instead.
-	if message := platform.DescribePort(cfg.ConsolePort); message != "" {
-		fmt.Fprintln(os.Stderr, "GuacWin は既に起動しています。")
-		fmt.Fprintln(os.Stderr, "  "+message)
-		fmt.Fprintln(os.Stderr, "  管理コンソール: "+cfg.ConsoleURL())
-		if cfg.OpenBrowser && !o.noBrowser {
-			_ = platform.OpenBrowser(cfg.ConsoleURL())
-		}
-		return 0
+	// appear. If the console of the Windows service (or of another start)
+	// already answers, use it instead of starting a stack of our own.
+	if info, probeErr := runningConsole(cfg); info != nil {
+		return attachConsole(cfg, info, o)
+	} else if errors.Is(probeErr, errServiceConsoleDown) {
+		fmt.Fprintln(os.Stderr, "Windows サービス GuacWin は動作していますが、管理コンソールが応答しません。")
+		fmt.Fprintln(os.Stderr, "  ログ: "+cfg.LogPath("guacwin.log"))
+		fmt.Fprintln(os.Stderr, "  管理コンソールのポート ("+cfg.ConsoleAddress()+") が他のプログラムに使われていないか確認し、")
+		fmt.Fprintln(os.Stderr, "  Windows サービスを再起動してください。")
+		return 1
+	} else if probeErr != nil {
+		fmt.Fprintln(os.Stderr, "管理コンソールのポートは別のプログラムが使用しています。")
+		fmt.Fprintln(os.Stderr, "  アドレス: "+cfg.ConsoleAddress())
+		fmt.Fprintln(os.Stderr, "  設定の「管理コンソールのポート」を変更してください。")
+		return 1
 	}
 
 	app, err := newRuntime(cfg)
@@ -319,6 +393,7 @@ func runConsole(args []string) int {
 		fatal(err)
 		return 1
 	}
+	defer app.Close()
 
 	ctx, cancel := signalContext()
 	defer cancel()
@@ -393,6 +468,7 @@ func runStart(args []string) int {
 		fatal(err)
 		return 1
 	}
+	defer app.Close()
 	ctx, cancel := signalContext()
 	defer cancel()
 
@@ -441,6 +517,7 @@ func runStop(args []string) int {
 		fatal(err)
 		return 1
 	}
+	defer app.Close()
 	if err := app.sup.Stop(); err != nil && !errors.Is(err, supervisor.ErrBusy) {
 		fatal(err)
 		return 1
@@ -473,6 +550,7 @@ func runStatus(args []string) int {
 		fatal(err)
 		return 1
 	}
+	defer app.Close()
 	st := app.sup.Status()
 	if o.json {
 		enc := json.NewEncoder(os.Stdout)
@@ -623,6 +701,18 @@ func runDoctor(args []string) int {
 			}
 		} else {
 			fmt.Println("  [OK] 接続名: すべて半角英数字")
+		}
+	}
+	if cfg.VM.Enabled {
+		if m, err := guacxml.Load(cfg.UserMappingPath()); err == nil {
+			if uses := m.LoopbackConnections(); len(uses) > 0 {
+				fmt.Printf("  [!] 接続先 127.0.0.1: %d 件 (guacd は QEMU 内なので仮想マシン自身を指します)\n", len(uses))
+				for _, use := range uses {
+					fmt.Printf("      %s / %s (%s) -> %s に変更してください\n", use.Username, use.Connection, use.Host, guacxml.GuestHostAlias)
+				}
+			} else {
+				fmt.Printf("  [OK] 接続先: 127.0.0.1 のままの接続はありません (LAN 内の IP は %s 経由で到達できます)\n", guacxml.GuestHostAlias)
+			}
 		}
 	}
 	if fileExists(qemu) {

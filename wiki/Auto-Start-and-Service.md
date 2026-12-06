@@ -67,9 +67,9 @@ UAC をキャンセルした場合は「設定は保存しましたが、自動�
 サイレントインストールの引数:
 
 ```
-GuacWin-Setup-1.1.0.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-1.1.0.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
-GuacWin-Setup-User-1.1.0.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.1.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-User-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/AUTOSTART` は `none` / `service` / `service-delayed` / `logon` / `keep` です。
@@ -89,6 +89,21 @@ guacwin service uninstall
 
 `--scope user` は HKCU だけで完結するため UAC が不要です。`--scope machine` は
 サービスと HKLM を扱うため管理者権限が必要です。
+
+## サービスと管理コンソール
+
+サービスは guacd と Tomcat に加えて、管理コンソール (`http://127.0.0.1:38180/`) も
+同じプロセスで起動します。ログオンしていなくても、ダッシュボード・接続・設定・
+XML エディタ・ログ・起動 / 停止 / 再起動が使えます。
+
+- サービス起動中に `guacwin-tray.exe` や `guacwin.exe console` を起動すると、
+  既存の管理コンソールに接続します (二重起動しません)。トレイの起動 / 停止 / 再起動は
+  そのコンソールの API を呼びます。
+- Windows サービスが RUNNING なのに管理コンソールがまだ答えない場合は、最大 20 秒
+  待ってから判断します (起動直後や更新直後の競合を避けるため)。
+- 管理コンソールのポートが他のプログラムに使われていると、コンソールだけが起動できません。
+  その場合も guacd と Tomcat は動作し、理由は `logs\guacwin.log` に残ります。
+- サービスにはデスクトップがないため、「ブラウザで開く」は画面のタブで開きます。
 
 ## サービスの確認
 

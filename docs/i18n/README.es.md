@@ -30,7 +30,7 @@ y ejecuta el `guacd` oficial dentro de un pequeño dispositivo Alpine Linux con 
 
 | | Instalador de administrador | Instalador por usuario | Portátil |
 | --- | --- | --- | --- |
-| Archivo | `GuacWin-Setup-1.1.0.exe` | `GuacWin-Setup-User-1.1.0.exe` | `GuacWin-Portable-1.1.0.zip` |
+| Archivo | `GuacWin-Setup-1.1.1.exe` | `GuacWin-Setup-User-1.1.1.exe` | `GuacWin-Portable-1.1.1.zip` |
 | UAC | Necesario | **Ninguno** | **Ninguno** |
 | Programa | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | la carpeta descomprimida |
 | Datos | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` en la carpeta |
@@ -43,7 +43,7 @@ y ejecuta el `guacd` oficial dentro de un pequeño dispositivo Alpine Linux con 
 
 ### Instalador de administrador
 
-1. Ejecute `GuacWin-Setup-1.1.0.exe` y responda Sí al UAC.
+1. Ejecute `GuacWin-Setup-1.1.1.exe` y responda Sí al UAC.
 2. Elija el idioma del instalador (8 idiomas); la licencia sigue esa elección.
 3. En la página "Inicio automático y servicio de Windows" elija el momento:
    mantener la configuración actual, no iniciar automáticamente, antes de iniciar
@@ -60,22 +60,22 @@ mismo lugar; una igual o más reciente se desinstala y se instala de nuevo, cons
 Instalación silenciosa:
 
 ```
-GuacWin-Setup-1.1.0.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.0.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.1.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 También se aceptan `/SKIP_RUNTIME`, `/CLEAN_RUNTIME` y `/REMOVE_DATA`.
 
 ### Instalador por usuario (sin UAC)
 
-1. Ejecute `GuacWin-Setup-User-1.1.0.exe`. Sin contraseña de administrador y sin UAC.
+1. Ejecute `GuacWin-Setup-User-1.1.1.exe`. Sin contraseña de administrador y sin UAC.
 2. El programa va a `%LOCALAPPDATA%\Programs\GuacWin` y los datos a `%LOCALAPPDATA%\GuacWin`.
 3. Solo se ofrece el inicio tras iniciar sesión; no se usa el servicio de Windows.
 4. El desinstalador borra la entrada HKCU y la carpeta del programa y pregunta si conservar los datos.
 
 ### Portátil
 
-1. Descomprima `GuacWin-Portable-1.1.0.zip` donde quiera, incluso en un USB.
+1. Descomprima `GuacWin-Portable-1.1.1.zip` donde quiera, incluso en un USB.
 2. Ejecute `GuacWin-Portable.exe` o `guacwin-tray.exe`.
 3. Se crean `data\`, `runtime\` y `logs\` dentro de la carpeta. Sin permisos de administrador
    y sin registro.

@@ -384,7 +384,11 @@ func Args(cfg *config.Config, accel string) []string {
 		"-kernel", cfg.ResourcePath(cfg.VM.KernelPath),
 		"-initrd", cfg.ResourcePath(cfg.VM.InitrdPath),
 		"-append", "console=ttyS0,115200 quiet loglevel=4",
-		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:%d", cfg.VM.GuacdPort, config.GuacdGuestPort),
+		// QEMU user-mode networking. restrict is explicitly off: guacd must be
+		// able to reach every address the host can reach (LAN 192.168/16,
+		// 10/8, 172.16/12, 169.254/16), and 10.0.2.2 must keep pointing at the
+		// host's loopback so a connection to "this PC" works.
+		"-netdev", fmt.Sprintf("user,id=net0,restrict=off,hostfwd=tcp:127.0.0.1:%d-:%d", cfg.VM.GuacdPort, config.GuacdGuestPort),
 		"-device", "virtio-net-pci,netdev=net0,romfile=",
 		"-serial", "stdio",
 	}

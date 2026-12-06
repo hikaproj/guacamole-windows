@@ -290,3 +290,11 @@ func SetServiceStartMode(mode string) (string, error) {
 
 // ServiceSupported always reports true on Windows.
 func ServiceSupported() bool { return true }
+
+// ServiceRunning reports whether the GuacWin service is registered and in the
+// RUNNING state. A desktop start uses it to wait for the service console
+// instead of opening a second stack against the same ports.
+func ServiceRunning() bool {
+	text, ok := serviceInfo()
+	return ok && strings.Contains(text, "RUNNING")
+}
