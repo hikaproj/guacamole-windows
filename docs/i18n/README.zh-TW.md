@@ -104,7 +104,7 @@ XML 編輯器（Monaco）、即時日誌、設定（含自動啟動應用程式�
 不使用 `wmic`。Go 使用 Win32 API、PowerShell 使用 `Get-CimInstance` 查看處理程序。
 `fetch-runtime.ps1` 支援 PowerShell 3.0 以上：zip 解壓縮依序嘗試 `Expand-Archive`、
 `ZipFile`、`Shell.Application`；明確啟用 TLS 1.2（可用時 1.3）；支援 Proxy（`-Proxy`）
-與離線快取（`runtime\cache\downloads`、`-Offline`）。含空白或日文的路径依
+與離線快取（`runtime\cache\downloads`、`-Offline`）。含空白或日文的路徑依
 `CommandLineToArgvW` 規則加引號，並有單元測試。防火牆規則新增失敗不會中斷安裝。
 
 ## 授權
