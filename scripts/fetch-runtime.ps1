@@ -606,16 +606,19 @@ function Expand-ZipArchive {
         [Parameter(Mandatory = $true)][string]$ZipPath,
         [Parameter(Mandatory = $true)][string]$Destination
     )
+    $parent = Split-Path -Parent $Destination
+    if ($parent -ne "" -and (-not (Test-Path -LiteralPath $parent))) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
     if (Test-Path -LiteralPath $Destination) {
         Remove-Path $Destination | Out-Null
     }
-    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     Write-Host "    展開: $(Split-Path -Leaf $ZipPath)"
     Write-Log ("展開: " + (Split-Path -Leaf $ZipPath) + " -> " + $Destination)
 
     $errors = @()
 
-    # 1. Expand-Archive (PowerShell 5.0 and newer)
+    # 1. Expand-Archive (PowerShell 5.0 and newer). It creates the folder.
     if (Test-CommandAvailable "Expand-Archive") {
         try {
             Expand-Archive -LiteralPath $ZipPath -DestinationPath $Destination -Force -ErrorAction Stop
@@ -623,11 +626,16 @@ function Expand-ZipArchive {
         }
         catch {
             $errors += ("Expand-Archive: " + $_.Exception.Message)
+            if (Test-Path -LiteralPath $Destination) {
+                Remove-Path $Destination | Out-Null
+            }
         }
     }
 
     # 2. System.IO.Compression.ZipFile (.NET 4.5 and newer). This is the path
     #    used on PowerShell 3.0/4.0, where Expand-Archive does not exist.
+    #    ExtractToDirectory insists on creating the folder itself, so it must
+    #    not exist yet.
     try {
         Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
         [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $Destination)
@@ -635,10 +643,16 @@ function Expand-ZipArchive {
     }
     catch {
         $errors += ("ZipFile: " + $_.Exception.Message)
+        if (Test-Path -LiteralPath $Destination) {
+            Remove-Path $Destination | Out-Null
+        }
     }
 
     # 3. Explorer's own zip folder, which exists even when .NET is trimmed.
     try {
+        if (-not (Test-Path -LiteralPath $Destination)) {
+            New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+        }
         $shell = New-Object -ComObject Shell.Application
         $zip = $shell.NameSpace($ZipPath)
         $target = $shell.NameSpace($Destination)

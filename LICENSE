@@ -29,7 +29,6 @@ installs and starts separate programs that remain under their own licenses.
 Those licenses apply to those programs, not to GuacWin, and this MIT license
 does not replace them.
 
-  Apache Guacamole 1.6.0
   Apache Guacamole server (guacd) 1.6.0     Apache License 2.0
   Apache Tomcat 9.0                         Apache License 2.0
   Eclipse Temurin JRE 21                    GPL v2 with Classpath Exception

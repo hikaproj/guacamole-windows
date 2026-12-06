@@ -270,7 +270,6 @@ Function CleanupPreviousInstall
   Delete "$SMPROGRAMS\GuacWin\*.lnk"
   RMDir "$SMPROGRAMS\GuacWin"
   Delete "$DESKTOP\GuacWin.lnk"
-  Delete "$STARTMENU\GuacWin.lnk"
 
   DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
   DeleteRegValue HKCU "${PRODUCT_RUN_KEY}" "GuacWin"
@@ -450,7 +449,6 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\GuacWin\*.lnk"
   RMDir "$SMPROGRAMS\GuacWin"
   Delete "$DESKTOP\GuacWin.lnk"
-  Delete "$STARTMENU\GuacWin.lnk"
 
   DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
   DeleteRegValue HKCU "${PRODUCT_RUN_KEY}" "GuacWin"
