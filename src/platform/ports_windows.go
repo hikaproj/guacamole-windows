@@ -34,7 +34,52 @@ var (
 	procOpenProcess                = kernel32.NewProc("OpenProcess")
 	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
 	procCloseHandle                = kernel32.NewProc("CloseHandle")
+	procCreateToolhelp32Snapshot   = kernel32.NewProc("CreateToolhelp32Snapshot")
+	procProcess32FirstW            = kernel32.NewProc("Process32FirstW")
+	procProcess32NextW             = kernel32.NewProc("Process32NextW")
 )
+
+// th32csSnapProcess is TH32CS_SNAPPROCESS: every process of the system.
+const th32csSnapProcess = 0x00000002
+
+// processEntry32W mirrors PROCESSENTRY32W. The field order and the sizes
+// matter: Windows writes into this memory.
+type processEntry32W struct {
+	Size            uint32
+	CntUsage        uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	Threads         uint32
+	ParentProcessID uint32
+	PriClassBase    int32
+	Flags           uint32
+	ExeFile         [260]uint16
+}
+
+// snapshotProcesses lists every process through the Toolhelp32 API. This is the
+// path used on Windows, including IoT and Embedded images: unlike tasklist.exe
+// or wmic, CreateToolhelp32Snapshot is part of kernel32 and cannot be removed.
+func snapshotProcesses() []ProcessInfo {
+	h, _, _ := procCreateToolhelp32Snapshot.Call(th32csSnapProcess, 0)
+	if h == 0 || h == ^uintptr(0) {
+		return nil
+	}
+	defer procCloseHandle.Call(h)
+
+	var entry processEntry32W
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	ret, _, _ := procProcess32FirstW.Call(h, uintptr(unsafe.Pointer(&entry)))
+	var out []ProcessInfo
+	for ret != 0 {
+		name := syscall.UTF16ToString(entry.ExeFile[:])
+		if name != "" {
+			out = append(out, ProcessInfo{PID: int(entry.ProcessID), Name: name})
+		}
+		ret, _, _ = procProcess32NextW.Call(h, uintptr(unsafe.Pointer(&entry)))
+	}
+	return out
+}
 
 // ProcessImagePath returns the full path of a running process. An elevated
 // process, or one of another user, cannot always be opened; the empty string
@@ -61,11 +106,16 @@ func ProcessImagePath(pid int) string {
 // listProcesses returns every process the current user may inspect, with its
 // image path when that can be read.
 func listProcesses() []ProcessInfo {
-	out, err := exec.Command(systemExe("tasklist.exe"), "/FO", "CSV", "/NH").Output()
-	if err != nil {
-		return nil
+	procs := snapshotProcesses()
+	if len(procs) == 0 {
+		// A stripped image that does not answer the snapshot still has the task
+		// list; it is only used in that case.
+		out, err := exec.Command(systemExe("tasklist.exe"), "/FO", "CSV", "/NH").Output()
+		if err != nil {
+			return nil
+		}
+		procs = ParseTasklistCSV(string(out))
 	}
-	procs := ParseTasklistCSV(string(out))
 	for i := range procs {
 		// Only the two images GuacWin starts need their full path; opening every
 		// process on the machine would be slow and mostly pointless.
@@ -116,6 +166,11 @@ func PortOwner(port int) (ProcessInfo, bool) {
 // imageName looks a process id up in the task list (used when the path is not
 // readable, for example for a service running as another account).
 func imageName(pid int) string {
+	for _, proc := range snapshotProcesses() {
+		if proc.PID == pid {
+			return proc.Name
+		}
+	}
 	out, err := exec.Command(systemExe("tasklist.exe"), "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH").Output()
 	if err != nil {
 		return ""
