@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -45,6 +46,70 @@ const (
 	AutoStartBeforeLogonDelayed = "before_logon_delayed"
 	AutoStartAfterLogon         = "after_logon"
 )
+
+// Console bind modes decide where the management console listens and which
+// requests it accepts. They are offered in the settings page and by the
+// installers, and stored as ConsoleBindMode in guacwin.json.
+//
+//	ConsoleBindLoopback     127.0.0.1 only. Proxy headers are refused, so only a
+//	                        browser on this computer can use the console.
+//	ConsoleBindLoopbackProxy 127.0.0.1 plus a reverse proxy on the same host
+//	                        (Nginx, Caddy, IIS, Cloudflare Tunnel, Tailscale
+//	                        Serve, ...). X-Forwarded-* / Forwarded are trusted
+//	                        for the Origin check because the direct peer is
+//	                        loopback; the socket itself is never exposed.
+//	ConsoleBindAll          0.0.0.0. Any interface, for example
+//	                        http://192.168.1.10:38180/ from the LAN.
+const (
+	ConsoleBindLoopback      = "loopback"
+	ConsoleBindLoopbackProxy = "loopback_proxy"
+	ConsoleBindAll           = "all"
+)
+
+// ConsoleBindModeLabel is the short Japanese name of a bind mode.
+func ConsoleBindModeLabel(mode string) string {
+	switch mode {
+	case ConsoleBindLoopbackProxy:
+		return "127.0.0.1 (内部でのプロキシ許可)"
+	case ConsoleBindAll:
+		return "0.0.0.0 (全インターフェース)"
+	default:
+		return "127.0.0.1 (ローカルのみ)"
+	}
+}
+
+// ConsoleBindModes lists the modes in the order the pages show them.
+func ConsoleBindModes() []string {
+	return []string{ConsoleBindLoopback, ConsoleBindLoopbackProxy, ConsoleBindAll}
+}
+
+// deriveConsoleBindMode turns the stored pair into one of the three modes.
+// Older guacwin.json files only carry consoleAddr; a missing mode is read from
+// it so an upgrade keeps the previous reach.
+func deriveConsoleBindMode(mode, addr string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ConsoleBindLoopback:
+		return ConsoleBindLoopback
+	case ConsoleBindLoopbackProxy:
+		return ConsoleBindLoopbackProxy
+	case ConsoleBindAll:
+		return ConsoleBindAll
+	}
+	switch strings.ToLower(strings.TrimSpace(addr)) {
+	case "", "127.0.0.1", "localhost", "::1", "[::1]":
+		return ConsoleBindLoopback
+	}
+	return ConsoleBindAll
+}
+
+// consoleAddrForBindMode keeps the legacy consoleAddr field in step with the
+// mode, so a build that only knows consoleAddr behaves the same way.
+func consoleAddrForBindMode(mode string) string {
+	if mode == ConsoleBindAll {
+		return "0.0.0.0"
+	}
+	return "127.0.0.1"
+}
 
 // VMConfig describes the portable QEMU appliance that runs guacd.
 type VMConfig struct {
@@ -104,12 +169,19 @@ type Config struct {
 	// executable even when the writable state lives in ProgramData.
 	ExeDir string `json:"exeDir,omitempty"`
 
-	DataDir     string `json:"dataDir"`
-	RuntimeDir  string `json:"runtimeDir"`
-	LogDir      string `json:"logDir"`
+	DataDir    string `json:"dataDir"`
+	RuntimeDir string `json:"runtimeDir"`
+	LogDir     string `json:"logDir"`
+	// ConsoleAddr is the legacy listen host. It is kept in step with
+	// ConsoleBindMode so an older GuacWin still reads a sensible value.
 	ConsoleAddr string `json:"consoleAddr"`
-	ConsolePort int    `json:"consolePort"`
-	OpenBrowser bool   `json:"openBrowser"`
+	// ConsoleBindMode is where the management console answers:
+	// "loopback" (127.0.0.1 only), "loopback_proxy" (127.0.0.1 behind a
+	// local reverse proxy) or "all" (0.0.0.0). An empty value in an upgraded
+	// guacwin.json is derived from ConsoleAddr.
+	ConsoleBindMode string `json:"consoleBindMode,omitempty"`
+	ConsolePort     int    `json:"consolePort"`
+	OpenBrowser     bool   `json:"openBrowser"`
 	AutoStart   bool   `json:"autoStart"`
 	// AutoStartMode is the OS-side registration chosen in the settings page.
 	// Empty means "not chosen yet": the console then reports the mode it
@@ -138,6 +210,7 @@ func Default(root string) *Config {
 		RuntimeDir:            "runtime",
 		LogDir:                "logs",
 		ConsoleAddr:           "127.0.0.1",
+		ConsoleBindMode:       ConsoleBindLoopback,
 		ConsolePort:           DefaultConsolePort,
 		OpenBrowser:           true,
 		AutoStart:             true,
@@ -299,6 +372,16 @@ func load(root, exeDir string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
+		// A file written before the three bind modes only has consoleAddr.
+		// Clearing the default mode here lets normalise derive it from that
+		// field, instead of silently narrowing an exposed 0.0.0.0 console to
+		// loopback on upgrade.
+		var keys map[string]json.RawMessage
+		if json.Unmarshal(data, &keys) == nil {
+			if _, ok := keys["consoleBindMode"]; !ok {
+				c.ConsoleBindMode = ""
+			}
+		}
 		if err := json.Unmarshal(data, c); err != nil {
 			return nil, fmt.Errorf("設定ファイルを読み取れません (%s): %w", path, err)
 		}
@@ -406,9 +489,11 @@ func (c *Config) normalise() {
 	if c.LogDir == "" {
 		c.LogDir = d.LogDir
 	}
-	if c.ConsoleAddr == "" {
-		c.ConsoleAddr = d.ConsoleAddr
-	}
+	// The mode wins over the legacy address: it is what the pages, the
+	// installers and the request checks use, and consoleAddr is rewritten to
+	// match so an older build cannot listen somewhere unexpected.
+	c.ConsoleBindMode = deriveConsoleBindMode(c.ConsoleBindMode, c.ConsoleAddr)
+	c.ConsoleAddr = consoleAddrForBindMode(c.ConsoleBindMode)
 	if c.ConsolePort == 0 {
 		c.ConsolePort = d.ConsolePort
 	}
@@ -500,6 +585,11 @@ func (c *Config) Validate() error {
 	}
 	if c.VM.MemoryMB < 256 {
 		return fmt.Errorf("guacd VM のメモリが小さすぎます: %d MB", c.VM.MemoryMB)
+	}
+	switch deriveConsoleBindMode(c.ConsoleBindMode, c.ConsoleAddr) {
+	case ConsoleBindLoopback, ConsoleBindLoopbackProxy, ConsoleBindAll:
+	default:
+		return fmt.Errorf("管理コンソールの公開範囲が不正です: %q", c.ConsoleBindMode)
 	}
 	switch c.AutoStartMode {
 	case "", AutoStartNone, AutoStartBeforeLogon, AutoStartBeforeLogonDelayed, AutoStartAfterLogon:
@@ -617,14 +707,90 @@ func (c *Config) GuacdAddress() string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.VM.GuacdPort))
 }
 
-// ConsoleAddress is the listen address of the management console.
-func (c *Config) ConsoleAddress() string {
-	return net.JoinHostPort(c.ConsoleAddr, strconv.Itoa(c.ConsolePort))
+// ConsoleBindModeValue is the effective mode, never empty.
+func (c *Config) ConsoleBindModeValue() string {
+	return deriveConsoleBindMode(c.ConsoleBindMode, c.ConsoleAddr)
 }
 
-// ConsoleURL is the browser URL of the management console.
+// SetConsoleBindMode validates and stores a mode, keeping consoleAddr in step.
+func (c *Config) SetConsoleBindMode(mode string) error {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	switch m {
+	case ConsoleBindLoopback, ConsoleBindLoopbackProxy, ConsoleBindAll:
+	default:
+		return fmt.Errorf("管理コンソールの公開範囲は %s / %s / %s のいずれかです: %q",
+			ConsoleBindLoopback, ConsoleBindLoopbackProxy, ConsoleBindAll, mode)
+	}
+	c.ConsoleBindMode = m
+	c.ConsoleAddr = consoleAddrForBindMode(m)
+	return nil
+}
+
+// ConsoleBindHost is the interface the console binds: loopback for both
+// 127.0.0.1 modes, 0.0.0.0 for the "all" mode.
+func (c *Config) ConsoleBindHost() string {
+	if c.ConsoleBindModeValue() == ConsoleBindAll {
+		return "0.0.0.0"
+	}
+	return "127.0.0.1"
+}
+
+// ConsoleListenAddress is what the HTTP server binds (net.Listen).
+func (c *Config) ConsoleListenAddress() string {
+	return net.JoinHostPort(c.ConsoleBindHost(), strconv.Itoa(c.ConsolePort))
+}
+
+// ConsoleAddress is the address another GuacWin process connects to. It is
+// always loopback: 0.0.0.0 is a listen address, never a destination, so the
+// tray, the second console and the service probe never dial it.
+func (c *Config) ConsoleAddress() string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.ConsolePort))
+}
+
+// ConsoleURL is the browser URL of the management console. Like
+// ConsoleAddress it is always 127.0.0.1; ConsoleLANURLs lists the addresses
+// other devices can use when the mode publishes the port.
 func (c *Config) ConsoleURL() string {
-	return "http://" + net.JoinHostPort(c.ConsoleAddr, strconv.Itoa(c.ConsolePort)) + "/"
+	return "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.ConsolePort)) + "/"
+}
+
+// ConsoleAllowsProxy reports whether the mode trusts X-Forwarded-* / Forwarded
+// headers from a loopback reverse proxy.
+func (c *Config) ConsoleAllowsProxy() bool {
+	return c.ConsoleBindModeValue() == ConsoleBindLoopbackProxy
+}
+
+// ConsoleLANURLs lists the URLs another device can open when the console binds
+// 0.0.0.0. It is empty for the loopback modes.
+func (c *Config) ConsoleLANURLs() []string {
+	if c.ConsoleBindModeValue() != ConsoleBindAll {
+		return nil
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	port := strconv.Itoa(c.ConsolePort)
+	seen := map[string]bool{}
+	var urls []string
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP.IsLoopback() {
+			continue
+		}
+		ip4 := ipNet.IP.To4()
+		if ip4 == nil {
+			continue
+		}
+		s := ip4.String()
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		urls = append(urls, "http://"+net.JoinHostPort(s, port)+"/")
+	}
+	sort.Strings(urls)
+	return urls
 }
 
 // GuacamoleURL is the browser URL of the Guacamole client.

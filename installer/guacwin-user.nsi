@@ -4,7 +4,7 @@
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.1" "-DPRODUCT_FILEVERSION=1.1.1.0" installer/guacwin-user.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.2" "-DPRODUCT_FILEVERSION=1.1.2.0" installer/guacwin-user.nsi
 ;
 ; Output: dist/GuacWin-Setup-User-<version>.exe
 ;
@@ -23,10 +23,10 @@ Unicode true
 SetCompressor /SOLID lzma
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.1"
+  !define PRODUCT_VERSION "1.1.2"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.1.0"
+  !define PRODUCT_FILEVERSION "1.1.2.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
@@ -82,6 +82,14 @@ Var RadioNone
 Var RadioLogon
 Var DelayCombo
 
+; Management console exposure page state
+Var ConsoleMode
+Var RadioConsoleKeep
+Var RadioConsoleLoopback
+Var RadioConsoleProxy
+Var RadioConsoleAll
+Var ConsoleHint
+
 VIProductVersion "${PRODUCT_FILEVERSION}"
 VIAddVersionKey /LANG=0 "ProductName"     "${PRODUCT_NAME}"
 VIAddVersionKey /LANG=0 "CompanyName"     "${PRODUCT_PUBLISHER}"
@@ -95,6 +103,7 @@ VIAddVersionKey /LANG=0 "OriginalFilename" "GuacWin-Setup-User-${PRODUCT_VERSION
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+Page custom ConsolePageShow ConsolePageLeave
 Page custom AutoStartPageShow AutoStartPageLeave
 Page custom RuntimeNoteShow RuntimeNoteLeave
 !insertmacro MUI_PAGE_FINISH
@@ -413,6 +422,24 @@ Section "$(SEC_DESKTOP_NAME)" SEC_DESKTOP
   CreateShortCut "$DESKTOP\GuacWin.lnk" "$INSTDIR\guacwin.exe" "console" "$INSTDIR\assets\guacwin.ico" 0
 SectionEnd
 
+; Silent install: /CONSOLE_BIND=loopback|loopback_proxy|all
+; (omitted or unknown leaves an existing guacwin.json alone)
+Section "-ApplySilentConsoleBind"
+  ${IfNot} ${Silent}
+    Goto console_silent_done
+  ${EndIf}
+  ${If} $ConsoleMode == ""
+    Goto console_silent_done
+  ${EndIf}
+  DetailPrint "管理コンソールの公開範囲を「$ConsoleMode」に設定しています"
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" console-bind $ConsoleMode'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "管理コンソールの公開範囲を保存できませんでした (終了コード $0)。"
+  ${EndIf}
+  console_silent_done:
+SectionEnd
+
 ; Silent install: /AUTOSTART=none|logon|keep /AUTOSTART_DELAY=seconds
 Section "-ApplySilentAutoStart"
   ${IfNot} ${Silent}
@@ -519,6 +546,80 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "$(SEC_SHORTCUTS_DESC)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "$(SEC_DESKTOP_DESC)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---------------------------------------------------------------------------
+; Management console exposure page
+;
+; The per-user edition can change where the console listens, but it cannot add
+; a firewall rule (that needs administrator rights), so the page says so.
+; ---------------------------------------------------------------------------
+Function ConsolePageShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "$(CONSOLE_PAGE_TITLE)" "$(CONSOLE_PAGE_SUBTITLE)"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateGroupBox} 0 0 100% 66u "$(CONSOLE_GROUP)"
+  Pop $0
+
+  ${NSD_CreateRadioButton} 8u 13u 92% 11u "$(CONSOLE_MODE_KEEP)"
+  Pop $RadioConsoleKeep
+
+  ${NSD_CreateRadioButton} 8u 26u 92% 11u "$(CONSOLE_MODE_LOOPBACK)"
+  Pop $RadioConsoleLoopback
+
+  ${NSD_CreateRadioButton} 8u 39u 92% 11u "$(CONSOLE_MODE_PROXY)"
+  Pop $RadioConsoleProxy
+
+  ${NSD_CreateRadioButton} 8u 52u 92% 11u "$(CONSOLE_MODE_ALL)"
+  Pop $RadioConsoleAll
+
+  ${If} ${FileExists} "$LOCALAPPDATA\GuacWin\config\guacwin.json"
+    ${NSD_SetState} $RadioConsoleKeep ${BST_CHECKED}
+  ${Else}
+    ${NSD_SetState} $RadioConsoleLoopback ${BST_CHECKED}
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 72u 100% 60u "$(CONSOLE_HINT_USER)"
+  Pop $ConsoleHint
+
+  nsDialogs::Show
+FunctionEnd
+
+Function ConsolePageLeave
+  StrCpy $ConsoleMode ""
+
+  ${NSD_GetState} $RadioConsoleLoopback $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $ConsoleMode "loopback"
+  ${EndIf}
+  ${NSD_GetState} $RadioConsoleProxy $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $ConsoleMode "loopback_proxy"
+  ${EndIf}
+  ${NSD_GetState} $RadioConsoleAll $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $ConsoleMode "all"
+  ${EndIf}
+
+  ${If} $ConsoleMode == ""
+    Return
+  ${EndIf}
+
+  DetailPrint "管理コンソールの公開範囲を「$ConsoleMode」に設定しています"
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" console-bind $ConsoleMode'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION|MB_OK "$(CONSOLE_APPLY_FAILED)"
+  ${EndIf}
+FunctionEnd
 
 ; ---------------------------------------------------------------------------
 ; Automatic start page: only what this edition can do without UAC.
@@ -711,6 +812,20 @@ Function .onInit
   ${GetOptions} $R0 "/AUTOSTART_DELAY=" $R1
   ${IfNot} ${Errors}
     StrCpy $AutoDelay "$R1"
+  ${EndIf}
+
+  ; Silent install: /CONSOLE_BIND=loopback|loopback_proxy|all
+  StrCpy $ConsoleMode ""
+  ClearErrors
+  ${GetOptions} $R0 "/CONSOLE_BIND=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "loopback"
+      StrCpy $ConsoleMode "loopback"
+    ${ElseIf} $R1 == "loopback_proxy"
+      StrCpy $ConsoleMode "loopback_proxy"
+    ${ElseIf} $R1 == "all"
+      StrCpy $ConsoleMode "all"
+    ${EndIf}
   ${EndIf}
 
   !insertmacro MUI_LANGDLL_DISPLAY

@@ -46,6 +46,7 @@
     </header>
     <dl class="kv">
       <dt>管理コンソール</dt><dd>{{.Status.ConsoleURL}}</dd>
+      <dt>管理コンソールの公開範囲</dt><dd>{{.Console.Label}}{{if .Console.NeedsRestart}} <span class="pill bad">再起動で反映</span>{{end}}</dd>
       <dt>Guacamole</dt><dd>{{.Config.Tomcat.BindAddr}}:{{.Config.Tomcat.Port}}</dd>
       <dt>guacd</dt><dd>127.0.0.1:{{.Config.VM.GuacdPort}} (ループバックのみ)</dd>
       <dt>認証</dt><dd>user-mapping.xml (XML 認証)</dd>

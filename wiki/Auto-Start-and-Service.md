@@ -67,9 +67,9 @@ UAC をキャンセルした場合は「設定は保存しましたが、自動�
 サイレントインストールの引数:
 
 ```
-GuacWin-Setup-1.1.1.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
-GuacWin-Setup-User-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.2.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-1.1.2.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-User-1.1.2.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/AUTOSTART` は `none` / `service` / `service-delayed` / `logon` / `keep` です。

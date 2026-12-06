@@ -233,6 +233,24 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .form label.grow { flex: 1 1 240px; }
 .form label.narrow { flex: 0 0 118px; }
 .form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+/* Radio cards: the three management console bind modes. */
+.form .options { display: flex; flex-direction: column; gap: 8px; }
+.form .options .option {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.form .options .option:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.form .options .option input { margin-top: 2px; flex: none; }
+.form .options .option > span { display: flex; flex-direction: column; gap: 3px; }
+.form .options .option strong { font-size: 13.5px; }
 .form input[type="text"], .form input[type="password"], .form input[type="number"], .form select, .form textarea,
 .toolbar input[type="search"] {
   font: inherit;

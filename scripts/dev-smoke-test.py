@@ -42,19 +42,30 @@ def check(name: str, ok: bool, detail: str = "") -> bool:
     return ok
 
 
-def get(url: str, timeout: float = 10.0):
-    req = urllib.request.Request(url, headers={"Host": "127.0.0.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as res:
-        return res.status, res.read()
+def get(url: str, timeout: float = 10.0, host: str = "127.0.0.1", headers: dict | None = None):
+    hdrs = {"Host": host}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            return res.status, res.read()
+    except urllib.error.HTTPError as err:
+        # A refusal (403 etc.) is an answer too, and the bind mode checks are
+        # exactly about those.
+        return err.code, err.read()
 
 
-def post(url: str, data: dict, token: str | None = None, content_type: str = "application/x-www-form-urlencoded"):
+def post(url: str, data: dict, token: str | None = None, content_type: str = "application/x-www-form-urlencoded",
+         host: str = "127.0.0.1", headers: dict | None = None):
     body = urllib.parse.urlencode(data).encode() if content_type.startswith("application/x-www") else json.dumps(data).encode()
     req = urllib.request.Request(url, data=body, method="POST")
     req.add_header("Content-Type", content_type)
-    req.add_header("Host", "127.0.0.1")
+    req.add_header("Host", host)
     if token is not None:
         req.add_header("X-GuacWin-Token", token)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **kw):
@@ -66,6 +77,15 @@ def post(url: str, data: dict, token: str | None = None, content_type: str = "ap
             return res.status, res.read(), dict(res.headers)
     except urllib.error.HTTPError as err:
         return err.code, err.read(), dict(err.headers)
+
+
+def free_port() -> int:
+    """Ask the kernel for a free loopback port."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
 
 
 def wait_port(host: str, port: int, timeout: float = 15.0) -> bool:
@@ -507,6 +527,188 @@ def main() -> int:
             check("外部 Host ヘッダーは 403", res.status == 403, str(res.status))
         except Exception as err:
             check("外部 Host ヘッダーは 403", False, str(err))
+
+        # ---- console bind modes (real HTTP against each listener) ---------
+        # Each mode gets its own process, data folder and port, so the checks
+        # see the listener the mode actually opens.
+        def start_mode(console_mode: str):
+            wd = tempfile.mkdtemp(prefix="guacwin-mode-" + console_mode + "-")
+            os.makedirs(os.path.join(wd, "data"), exist_ok=True)
+            port = free_port()
+            p = subprocess.Popen(
+                [args.binary, "--root", wd, "--no-autostart", "--no-browser",
+                 "--port", str(port), "--console-bind", console_mode],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            return wd, port, p
+
+        def stop_mode(p):
+            p.send_signal(signal.SIGINT)
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+        def page_token(port: int) -> str:
+            _st, html = get("http://127.0.0.1:%d/" % port)
+            m = re.search(r'name="guacwin-token" content="([0-9a-f]+)"', html.decode("utf-8"))
+            return m.group(1) if m else ""
+
+        # --- mode 1: loopback (local browser only, proxy headers refused) --
+        wd1, port1, proc1 = start_mode("loopback")
+        try:
+            if check("loopback モードでコンソールが起動する", wait_port("127.0.0.1", port1), str(port1)):
+                st, body = get("http://127.0.0.1:%d/api/status" % port1)
+                doc = json.loads(body)
+                check("loopback: /api/status がモードを返す",
+                      doc.get("consoleBind") == "loopback"
+                      and doc.get("consoleListen") == "127.0.0.1:%d" % port1
+                      and doc.get("consoleUrl") == "http://127.0.0.1:%d/" % port1,
+                      str({k: doc.get(k) for k in ("consoleBind", "consoleListen", "consoleUrl")}))
+                st, _ = get("http://127.0.0.1:%d/" % port1, host="evil.example.com")
+                check("loopback: 外部 Host は 403", st == 403, str(st))
+                st, _ = get("http://127.0.0.1:%d/" % port1, headers={"X-Forwarded-Host": "guac.example.com"})
+                check("loopback: X-Forwarded-Host は 403", st == 403, str(st))
+                tok = page_token(port1)
+                st, _, _ = post("http://127.0.0.1:%d/settings/save" % port1,
+                                {"token": tok, "consoleBind": "loopback"},
+                                host="127.0.0.1:%d" % port1,
+                                headers={"Origin": "http://evil.example"})
+                check("loopback: 別サイトの Origin は 403", st == 403, str(st))
+                st, _, headers = post("http://127.0.0.1:%d/settings/save" % port1,
+                                      {"token": tok, "consoleBind": "all", "tomcatPort": "38080",
+                                       "shutdownPort": "38005", "guacdPort": "34822", "heapMB": "768",
+                                       "memoryMB": "512", "cpus": "2", "autoStartMode": "none"},
+                                      host="127.0.0.1:%d" % port1,
+                                      headers={"Origin": "http://127.0.0.1:%d" % port1})
+                check("loopback: 同じ Origin の保存は通る", st == 303, "%d %s" % (st, headers.get("Location", "")))
+                saved = json.load(open(os.path.join(wd1, "config", "guacwin.json"), encoding="utf-8"))
+                check("loopback: 保存したモードが JSON に入る",
+                      saved.get("consoleBindMode") == "all" and saved.get("consoleAddr") == "0.0.0.0",
+                      str({k: saved.get(k) for k in ("consoleBindMode", "consoleAddr")}))
+                check("loopback: 実行中のモードは再起動まで変わらない",
+                      json.loads(get("http://127.0.0.1:%d/api/status" % port1)[1]).get("consoleBind") == "loopback")
+        finally:
+            stop_mode(proc1)
+            shutil.rmtree(wd1, ignore_errors=True)
+
+        # --- mode 2: loopback + local reverse proxy ------------------------
+        wd2, port2, proc2 = start_mode("loopback_proxy")
+        try:
+            if check("loopback_proxy モードでコンソールが起動する", wait_port("127.0.0.1", port2), str(port2)):
+                proxy = {"X-Forwarded-Host": "guac.example.com", "X-Forwarded-Proto": "https",
+                         "X-Forwarded-For": "203.0.113.7"}
+                st, body = get("http://127.0.0.1:%d/api/status" % port2, headers=proxy)
+                doc = json.loads(body)
+                check("loopback_proxy: プロキシヘッダー付きで 200",
+                      st == 200 and doc.get("consoleBind") == "loopback_proxy", str(st))
+                check("loopback_proxy: 待ち受けは 127.0.0.1 のまま",
+                      doc.get("consoleListen") == "127.0.0.1:%d" % port2 and
+                      doc.get("consoleUrl") == "http://127.0.0.1:%d/" % port2,
+                      str({k: doc.get(k) for k in ("consoleListen", "consoleUrl")}))
+                tok = page_token(port2)
+                st, _, headers = post("http://127.0.0.1:%d/session/save" % port2,
+                                      {"token": tok, "standardMinutes": "45"},
+                                      host="127.0.0.1:%d" % port2,
+                                      headers={**proxy, "Origin": "https://guac.example.com"})
+                rules = os.path.join(wd2, "data", "guacamole", "guacwin-session-timeouts.json")
+                rules_text = open(rules, encoding="utf-8").read() if os.path.exists(rules) else ""
+                check("loopback_proxy: HTTPS 終端プロキシ越しの POST が通る",
+                      st == 303 and '"minutes": 45' in rules_text, "%d %s" % (st, rules_text[:80]))
+                st, _, _ = post("http://127.0.0.1:%d/session/save" % port2,
+                                {"token": tok, "standardMinutes": "15"},
+                                host="127.0.0.1:%d" % port2,
+                                headers={**proxy, "Origin": "https://evil.example"})
+                check("loopback_proxy: 別サイトの Origin は 403", st == 403, str(st))
+                st, _, _ = post("http://127.0.0.1:%d/session/save" % port2,
+                                {"token": tok, "standardMinutes": "20"},
+                                host="127.0.0.1:%d" % port2,
+                                headers={"Forwarded": "for=203.0.113.7;proto=https;host=guac.example.com",
+                                         "Origin": "https://guac.example.com"})
+                check("loopback_proxy: Forwarded ヘッダーも使える", st == 303, str(st))
+                st, _ = get("http://127.0.0.1:%d/" % port2, host="guac.example.com")
+                check("loopback_proxy: ヘッダーなしの外部 Host は 403", st == 403, str(st))
+                conn = http.client.HTTPConnection("127.0.0.1", port2, timeout=5)
+                conn.request("GET", "/api/logs", headers={**proxy, "Accept": "text/event-stream"})
+                res = conn.getresponse()
+                check("loopback_proxy: SSE にプロキシ用ヘッダーが付く",
+                      res.getheader("X-Accel-Buffering") == "no"
+                      and "no-cache" in (res.getheader("Cache-Control") or "")
+                      and "text/event-stream" in (res.getheader("Content-Type") or ""),
+                      str(res.getheader("X-Accel-Buffering")))
+                res.close()
+                conn.close()
+        finally:
+            stop_mode(proc2)
+            shutil.rmtree(wd2, ignore_errors=True)
+
+        # --- mode 3: 0.0.0.0 (LAN) -----------------------------------------
+        wd3, port3, proc3 = start_mode("all")
+        try:
+            if check("all モードでコンソールが起動する", wait_port("127.0.0.1", port3), str(port3)):
+                lan_host = "192.168.1.50:%d" % port3
+                st, body = get("http://127.0.0.1:%d/api/status" % port3, host=lan_host)
+                doc = json.loads(body)
+                check("all: LAN の Host で 200", st == 200 and doc.get("consoleBind") == "all", str(st))
+                check("all: 0.0.0.0 で待ち受け、URL は 127.0.0.1",
+                      doc.get("consoleListen") == "0.0.0.0:%d" % port3
+                      and doc.get("consoleUrl") == "http://127.0.0.1:%d/" % port3,
+                      str({k: doc.get(k) for k in ("consoleListen", "consoleUrl")}))
+                tok = page_token(port3)
+                st, _, _ = post("http://127.0.0.1:%d/session/save" % port3,
+                                {"token": tok, "standardMinutes": "35"},
+                                host=lan_host, headers={"Origin": "http://" + lan_host})
+                check("all: LAN の Host と一致する Origin で保存できる", st == 303, str(st))
+                st, _, _ = post("http://127.0.0.1:%d/session/save" % port3,
+                                {"token": tok, "standardMinutes": "15"},
+                                host=lan_host, headers={"Origin": "http://192.168.1.99:%d" % port3})
+                check("all: 別の Origin は 403", st == 403, str(st))
+                st, _, _ = post("http://127.0.0.1:%d/session/save" % port3,
+                                {"token": "bad", "standardMinutes": "15"}, host=lan_host)
+                check("all: トークンなしは 403", st == 403, str(st))
+        finally:
+            stop_mode(proc3)
+            shutil.rmtree(wd3, ignore_errors=True)
+
+        # ---- console-bind command line ------------------------------------
+        cli_root = tempfile.mkdtemp(prefix="guacwin-bind-")
+        try:
+            os.makedirs(os.path.join(cli_root, "data"), exist_ok=True)
+            show = subprocess.run([args.binary, "console-bind", "--root", cli_root, "--json"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            show_doc = {}
+            try:
+                show_doc = json.loads(show.stdout.decode("utf-8", "replace"))
+            except Exception:
+                pass
+            check("console-bind は現在のモードを JSON で返す",
+                  show.returncode == 0 and show_doc.get("mode") == "loopback"
+                  and show_doc.get("listen", "").startswith("127.0.0.1:"),
+                  str(show_doc)[:120])
+            setm = subprocess.run([args.binary, "console-bind", "all", "--root", cli_root],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            cfg_after = json.load(open(os.path.join(cli_root, "config", "guacwin.json"), encoding="utf-8"))
+            check("console-bind でモードを保存できる",
+                  setm.returncode == 0 and cfg_after.get("consoleBindMode") == "all"
+                  and cfg_after.get("consoleAddr") == "0.0.0.0"
+                  and "再起動" in setm.stdout.decode("utf-8", "replace"),
+                  str({k: cfg_after.get(k) for k in ("consoleBindMode", "consoleAddr")}))
+            bad = subprocess.run([args.binary, "console-bind", "everywhere", "--root", cli_root],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            check("console-bind は不正なモードを拒否する", bad.returncode == 2,
+                  bad.stdout.decode("utf-8", "replace")[-80:])
+            silent = subprocess.run([args.binary, "console-bind", "loopback_proxy", "--root", cli_root, "--json"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            proxy_doc = {}
+            try:
+                proxy_doc = json.loads(silent.stdout.decode("utf-8", "replace"))
+            except Exception:
+                pass
+            check("console-bind loopback_proxy は 127.0.0.1 で待ち受ける",
+                  silent.returncode == 0 and proxy_doc.get("mode") == "loopback_proxy"
+                  and proxy_doc.get("listen", "").startswith("127.0.0.1:"),
+                  str(proxy_doc)[:120])
+        finally:
+            shutil.rmtree(cli_root, ignore_errors=True)
 
         # ---- dashboard state and Tomcat MIME -----------------------------
         def button(html_text, action):

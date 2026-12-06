@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"guacwin/assets"
@@ -48,13 +49,20 @@ type Server struct {
 	sup   *supervisor.Supervisor
 	bus   *logbus.Bus
 	token string
+	// bindMode is the mode the listener was opened with. The settings page
+	// compares it with the saved mode, so a change can say "restart to apply".
+	bindMode string
 	// service is true when the console runs inside the Windows service. A
 	// browser started from session 0 would be invisible to the user, so the
 	// pages then return the Guacamole URL instead of opening it themselves.
 	service bool
-	pages   map[string]*template.Template
-	mux     *http.ServeMux
-	srv     *http.Server
+	// proxiedOnce logs the first request that arrives through a trusted
+	// reverse proxy, so the log shows the forwarded host and client once
+	// without printing a line per request.
+	proxiedOnce sync.Once
+	pages       map[string]*template.Template
+	mux         *http.ServeMux
+	srv         *http.Server
 }
 
 // Option customises the console at construction time.
@@ -70,12 +78,13 @@ func WithServiceMode() Option {
 // New builds the console. It does not start listening.
 func New(cfg *config.Config, sup *supervisor.Supervisor, bus *logbus.Bus, opts ...Option) (*Server, error) {
 	s := &Server{
-		cfg:   cfg,
-		sup:   sup,
-		bus:   bus,
-		token: randomToken(),
-		pages: map[string]*template.Template{},
-		mux:   http.NewServeMux(),
+		cfg:      cfg,
+		sup:      sup,
+		bus:      bus,
+		token:    randomToken(),
+		bindMode: cfg.ConsoleBindModeValue(),
+		pages:    map[string]*template.Template{},
+		mux:      http.NewServeMux(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -192,7 +201,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/", s.handleDashboard)
 }
 
-// handler wraps everything with security headers, host checking and routing.
+// handler wraps everything with security headers, the bind mode checks and
+// routing.
 func (s *Server) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -201,26 +211,23 @@ func (s *Server) handler() http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; form-action 'self'; frame-ancestors 'none'")
-		if !s.hostAllowed(r) {
-			http.Error(w, "127.0.0.1 からのみアクセスできます", http.StatusForbidden)
+		origin, ok := s.resolveOrigin(r)
+		if !ok {
+			http.Error(w, denyReason(s.bindMode), http.StatusForbidden)
 			return
+		}
+		if !origin.originAllowed(r) {
+			http.Error(w, originDeniedReason(), http.StatusForbidden)
+			return
+		}
+		if origin.Proxied {
+			s.proxiedOnce.Do(func() {
+				s.bus.Addf("[guacwin] リバースプロキシ経由のアクセスを受け付けました (host=%s, proto=%s, client=%s)",
+					origin.Host, origin.Proto, origin.Client)
+			})
 		}
 		s.mux.ServeHTTP(w, r)
 	})
-}
-
-// hostAllowed blocks DNS rebinding: only loopback host names are accepted.
-func (s *Server) hostAllowed(r *http.Request) bool {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	switch strings.ToLower(host) {
-	case "127.0.0.1", "localhost", "::1":
-		return true
-	}
-	return false
 }
 
 // ListenAndServe starts the HTTP server and blocks.
@@ -230,13 +237,13 @@ func (s *Server) hostAllowed(r *http.Request) bool {
 // requests to this one instead of starting a second stack.
 func (s *Server) ListenAndServe() error {
 	s.srv = &http.Server{
-		Addr:              s.cfg.ConsoleAddress(),
+		Addr:              s.cfg.ConsoleListenAddress(),
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	ln, err := net.Listen("tcp", s.cfg.ConsoleAddress())
+	ln, err := net.Listen("tcp", s.cfg.ConsoleListenAddress())
 	if err != nil {
-		return fmt.Errorf("管理コンソールを %s で起動できません: %w", s.cfg.ConsoleAddress(), err)
+		return fmt.Errorf("管理コンソールを %s で起動できません: %w", s.cfg.ConsoleListenAddress(), err)
 	}
 	s.writeTokenFile()
 	return s.srv.Serve(ln)
@@ -325,6 +332,30 @@ type pageData struct {
 	// the connections page edits.
 	AccountSessionMode    string
 	AccountSessionMinutes int
+
+	// Console describes where the management console listens and how this
+	// request reached it, for the settings card that picks the bind mode.
+	Console consoleView
+}
+
+// consoleView feeds the "管理コンソールの公開範囲" card.
+type consoleView struct {
+	// Mode is the saved mode; RunningMode is the one the listener uses, so a
+	// change can show "restart to apply".
+	Mode         string
+	RunningMode  string
+	RunningLabel string
+	Label        string
+	Listen      string
+	URL         string
+	LANURLs     []string
+	// RequestHost / RequestProto / Proxied describe this request: through a
+	// reverse proxy the browser's host differs from 127.0.0.1.
+	RequestHost  string
+	RequestProto string
+	Proxied      bool
+	// NeedsRestart is true when the saved mode differs from the running one.
+	NeedsRestart bool
 }
 
 // sessionView feeds the "ログインセッションの期限" card and the account form.
@@ -457,6 +488,23 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 			})
 		}
 	}
+	consoleInfo := consoleView{
+		Mode:         s.cfg.ConsoleBindModeValue(),
+		RunningMode:  s.bindMode,
+		RunningLabel: config.ConsoleBindModeLabel(s.bindMode),
+		Label:        config.ConsoleBindModeLabel(s.cfg.ConsoleBindModeValue()),
+		Listen:       s.cfg.ConsoleListenAddress(),
+		URL:          s.cfg.ConsoleURL(),
+		LANURLs:      s.cfg.ConsoleLANURLs(),
+		RequestHost:  r.Host,
+		RequestProto: "http",
+		NeedsRestart: s.cfg.ConsoleBindModeValue() != s.bindMode,
+	}
+	if origin, ok := s.resolveOrigin(r); ok {
+		consoleInfo.RequestHost = origin.Host
+		consoleInfo.RequestProto = origin.Proto
+		consoleInfo.Proxied = origin.Proxied
+	}
 	accountMode := session.ModeStandard
 	accountMinutes := 0
 	if sessionRules != nil && account != nil {
@@ -500,6 +548,7 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		Session:                 view,
 		AccountSessionMode:      accountMode,
 		AccountSessionMinutes:   accountMinutes,
+		Console:                 consoleInfo,
 	}
 }
 
@@ -572,14 +621,21 @@ type statusDocument struct {
 	Product string `json:"product"`
 	Version string `json:"version"`
 	Service bool   `json:"service"`
+	// ConsoleBind is the mode the running console was started with and
+	// ConsoleListen the interface it binds. They let a settings page (or a
+	// script) see that a saved mode still waits for a restart.
+	ConsoleBind   string `json:"consoleBind"`
+	ConsoleListen string `json:"consoleListen"`
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, statusDocument{
-		Status:  s.sup.Status(),
-		Product: consoleclient.Product,
-		Version: version.Version,
-		Service: s.service,
+		Status:        s.sup.Status(),
+		Product:       consoleclient.Product,
+		Version:       version.Version,
+		Service:       s.service,
+		ConsoleBind:   s.bindMode,
+		ConsoleListen: s.cfg.ConsoleListenAddress(),
 	})
 }
 
@@ -1361,6 +1417,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	c := *s.cfg // copy so a validation error leaves the live config untouched
 	prevAutoMode, prevAutoDelay := s.cfg.AutoStartMode, s.cfg.AutoStartDelaySeconds
+	prevBindMode := s.cfg.ConsoleBindModeValue()
 	atoi := func(key string, dst *int) {
 		if v := strings.TrimSpace(r.FormValue(key)); v != "" {
 			if n, err := strconv.Atoi(v); err == nil {
@@ -1376,6 +1433,14 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	atoi("cpus", &c.VM.CPUs)
 	if v := r.FormValue("bindAddr"); v != "" {
 		c.Tomcat.BindAddr = strings.TrimSpace(v)
+	}
+	// The console bind mode is chosen in the same form. An empty value (an
+	// older page that only posts ports) keeps the saved mode.
+	if v := strings.TrimSpace(r.FormValue("consoleBind")); v != "" {
+		if err := c.SetConsoleBindMode(v); err != nil {
+			redirect(w, r, "/settings", err.Error(), true)
+			return
+		}
 	}
 	if v := r.FormValue("accel"); v != "" {
 		c.VM.Accel = v
@@ -1419,7 +1484,18 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		props.Set("guacd-port", strconv.Itoa(s.cfg.VM.GuacdPort))
 		_ = props.Save()
 	}
-	s.bus.Addf("[guacwin] 設定を保存しました (ポート変更は再起動後に反映されます)")
+	bindNote := ""
+	bindChanged := s.cfg.ConsoleBindModeValue() != prevBindMode
+	if bindChanged {
+		bindNote = "管理コンソールの公開範囲を「" + config.ConsoleBindModeLabel(s.cfg.ConsoleBindModeValue()) + "」に変更しました。反映には再起動 (Windows サービス使用時はサービス再起動) が必要です。"
+		s.bus.Addf("[guacwin] 管理コンソールの公開範囲を %s に変更しました (待ち受け %s / 反映には再起動が必要です)",
+			s.cfg.ConsoleBindModeValue(), s.cfg.ConsoleListenAddress())
+		if s.cfg.ConsoleBindModeValue() == config.ConsoleBindAll {
+			s.bus.Addf("[guacwin] LAN の端末から使うには、Windows ファイアウォールで TCP %d を許可してください (管理者権限: guacwin firewall console-add)", s.cfg.ConsolePort)
+		}
+	} else {
+		s.bus.Addf("[guacwin] 設定を保存しました (ポート変更は再起動後に反映されます)")
+	}
 	// Re-register the OS side only when the choice actually changed. Saving an
 	// unrelated setting must not stop the service and kill a running stack.
 	// An empty saved mode means an upgraded configuration: compare against the
@@ -1439,16 +1515,24 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 			s.bus.Addf("[guacwin] 自動起動を OS に反映できませんでした: %v", applyErr)
 			switch {
 			case errors.Is(applyErr, platform.ErrServicesUnsupported):
-				redirect(w, r, "/settings", "設定を保存しました (この環境では Windows の自動起動は変更しません)", false)
+				redirect(w, r, "/settings", "設定を保存しました (この環境では Windows の自動起動は変更しません)。"+bindNote, false)
 			case errors.Is(applyErr, platform.ErrUACCancelled):
-				redirect(w, r, "/settings", "設定は保存しましたが、UAC がキャンセルされたため自動起動は OS に反映していません。下の「管理者権限で適用」で再試行できます", true)
+				redirect(w, r, "/settings", "設定は保存しましたが、UAC がキャンセルされたため自動起動は OS に反映していません。下の「管理者権限で適用」で再試行できます。"+bindNote, true)
 			default:
-				redirect(w, r, "/settings", "設定は保存しましたが、自動起動を OS に反映できませんでした: "+applyErr.Error()+"。下の「管理者権限で適用」で再試行できます", true)
+				redirect(w, r, "/settings", "設定は保存しましたが、自動起動を OS に反映できませんでした: "+applyErr.Error()+"。下の「管理者権限で適用」で再試行できます。"+bindNote, true)
 			}
 			return
 		}
 		s.bus.Addf("[guacwin] 自動起動の設定を OS に反映しました")
-		redirect(w, r, "/settings", "設定を保存し、自動起動を OS に反映しました ("+autoStartModeName(autoMode)+")。ポートを変更した場合は再起動してください", false)
+		saved := "設定を保存し、自動起動を OS に反映しました (" + autoStartModeName(autoMode) + ")。ポートを変更した場合は再起動してください"
+		if bindNote != "" {
+			saved = "設定を保存し、自動起動を OS に反映しました (" + autoStartModeName(autoMode) + ")。" + bindNote
+		}
+		redirect(w, r, "/settings", saved, false)
+		return
+	}
+	if bindNote != "" {
+		redirect(w, r, "/settings", "設定を保存しました。"+bindNote, false)
 		return
 	}
 	redirect(w, r, "/settings", "設定を保存しました。ポートを変更した場合は再起動してください", false)

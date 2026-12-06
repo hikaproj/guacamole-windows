@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.1">
+  <img src="assets/badges/version.svg" alt="version 1.1.2">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -55,7 +55,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.1.exe` | `GuacWin-Setup-User-1.1.1.exe` | `GuacWin-Portable-1.1.1.zip` |
+| ファイル | `GuacWin-Setup-1.1.2.exe` | `GuacWin-Setup-User-1.1.2.exe` | `GuacWin-Portable-1.1.2.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -98,18 +98,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.1)
+## 配布ファイル (v1.1.2)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.1.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.1.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.1.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.1.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.1.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.1.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.2.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.2.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.2.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.2.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.2.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.2.zip` | 完全なソースツリー |
 
 ---
 
@@ -117,16 +117,19 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.1.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.2.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
-3. 「自動起動と Windows サービス」ページで、起動のタイミングを選びます。
+3. 「管理コンソールの公開範囲」ページで、`127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` /
+   `0.0.0.0` から選びます (既存の設定があるときは「現在の設定を変更しない」が既定)。
+   `0.0.0.0` を選ぶと TCP 38180 のファイアウォール規則も追加します。
+4. 「自動起動と Windows サービス」ページで、起動のタイミングを選びます。
    - 現在の設定を変更しない
    - 自動起動しない
    - ログオン前 (Windows サービス / 自動開始)
    - ログオン前 (Windows サービス / 遅延自動開始)
    - ログオン後 (スタートアップに登録、遅延 0 / 15 / 30 / 60 / 120 秒または任意)
-4. 必要なら「インストール後に Windows サービスを登録して開始する」を選びます。
-5. 実行環境 (約 250 MB) の取得が終わると完了です。「GuacWin の管理コンソールを起動する」で開きます。
+5. 必要なら「インストール後に Windows サービスを登録して開始する」を選びます。
+6. 実行環境 (約 250 MB) の取得が終わると完了です。「GuacWin の管理コンソールを起動する」で開きます。
 
 インストール中に選んだ内容は `guacwin.json` にも保存され、あとから管理コンソールや
 `guacwin-autostart.exe` で変更できます。既存の版がある場合は、古い版ならそのまま上書き、
@@ -134,15 +137,17 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.1.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.2.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
-3. 自動起動は「ログオン後」だけ選べます (HKCU の Run キー)。Windows サービスは登録しません。
-4. アンインストールはスタートメニューの「GuacWin をアンインストール」から。HKCU の登録と
+3. 「管理コンソールの公開範囲」も選べます。ただしこの版はファイアウォール規則を追加できないため、
+   `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。
+4. 自動起動は「ログオン後」だけ選べます (HKCU の Run キー)。Windows サービスは登録しません。
+5. アンインストールはスタートメニューの「GuacWin をアンインストール」から。HKCU の登録と
    `%LOCALAPPDATA%\Programs\GuacWin` を削除し、データを残すかどうかを確認します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.1.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.2.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -206,11 +211,12 @@ Windows サービスは guacd と Tomcat だけでなく、**管理コンソー�
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.1.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.2.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.2.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
-`/AUTOSTART` は `none` / `service` / `service-delayed` / `logon` / `keep`、
+`/CONSOLE_BIND` は `loopback` / `loopback_proxy` / `all` (省略すると既存の `guacwin.json` を
+そのまま残す)、`/AUTOSTART` は `none` / `service` / `service-delayed` / `logon` / `keep`、
 `/AUTOSTART_DELAY` は秒数、`/SKIP_RUNTIME` は実行環境の取得を省略、`/CLEAN_RUNTIME` は
 実行環境を取り直す、`/REMOVE_DATA` はアンインストール時にデータも削除します。
 
@@ -228,11 +234,41 @@ GuacWin-Setup-User-1.1.1.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 | Guacamole 設定 | `guacamole.properties` の標準項目を日本語の説明付きで編集 |
 | XML エディタ | `user-mapping.xml` を Monaco Editor で編集 (構文強調、整形、保存前検証、`.bak` 作成) |
 | ログ | guacd と Tomcat のライブログ (Server-Sent Events) |
-| 設定 | ポート、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、ログインセッションの期限 (標準)、パス、自動起動・サービス設定アプリを開くボタン |
+| 設定 | ポート、管理コンソールの公開範囲 (3 モード)、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、ログインセッションの期限 (標準)、パス、自動起動・サービス設定アプリを開くボタン |
 | このアプリについて | バージョン、ビルド、制作元 (Hikaproj)、ライセンス (MIT)、構成コンポーネント |
 
-ポートを変えた場合は、保存後に「再起動」で反映されます。管理コンソールは Host ヘッダーと
-フォームトークンで保護され、`127.0.0.1` / `localhost` / `::1` 以外からのアクセスを拒否します。
+ポートを変えた場合は、保存後に「再起動」で反映されます。管理コンソールは Host ヘッダー、
+フォームトークン、Origin / Referer の一致で保護されています。
+
+### 管理コンソールの公開範囲 (3 モード)
+
+管理コンソールをどこから開けるかを、設定画面・インストーラ・コマンドラインの 3 か所から
+同じ値で選べます (`guacwin.json` の `consoleBindMode`)。変更は次回の起動 (Windows サービス
+使用時はサービスの再起動) から反映されます。
+
+| モード | 待ち受け | アクセスできる相手 | プロキシヘッダー |
+| --- | --- | --- | --- |
+| `loopback` (既定) | `127.0.0.1:38180` | この PC のブラウザだけ | `X-Forwarded-*` / `Forwarded` を拒否 |
+| `loopback_proxy` | `127.0.0.1:38180` | この PC 上のリバースプロキシ経由 (Nginx / Caddy / IIS / Cloudflare Tunnel / Tailscale Serve など) | `X-Forwarded-Host` / `X-Forwarded-Proto` / `X-Forwarded-For` / `Forwarded` を信頼 |
+| `all` | `0.0.0.0:38180` | LAN の他の端末 (`http://このPCのIP:38180/`) | 信頼しない (ブラウザの Host を使う) |
+
+- `loopback` はローカル直結専用です。プロキシヘッダーが付いたリクエストは、たとえ
+  `127.0.0.1` からでも拒否します。
+- `loopback_proxy` はソケットを `127.0.0.1` に保ったまま、HTTPS を終端するローカル
+  リバースプロキシ越しのアクセスを許可します。フォームの Origin は `X-Forwarded-Host`
+  (または `Forwarded` の `host=`) と比較するため、`https://guac.example.com` のような
+  外部名でもフォーム・API・XML 保存・起動 / 停止が通ります。ログにはプロキシ経由の
+  ホスト・スキーム・クライアントが残り、設定画面には「この画面へのアクセス」として表示されます。
+  SSE (`/api/logs`) には `X-Accel-Buffering: no` と `Cache-Control: no-cache` を付けます。
+- `all` は `0.0.0.0` で待ち受けます。ブラウザが開いた `Host` と `Origin` / `Referer` が
+  一致するときだけ状態変更を受け付けます。**`0.0.0.0` は待ち受けるインターフェースで、
+  接続先ではありません。** トレイ、2 つ目のコンソール、サービス、ショートカットが使う URL は
+  常に `http://127.0.0.1:38180/` です。LAN から使うには Windows ファイアウォールで
+  TCP 38180 の許可が必要です (管理者用インストーラで `0.0.0.0` を選ぶと自動で追加、
+  または `guacwin firewall console-add`)。
+
+旧バージョンの `guacwin.json` (`consoleAddr` だけ) は、`0.0.0.0` なら `all`、それ以外は
+`loopback` として読み込みます。既存のインストールを黙って狭めたり広げたりしません。
 
 ### ログインセッションの期限 (標準 / ユーザーごと)
 
@@ -269,12 +305,20 @@ guacwin setup                 設定ファイルと CATALINA_BASE を作成し�
 guacwin vm prepare [--force]  guacd アプライアンスを取得・作成します
 guacwin doctor                環境を点検します
 guacwin firewall add|remove   Windows ファイアウォール規則を操作します
+guacwin firewall console-add|console-remove
+                              管理コンソールのポートの規則を操作します
+guacwin console-bind [MODE]   管理コンソールの公開範囲を表示・変更します (loopback / loopback_proxy / all)
 guacwin service <command>     Windows サービスを操作します (install / uninstall / start / stop / status / run)
 guacwin autostart <command>   自動起動の OS 登録を確認・適用します (status / apply)
 guacwin-autostart.exe         自動起動・サービス設定の GUI (UAC あり)
 ```
 
-共通オプション: `--root DIR` / `--port N` / `--no-browser` / `--no-autostart` / `--json`。
+共通オプション: `--root DIR` / `--port N` / `--console-bind MODE` / `--no-browser` / `--no-autostart` / `--json`。
+
+`guacwin console-bind` は引数なしで現在のモード・待ち受け・LAN の URL を表示し、
+`guacwin console-bind all` のように指定すると `guacwin.json` に保存します (`all` で
+管理者権限ならファイアウォール規則も追加)。インストーラはこのコマンドを呼ぶため、
+画面・コマンド・インストーラで保存のしかたが 1 つです。
 
 `guacwin autostart apply --mode before_logon --delay 30 --save --scope all` のように、
 インストーラや GUI と同じ処理をコマンドからも実行できます (`--scope user` なら UAC 不要)。

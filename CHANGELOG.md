@@ -3,6 +3,69 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.1.2] - 2026-12-07
+
+管理コンソールをどこから開けるかを、`127.0.0.1` / `127.0.0.1 (内部でのリバースプロキシ
+許可)` / `0.0.0.0` の 3 つから選べるようにしました。設定画面・インストーラ (管理者用 /
+ローカルユーザー用)・コマンドラインのどれでも同じ値にでき、`0.0.0.0` を選んでもトレイや
+サービスが接続する URL は `127.0.0.1` のままです。
+
+### 追加
+
+- 管理コンソールの公開範囲 (3 モード)
+  - `guacwin.json` に `consoleBindMode` を追加しました。`loopback` (既定) /
+    `loopback_proxy` / `all` の 3 つで、`consoleAddr` はモードに合わせて自動で
+    書き換わります。旧バージョンの `consoleAddr` だけのファイルは、`0.0.0.0` なら
+    `all`、それ以外は `loopback` として読むため、アップグレードで公開範囲が黙って
+    変わったり、公開中のコンソールが閉じたりしません。
+  - `loopback` は `127.0.0.1` のみで待ち受け、`X-Forwarded-Host` /
+    `X-Forwarded-Proto` / `X-Forwarded-For` / `Forwarded` が付いたリクエストを 403 に
+    します。ローカル直結のブラウザ専用です。
+  - `loopback_proxy` は `127.0.0.1` のみで待ち受けつつ、直接の接続元がループバック
+    であることを確認したうえでプロキシヘッダーを信頼します。`X-Forwarded-Host`
+    (または `Forwarded` の `host=`) をブラウザの Host として Origin / Referer を検証
+    するため、HTTPS を終端する Nginx / Caddy / IIS / Cloudflare Tunnel /
+    Tailscale Serve 越しでもフォーム・API・XML 保存・起動 / 停止が通ります。
+    プロキシ経由の host / proto / client はログに 1 回記録し、設定画面の
+    「この画面へのアクセス」にも表示します。SSE (`/api/logs`) には
+    `X-Accel-Buffering: no` と `Cache-Control: no-cache` を付けます。
+  - `all` は `0.0.0.0` で待ち受け、LAN の他端末から `http://<IP>:38180/` で開けます。
+    ブラウザが開いた `Host` と `Origin` / `Referer` が一致するときだけ状態変更を
+    受け付けます (トークンは従来どおり必須)。
+  - **接続先 URL の正規化**: `0.0.0.0` は待ち受けるインターフェースであり、接続先では
+    ありません。トレイ (`guacwin-tray.exe`)、`guacwin console`、`guacwin-autostart.exe`、
+    サービスのコンソール検出 (`consoleclient`)、`/api/status` の `consoleUrl` は常に
+    `127.0.0.1:<port>` を使います。
+  - 設定画面に「管理コンソールの公開範囲」カードを追加しました。日本語の説明と
+    セキュリティ上の注意、実行中のモードと待ち受け、この画面へのアクセス (プロキシ
+    経由かどうか)、LAN 用の URL、再起動で反映される旨を表示します。変更は次回の
+    起動 (Windows サービス使用時はサービス再起動) から反映されます。
+  - コマンドラインに `guacwin console-bind [loopback|loopback_proxy|all]` を追加
+    (引数なしで表示、`--json` 可)。共通オプション `--console-bind MODE` も使えます。
+    `all` を管理者権限で設定すると、管理コンソールのポートの Windows ファイアウォール
+    規則も追加します。
+- インストーラ (管理者用・ローカルユーザー用の両方)
+  - インストール時に「管理コンソールの公開範囲」を 4 択 (現在の設定を変更しない /
+    `127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` / `0.0.0.0`) から選べます。
+    8 言語に対応し、既存の設定があるときは「変更しない」が既定です。
+  - サイレントインストール用の引数 `/CONSOLE_BIND=loopback|loopback_proxy|all` を
+    追加しました。省略すると既存の `guacwin.json` をそのまま残します。
+  - 管理者用インストーラで `0.0.0.0` を選ぶと、TCP 38180 のファイアウォール規則を
+    プライベートネットワークに追加します。ファイアウォールサービスが停止している
+    場合は警告だけを残して続行します (非致命的)。アンインストール時には規則を削除します。
+  - 保存は管理コンソールと同じ `guacwin console-bind` を呼ぶため、画面・コマンド・
+    インストーラで保存のしかたが 1 つです。
+- テスト
+  - 3 モードの待ち受けアドレス、`0.0.0.0` 時のクライアント接続先 `127.0.0.1` 正規化、
+    旧 `consoleAddr` からのモード導出、保存・読込を単体テストで追加。
+  - 実 HTTP で、外部 Host / `X-Forwarded-Host` の拒否、HTTPS 終端プロキシ相当の
+    `X-Forwarded-Host` + `Origin` でのフォーム保存、`Forwarded` ヘッダー、
+    別サイト Origin の拒否、LAN Host での動作、SSE のプロキシ用ヘッダーを検証。
+  - `dev-smoke-test.py` に 3 モードの実 HTTP チェックと `console-bind` の CLI チェックを追加。
+- ドキュメント
+  - README (日本語・7 言語)、Wiki (Configuration and Connections / Security /
+    Installation Guide / Home / Building from Source)、CHANGELOG を更新しました。
+
 ## [1.1.1] - 2026-12-06
 
 Windows サービスから管理コンソールを使えるようにし、Guacamole のログインセッションの

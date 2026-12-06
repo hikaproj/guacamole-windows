@@ -231,3 +231,140 @@ func TestAutoStartModeValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestConsoleBindModeDefaultsToLoopback(t *testing.T) {
+	c := Default(`C:\GuacWin`)
+	if got := c.ConsoleBindModeValue(); got != ConsoleBindLoopback {
+		t.Fatalf("default mode = %q, want %q", got, ConsoleBindLoopback)
+	}
+	if got := c.ConsoleListenAddress(); got != "127.0.0.1:38180" {
+		t.Fatalf("listen address = %q", got)
+	}
+	if got := c.ConsoleAddress(); got != "127.0.0.1:38180" {
+		t.Fatalf("client address = %q", got)
+	}
+	if got := c.ConsoleURL(); got != "http://127.0.0.1:38180/" {
+		t.Fatalf("console url = %q", got)
+	}
+	if urls := c.ConsoleLANURLs(); len(urls) != 0 {
+		t.Fatalf("loopback mode must not advertise LAN urls: %v", urls)
+	}
+}
+
+// An upgraded guacwin.json only has consoleAddr. The mode is derived from it so
+// the previous reach is kept instead of silently narrowing or widening it.
+func TestConsoleBindModeDerivedFromLegacyConsoleAddr(t *testing.T) {
+	cases := []struct {
+		addr string
+		want string
+	}{
+		{"127.0.0.1", ConsoleBindLoopback},
+		{"localhost", ConsoleBindLoopback},
+		{"", ConsoleBindLoopback},
+		{"0.0.0.0", ConsoleBindAll},
+		{"::", ConsoleBindAll},
+	}
+	for _, tc := range cases {
+		c := Default(`C:\GuacWin`)
+		c.ConsoleBindMode = ""
+		c.ConsoleAddr = tc.addr
+		if got := c.ConsoleBindModeValue(); got != tc.want {
+			t.Errorf("consoleAddr %q -> mode %q, want %q", tc.addr, got, tc.want)
+		}
+		c.normalise()
+		if c.ConsoleAddr != consoleAddrForBindMode(tc.want) {
+			t.Errorf("consoleAddr %q was not normalised: %q", tc.addr, c.ConsoleAddr)
+		}
+	}
+}
+
+func TestSetConsoleBindModeKeepsAddressInStep(t *testing.T) {
+	c := Default(t.TempDir())
+	if err := c.SetConsoleBindMode(ConsoleBindAll); err != nil {
+		t.Fatal(err)
+	}
+	if c.ConsoleAddr != "0.0.0.0" {
+		t.Fatalf("consoleAddr = %q", c.ConsoleAddr)
+	}
+	if got := c.ConsoleListenAddress(); got != "0.0.0.0:38180" {
+		t.Fatalf("listen address = %q", got)
+	}
+	// 0.0.0.0 is a listen address, never a destination: every client (tray,
+	// second console, service probe, browser URL) keeps using loopback.
+	if got := c.ConsoleAddress(); got != "127.0.0.1:38180" {
+		t.Fatalf("client address must stay loopback, got %q", got)
+	}
+	if got := c.ConsoleURL(); got != "http://127.0.0.1:38180/" {
+		t.Fatalf("console url must stay loopback, got %q", got)
+	}
+
+	if err := c.SetConsoleBindMode(ConsoleBindLoopbackProxy); err != nil {
+		t.Fatal(err)
+	}
+	if c.ConsoleAddr != "127.0.0.1" || !c.ConsoleAllowsProxy() {
+		t.Fatalf("proxy mode: addr = %q, allowsProxy = %v", c.ConsoleAddr, c.ConsoleAllowsProxy())
+	}
+	if got := c.ConsoleListenAddress(); got != "127.0.0.1:38180" {
+		t.Fatalf("proxy mode listens on %q", got)
+	}
+
+	before := *c
+	if err := c.SetConsoleBindMode("everywhere"); err == nil {
+		t.Fatal("an unknown mode must be rejected")
+	}
+	if c.ConsoleBindMode != before.ConsoleBindMode {
+		t.Fatal("a refused mode must not change the configuration")
+	}
+}
+
+func TestConsoleBindModeSurvivesSaveAndLoad(t *testing.T) {
+	root := t.TempDir()
+	c := Default(root)
+	if err := c.SetConsoleBindMode(ConsoleBindAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.ConsoleBindModeValue(); got != ConsoleBindAll {
+		t.Fatalf("loaded mode = %q", got)
+	}
+	if loaded.ConsoleAddr != "0.0.0.0" {
+		t.Fatalf("loaded consoleAddr = %q", loaded.ConsoleAddr)
+	}
+	if got := loaded.ConsoleURL(); got != "http://127.0.0.1:38180/" {
+		t.Fatalf("loaded url = %q", got)
+	}
+}
+
+func TestConsoleBindModeLegacyFileKeepsAll(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{
+  "consoleAddr": "0.0.0.0",
+  "consolePort": 38180
+}
+`
+	if err := os.WriteFile(FilePath(root), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.ConsoleBindModeValue(); got != ConsoleBindAll {
+		t.Fatalf("legacy 0.0.0.0 must stay reachable, got %q", got)
+	}
+	if got := loaded.ConsoleListenAddress(); got != "0.0.0.0:38180" {
+		t.Fatalf("listen address = %q", got)
+	}
+	if got := loaded.ConsoleAddress(); got != "127.0.0.1:38180" {
+		t.Fatalf("client address = %q", got)
+	}
+}

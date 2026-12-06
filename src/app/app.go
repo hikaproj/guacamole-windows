@@ -56,6 +56,9 @@ const usage = `GuacWin - Windows ネイティブ Apache Guacamole ランナー
   guacwin vm prepare [--force]  guacd アプライアンスを取得・作成します
   guacwin doctor                環境を点検します
   guacwin firewall add|remove   Windows ファイアウォール規則を操作します
+  guacwin firewall console-add|console-remove
+                                管理コンソールのポートの規則を操作します
+  guacwin console-bind [MODE]   管理コンソールの公開範囲を表示・変更します
   guacwin service <command>     Windows サービスを操作します
   guacwin autostart <command>   自動起動の OS 登録を確認・適用します
   guacwin version               バージョンを表示します
@@ -63,6 +66,10 @@ const usage = `GuacWin - Windows ネイティブ Apache Guacamole ランナー
 共通オプション:
   --root DIR        インストール先フォルダーを明示します
   --port N          管理コンソールのポート (既定 38180)
+  --console-bind MODE
+                    管理コンソールの公開範囲: loopback (127.0.0.1 のみ) /
+                    loopback_proxy (127.0.0.1 + ローカルのリバースプロキシ許可) /
+                    all (0.0.0.0)。保存され、次回の起動から反映されます
   --no-browser      ブラウザを自動で開きません
   --no-autostart    コンソール起動時にスタックを自動起動しません
   --json            機械可読な出力 (status)
@@ -110,6 +117,8 @@ func Main(args []string) int {
 		return runDoctor(rest)
 	case "firewall":
 		return runFirewall(rest)
+	case "console-bind", "console_bind", "consolebind":
+		return runConsoleBind(rest)
 	case "service":
 		return runService(rest)
 	case "autostart":
@@ -133,6 +142,9 @@ type options struct {
 	wait        bool
 	force       bool
 	quiet       bool
+	// consoleBind is --console-bind: it changes the management console bind
+	// mode and is saved with the configuration.
+	consoleBind string
 	// autostartDelay is set by the startup shortcut ("--autostart-delay N")
 	// for the after-logon mode; 0 means "use guacwin.json", -1 means unset.
 	autostartDelay int
@@ -169,6 +181,16 @@ func parseOptions(args []string) (options, error) {
 				return o, fmt.Errorf("--port の値が不正です: %s", v)
 			}
 			o.port = n
+		case a == "--console-bind" || a == "--console-bind-mode":
+			v, err := next()
+			if err != nil {
+				return o, err
+			}
+			o.consoleBind = v
+		case strings.HasPrefix(a, "--console-bind="):
+			o.consoleBind = strings.TrimPrefix(a, "--console-bind=")
+		case strings.HasPrefix(a, "--console-bind-mode="):
+			o.consoleBind = strings.TrimPrefix(a, "--console-bind-mode=")
 		case a == "--no-browser":
 			o.noBrowser = true
 		case a == "--no-autostart":
@@ -236,6 +258,11 @@ func loadConfig(o options) (*config.Config, error) {
 	cfg, err := config.LoadForExe(abs, exeDir())
 	if err != nil {
 		return nil, err
+	}
+	if o.consoleBind != "" {
+		if err := cfg.SetConsoleBindMode(o.consoleBind); err != nil {
+			return nil, err
+		}
 	}
 	// Persist the resolved runtime location so a later start from the tray or
 	// the service finds the same files even without the executable's folder.
@@ -773,9 +800,127 @@ func fileExists(path string) bool {
 	return err == nil && st.Size() > 0
 }
 
+// consoleFirewallRule is the netsh rule name of the management console port.
+// The name carries no port, so add and remove stay idempotent after the port
+// changes (adding deletes the previous rule first).
+const consoleFirewallRule = "GuacWin (management console)"
+
+// addConsoleFirewallRule opens the console port on private networks. It needs
+// administrator rights; the caller turns the failure into a warning when the
+// mode was already saved.
+func addConsoleFirewallRule(cfg *config.Config) error {
+	if !platform.IsAdmin() {
+		return errors.New("管理者権限が必要です")
+	}
+	_, _ = platform.Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name="+consoleFirewallRule)
+	out, err := platform.Run("netsh.exe", "advfirewall", "firewall", "add", "rule",
+		"name="+consoleFirewallRule, "dir=in", "action=allow", "protocol=TCP",
+		"localport="+strconv.Itoa(cfg.ConsolePort), "profile=private")
+	if err != nil {
+		return fmt.Errorf("%v %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// removeConsoleFirewallRule drops the console rule; a missing rule is fine.
+func removeConsoleFirewallRule() error {
+	if !platform.IsAdmin() {
+		return errors.New("管理者権限が必要です")
+	}
+	_, err := platform.Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name="+consoleFirewallRule)
+	return err
+}
+
+// runConsoleBind shows or changes where the management console is reachable.
+// The installers call it after copying the files, so the chosen mode is written
+// with the same code the settings page and the command line use.
+func runConsoleBind(args []string) int {
+	o, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	mode := strings.TrimSpace(o.consoleBind)
+	for _, a := range o.extra {
+		if a == "help" {
+			fmt.Println("使い方: guacwin console-bind [loopback|loopback_proxy|all] [--root DIR] [--json]")
+			fmt.Println("  loopback        127.0.0.1 のみ (この PC のブラウザ専用)")
+			fmt.Println("  loopback_proxy  127.0.0.1 + ローカルのリバースプロキシを許可")
+			fmt.Println("  all             0.0.0.0 (LAN の他の端末からアクセス可能)")
+			fmt.Println("  引数を省くと現在の設定を表示します。変更は次回の起動から反映されます。")
+			return 0
+		}
+		if mode != "" {
+			fmt.Fprintln(os.Stderr, "使い方: guacwin console-bind [loopback|loopback_proxy|all]")
+			return 2
+		}
+		mode = a
+	}
+	cfg, err := loadConfig(o)
+	if err != nil {
+		fatal(err)
+		return 1
+	}
+	if mode != "" {
+		if err := cfg.SetConsoleBindMode(mode); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if err := cfg.Save(); err != nil {
+			fatal(err)
+			return 1
+		}
+	}
+
+	all := cfg.ConsoleBindModeValue() == config.ConsoleBindAll
+	firewallNote := ""
+	if mode != "" {
+		if all {
+			if err := addConsoleFirewallRule(cfg); err != nil {
+				firewallNote = "Windows ファイアウォールの規則は追加していません (" + err.Error() + ")。LAN から使うには管理者権限で 'guacwin firewall console-add' を実行してください"
+			} else {
+				firewallNote = "Windows ファイアウォールで TCP " + strconv.Itoa(cfg.ConsolePort) + " を許可しました (プライベートネットワーク)"
+			}
+		} else if platform.IsAdmin() {
+			_ = removeConsoleFirewallRule()
+		}
+	}
+
+	if o.json {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"ok":      true,
+			"mode":    cfg.ConsoleBindModeValue(),
+			"label":   config.ConsoleBindModeLabel(cfg.ConsoleBindModeValue()),
+			"listen":  cfg.ConsoleListenAddress(),
+			"url":     cfg.ConsoleURL(),
+			"lanUrls": cfg.ConsoleLANURLs(),
+			"saved":   mode != "",
+		})
+		return 0
+	}
+	fmt.Printf("公開範囲        : %s [%s]\n", config.ConsoleBindModeLabel(cfg.ConsoleBindModeValue()), cfg.ConsoleBindModeValue())
+	fmt.Printf("待ち受け        : %s\n", cfg.ConsoleListenAddress())
+	fmt.Printf("この PC から     : %s\n", cfg.ConsoleURL())
+	if urls := cfg.ConsoleLANURLs(); len(urls) > 0 {
+		for _, u := range urls {
+			fmt.Printf("LAN の端末から  : %s\n", u)
+		}
+	} else {
+		fmt.Println("LAN の端末から  : 0.0.0.0 を選ぶと、この PC の IP で開けるようになります")
+	}
+	fmt.Printf("設定ファイル    : %s\n", config.FilePath(cfg.Root))
+	if mode != "" {
+		fmt.Println("変更しました。反映には再起動 (Windows サービス使用時はサービス再起動) が必要です。")
+		if firewallNote != "" {
+			fmt.Println("ファイアウォール: " + firewallNote)
+		}
+	}
+	return 0
+}
+
 func runFirewall(args []string) int {
 	if len(args) == 0 {
-		fmt.Println("使い方: guacwin firewall add|remove [--port N]")
+		fmt.Println("使い方: guacwin firewall add|remove|console-add|console-remove [--port N]")
 		return 2
 	}
 	o, err := parseOptions(args[1:])
@@ -795,6 +940,23 @@ func runFirewall(args []string) int {
 	port := strconv.Itoa(cfg.Tomcat.Port)
 	name := "GuacWin (Guacamole HTTP " + port + ")"
 	switch args[0] {
+	case "console-add", "console-remove":
+		// The management console port, which only needs opening when the
+		// console binds 0.0.0.0.
+		if args[0] == "console-remove" {
+			if err := removeConsoleFirewallRule(); err != nil {
+				fmt.Fprintf(os.Stderr, "規則を削除できませんでした: %v\n", err)
+				return 1
+			}
+			fmt.Println("ファイアウォール規則を削除しました: " + consoleFirewallRule)
+			return 0
+		}
+		if err := addConsoleFirewallRule(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "規則を追加できませんでした: %v\n", err)
+			return 1
+		}
+		fmt.Println("ファイアウォール規則を追加しました: " + consoleFirewallRule + " (TCP " + strconv.Itoa(cfg.ConsolePort) + ")")
+		return 0
 	case "add":
 		out, err := platform.Run("netsh.exe", "advfirewall", "firewall", "add", "rule",
 			"name="+name, "dir=in", "action=allow", "protocol=TCP", "localport="+port, "profile=private")
@@ -811,7 +973,7 @@ func runFirewall(args []string) int {
 		}
 		fmt.Println("ファイアウォール規則を削除しました: " + name)
 	default:
-		fmt.Println("使い方: guacwin firewall add|remove [--port N]")
+		fmt.Println("使い方: guacwin firewall add|remove|console-add|console-remove [--port N]")
 		return 2
 	}
 	return 0

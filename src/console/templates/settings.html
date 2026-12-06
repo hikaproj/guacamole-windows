@@ -9,6 +9,54 @@
   </header>
   <form class="form" method="post" action="/settings/save">
     <input type="hidden" name="token" value="{{.Token}}">
+
+    <h3 class="sub">管理コンソールの公開範囲</h3>
+    <div class="options">
+      <label class="option">
+        <input type="radio" name="consoleBind" value="loopback" {{if same .Console.Mode "loopback"}}checked{{end}}>
+        <span>
+          <strong>127.0.0.1 (ローカルのみ)</strong>
+          <span class="muted small">この PC のブラウザからだけ開けます。プロキシ経由のアクセス (X-Forwarded-* / Forwarded) は受け付けません。もっとも安全で、既定値です。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="consoleBind" value="loopback_proxy" {{if same .Console.Mode "loopback_proxy"}}checked{{end}}>
+        <span>
+          <strong>127.0.0.1 (内部でのプロキシ許可)</strong>
+          <span class="muted small">待ち受けは 127.0.0.1 のままで、この PC 上のリバースプロキシ (Nginx / Caddy / IIS / Cloudflare Tunnel / Tailscale Serve など) からだけ届きます。プロキシが付ける X-Forwarded-Host / X-Forwarded-Proto / Forwarded を、ログ・画面表示・Origin の確認に使います。HTTPS を終端するプロキシ越しでもフォームとログが動きます。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="consoleBind" value="all" {{if same .Console.Mode "all"}}checked{{end}}>
+        <span>
+          <strong>0.0.0.0 (全インターフェース)</strong>
+          <span class="muted small">同じネットワークの他の端末から <code>http://このPCのIP:{{.Config.ConsolePort}}/</code> で開けます。LAN の誰でも管理画面に届くため、パスワードを管理する画面として使う場合は信頼できるネットワークだけで有効にしてください。Windows ファイアウォールで TCP {{.Config.ConsolePort}} の許可も必要です (インストーラまたは <code>guacwin firewall console-add</code>)。</span>
+        </span>
+      </label>
+    </div>
+    <table class="table">
+      <tbody>
+        <tr>
+          <th>実行中の公開範囲</th>
+          <td>{{.Console.RunningLabel}}<span class="muted small"> (待ち受け <code>{{.Console.Listen}}</code>)</span>
+            {{if .Console.NeedsRestart}} <span class="pill bad">再起動で反映</span>{{end}}</td>
+        </tr>
+        <tr>
+          <th>この画面へのアクセス</th>
+          <td><code>{{.Console.RequestProto}}://{{.Console.RequestHost}}</code>{{if .Console.Proxied}} <span class="pill busy">リバースプロキシ経由</span>{{end}}</td>
+        </tr>
+        {{if .Console.LANURLs}}
+        <tr>
+          <th>ほかの端末から</th>
+          <td>{{range .Console.LANURLs}}<code>{{.}}</code><br>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    <p class="hint">
+      変更はこの画面で保存でき、<strong>次回の起動 (Windows サービス使用時はサービスの再起動)</strong>から反映されます。トレイ・サービス・ショートカットが使う URL は、0.0.0.0 を選んでも常に <code>http://127.0.0.1:{{.Config.ConsolePort}}/</code> です。0.0.0.0 はブラウザから開く宛先ではなく、待ち受けるインターフェースです。
+    </p>
+
     <div class="row">
       <label class="narrow">
         <span>Tomcat (Guacamole) ポート</span>

@@ -30,8 +30,11 @@ WSL も Docker も使わず、公式の `guacamole.war` を Windows ネイティ
 3. 続いて Tomcat が `guacamole.war` を展開し、`guacd` に接続します。
 4. ブラウザで `http://127.0.0.1:38080/guacamole/` を開くと、接続の一覧が表示されます。
 
-## この版 (v1.1.1) のポイント
+## この版 (v1.1.2) のポイント
 
+- 管理コンソールの公開範囲を 3 モードから選べます: `127.0.0.1` / `127.0.0.1` (内部での
+  リバースプロキシ許可) / `0.0.0.0` (LAN)。設定画面・インストーラ・`guacwin console-bind`
+  のどれでも同じ値にでき、`0.0.0.0` でも接続先 URL は `127.0.0.1` に正規化されます。
 - Windows サービスが管理コンソールも起動します (ログオン前から画面で操作できます)。
 - ログインセッションの期限を「標準」と「ユーザーごと」の両方で設定できます。
 - 接続先の `127.0.0.1` は、guacd から見たこの PC の `10.0.2.2` に自動で変換されます。
@@ -76,7 +79,7 @@ guacwin vm prepare       # guacd アプライアンスの作成
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.1.exe` | `GuacWin-Setup-User-1.1.1.exe` | `GuacWin-Portable-1.1.1.zip` |
+| ファイル | `GuacWin-Setup-1.1.2.exe` | `GuacWin-Setup-User-1.1.2.exe` | `GuacWin-Portable-1.1.2.zip` |
 | UAC | 必要 | 不要 | 不要 |
 | プログラム | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | 展開先 |
 | データ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` |

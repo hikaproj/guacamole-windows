@@ -1,0 +1,274 @@
+package console
+
+import (
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"guacwin/src/config"
+)
+
+// This file decides who may use the management console. The console has three
+// bind modes (see config.ConsoleBindMode):
+//
+//	loopback      127.0.0.1 only, no proxy headers at all
+//	loopback_proxy 127.0.0.1 behind a local reverse proxy that sets
+//	              X-Forwarded-Host / X-Forwarded-Proto / X-Forwarded-For /
+//	              Forwarded
+//	all           0.0.0.0, any interface (LAN), proxy headers ignored
+//
+// Every request passes resolveOrigin (who is asking, and may they reach us)
+// and, for state changing methods, an Origin / Referer equality check against
+// the host the browser actually used. The per-run form token stays the main
+// barrier; these checks stop a page on another site from driving the console
+// and keep the 127.0.0.1 modes unreachable through a rebinding DNS name.
+
+// requestOrigin is what the console believes about a request after the
+// forwarding headers the current mode allows.
+type requestOrigin struct {
+	// Host is the authority the browser used, with the port when it was not
+	// the default one ("192.168.1.10:38180", "guac.example.com").
+	Host string
+	// Proto is "http" or "https" as the browser saw it.
+	Proto string
+	// Client is the peer address, or the X-Forwarded-For / Forwarded value
+	// when a trusted proxy supplied it.
+	Client string
+	// Proxied is true when a forwarded header was honoured.
+	Proxied bool
+}
+
+// forwarded is the part of the proxy headers the console understands.
+type forwarded struct {
+	present bool
+	host    string
+	proto   string
+	client  string
+}
+
+// parseForwarded reads X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-For
+// and the RFC 7239 Forwarded header. A proxy chain is reduced to the first
+// value, which is the one the client wrote.
+func parseForwarded(r *http.Request) forwarded {
+	var f forwarded
+	if v := headerFirst(r.Header.Get("X-Forwarded-Host")); v != "" {
+		f.present = true
+		f.host = v
+	}
+	if v := headerFirst(r.Header.Get("X-Forwarded-Proto")); v != "" {
+		f.present = true
+		f.proto = strings.ToLower(v)
+	}
+	if v := headerFirst(r.Header.Get("X-Forwarded-For")); v != "" {
+		f.present = true
+		f.client = v
+	}
+	if v := r.Header.Get("Forwarded"); v != "" {
+		f.present = true
+		host, proto := parseForwardedRFC7239(headerFirst(v))
+		if f.host == "" && host != "" {
+			f.host = host
+		}
+		if f.proto == "" && proto != "" {
+			f.proto = proto
+		}
+	}
+	if f.proto != "" && f.proto != "http" && f.proto != "https" {
+		// A nonsense scheme is treated like a missing one.
+		f.proto = ""
+	}
+	return f
+}
+
+// headerFirst returns the first element of a comma separated header.
+func headerFirst(v string) string {
+	if i := strings.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
+}
+
+// parseForwardedRFC7239 reads host= and proto= out of one Forwarded element.
+// Quoted values are unquoted; parameters the console does not need are
+// ignored.
+func parseForwardedRFC7239(v string) (host, proto string) {
+	for _, part := range strings.Split(v, ";") {
+		k, val, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		val = strings.Trim(strings.TrimSpace(val), `"`)
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "host":
+			host = val
+		case "proto":
+			proto = strings.ToLower(val)
+		}
+	}
+	return host, proto
+}
+
+// hostWithoutPort strips the port and brackets of an authority.
+func hostWithoutPort(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.Trim(host, "[]"))
+}
+
+// isLoopbackHostName reports whether an authority names this computer.
+func isLoopbackHostName(host string) bool {
+	switch hostWithoutPort(host) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
+}
+
+// isLoopbackPeer reports whether the TCP peer is this computer.
+func isLoopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+// resolveOrigin decides whether the console may serve a request at all and
+// what it should treat as the browser's host.
+func (s *Server) resolveOrigin(r *http.Request) (requestOrigin, bool) {
+	// The mode the listener was opened with, not a value saved since: the
+	// socket that accepted this request is the thing being protected.
+	mode := s.bindMode
+	direct := r.Host
+	if strings.TrimSpace(direct) == "" {
+		return requestOrigin{}, false
+	}
+	f := parseForwarded(r)
+
+	switch mode {
+	case config.ConsoleBindAll:
+		// The port is published on purpose. A client on the LAN may send
+		// proxy headers, but they are not trusted: the browser's Host is what
+		// it actually opened.
+		return requestOrigin{Host: direct, Proto: "http", Client: r.RemoteAddr}, true
+
+	case config.ConsoleBindLoopbackProxy:
+		// Only a process on this machine may talk to the socket, which is
+		// what makes the forwarded headers trustworthy.
+		if !isLoopbackPeer(r.RemoteAddr) {
+			return requestOrigin{}, false
+		}
+		if !f.present {
+			if !isLoopbackHostName(direct) {
+				return requestOrigin{}, false
+			}
+			return requestOrigin{Host: direct, Proto: "http", Client: r.RemoteAddr}, true
+		}
+		host := f.host
+		if host == "" {
+			host = direct
+		}
+		if !validAuthority(host) {
+			return requestOrigin{}, false
+		}
+		proto := f.proto
+		if proto == "" {
+			proto = "http"
+		}
+		client := f.client
+		if client == "" {
+			client = r.RemoteAddr
+		}
+		return requestOrigin{Host: host, Proto: proto, Client: client, Proxied: true}, true
+
+	default: // config.ConsoleBindLoopback
+		// No proxy is allowed in this mode: a request carrying forwarding
+		// headers did not come from a browser on this computer.
+		if f.present {
+			return requestOrigin{}, false
+		}
+		if !isLoopbackHostName(direct) {
+			return requestOrigin{}, false
+		}
+		return requestOrigin{Host: direct, Proto: "http", Client: r.RemoteAddr}, true
+	}
+}
+
+// validAuthority rejects header values that cannot be a host[:port].
+func validAuthority(a string) bool {
+	if a == "" || len(a) > 255 {
+		return false
+	}
+	for _, r := range a {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '.' || r == ':' || r == '[' || r == ']' || r == '_':
+		default:
+			return false
+		}
+	}
+	if strings.Contains(a, "/") || strings.Contains(a, "\\") || strings.HasPrefix(a, ".") {
+		return false
+	}
+	return true
+}
+
+// sameOrigin reports whether an Origin / Referer value names the host the
+// browser used. The scheme is not compared because a TLS terminating proxy
+// speaks http to the console while the browser saw https.
+func (o requestOrigin) sameOrigin(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, o.Host)
+}
+
+// safeMethod reports whether a method cannot change state.
+func safeMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
+// originAllowed checks the Origin (or Referer) of a state changing request.
+// A request without either one is allowed: command line tools and the tray do
+// not send them, and the per-run token is still required. A browser always
+// sends Origin on cross-site and same-site POSTs, so a page on another site
+// cannot pass this check.
+func (o requestOrigin) originAllowed(r *http.Request) bool {
+	if safeMethod(r.Method) {
+		return true
+	}
+	value := r.Header.Get("Origin")
+	if value == "" {
+		value = r.Header.Get("Referer")
+	}
+	if value == "" {
+		return true
+	}
+	return o.sameOrigin(value)
+}
+
+// denyReason is the message shown when resolveOrigin refused a request.
+func denyReason(mode string) string {
+	switch mode {
+	case config.ConsoleBindLoopbackProxy:
+		return "この管理コンソールは、この PC 上のリバースプロキシ経由でのみアクセスできます"
+	case config.ConsoleBindAll:
+		return "この管理コンソールのアドレスを確認できませんでした"
+	default:
+		return "この管理コンソールは 127.0.0.1 (この PC) からのみアクセスできます"
+	}
+}
+
+// originDeniedReason is the message for a state changing request whose Origin
+// does not match the host it was sent to.
+func originDeniedReason() string {
+	return "別のサイトからの操作は拒否しました (Origin が管理コンソールのアドレスと一致しません)"
+}

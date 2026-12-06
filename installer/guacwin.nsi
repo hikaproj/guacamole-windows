@@ -4,7 +4,7 @@
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.1" "-DPRODUCT_FILEVERSION=1.1.1.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.2" "-DPRODUCT_FILEVERSION=1.1.2.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
 ;
@@ -26,10 +26,10 @@ SetCompressor /SOLID lzma
 ; 64-bit view (SetRegView is called inside .onInit, WriteInstallRegistry and
 ; the uninstall section; the directive is not valid at file scope).
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.1"
+  !define PRODUCT_VERSION "1.1.2"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.1.0"
+  !define PRODUCT_FILEVERSION "1.1.2.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
@@ -95,6 +95,14 @@ Var DelayCombo
 Var ServiceCheck
 Var AutoNoteLabel
 
+; Management console exposure page state
+Var ConsoleMode
+Var RadioConsoleKeep
+Var RadioConsoleLoopback
+Var RadioConsoleProxy
+Var RadioConsoleAll
+Var ConsoleHint
+
 VIProductVersion "${PRODUCT_FILEVERSION}"
 VIAddVersionKey /LANG=0 "ProductName"     "${PRODUCT_NAME}"
 VIAddVersionKey /LANG=0 "CompanyName"     "${PRODUCT_PUBLISHER}"
@@ -108,6 +116,7 @@ VIAddVersionKey /LANG=0 "OriginalFilename" "GuacWin-Setup-${PRODUCT_VERSION}.exe
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+Page custom ConsolePageShow ConsolePageLeave
 Page custom AutoStartPageShow AutoStartPageLeave
 Page custom RuntimeNoteShow RuntimeNoteLeave
 !insertmacro MUI_PAGE_FINISH
@@ -383,6 +392,8 @@ Function CleanupPreviousInstall
 
   nsExec::Exec 'netsh advfirewall firewall delete rule name="GuacWin (Guacamole HTTP)"'
   Pop $0
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="GuacWin (management console)"'
+  Pop $0
 
   SetShellVarContext all
   Delete "$SMPROGRAMS\GuacWin\*.lnk"
@@ -606,6 +617,24 @@ Section /o "$(SEC_SERVICE_NAME)" SEC_SERVICE
   ${EndIf}
 SectionEnd
 
+; Applies /CONSOLE_BIND=... for a silent install. The interactive install runs
+; the same command from the console exposure page, after the files are in place.
+Section "-ApplySilentConsoleBind"
+  ${IfNot} ${Silent}
+    Goto console_silent_done
+  ${EndIf}
+  ${If} $ConsoleMode == ""
+    Goto console_silent_done
+  ${EndIf}
+  DetailPrint "管理コンソールの公開範囲を「$ConsoleMode」に設定しています"
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" console-bind $ConsoleMode'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "管理コンソールの公開範囲を保存できませんでした (終了コード $0)。"
+  ${EndIf}
+  console_silent_done:
+SectionEnd
+
 ; Applies the command line form of the auto-start choice for a silent install.
 ; The interactive install applies it on the autostart page instead.
 Section "-ApplySilentAutoStart"
@@ -671,6 +700,8 @@ Section "Uninstall"
   ; 2. Firewall
   ; -------------------------------------------------------------------------
   nsExec::Exec 'netsh advfirewall firewall delete rule name="GuacWin (Guacamole HTTP)"'
+  Pop $0
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="GuacWin (management console)"'
   Pop $0
 
   ; -------------------------------------------------------------------------
@@ -783,6 +814,84 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FIREWALL} "$(SEC_FIREWALL_DESC)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "$(SEC_SERVICE_DESC)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---------------------------------------------------------------------------
+; Management console exposure page
+;
+; The value is written with the same command the settings page and the command
+; line use (guacwin console-bind), after the files are in place. 0.0.0.0 also
+; opens the console port in Windows Firewall; a stopped firewall service only
+; produces a warning inside that command, so the installation continues.
+; ---------------------------------------------------------------------------
+Function ConsolePageShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "$(CONSOLE_PAGE_TITLE)" "$(CONSOLE_PAGE_SUBTITLE)"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateGroupBox} 0 0 100% 66u "$(CONSOLE_GROUP)"
+  Pop $0
+
+  ${NSD_CreateRadioButton} 8u 13u 92% 11u "$(CONSOLE_MODE_KEEP)"
+  Pop $RadioConsoleKeep
+
+  ${NSD_CreateRadioButton} 8u 26u 92% 11u "$(CONSOLE_MODE_LOOPBACK)"
+  Pop $RadioConsoleLoopback
+
+  ${NSD_CreateRadioButton} 8u 39u 92% 11u "$(CONSOLE_MODE_PROXY)"
+  Pop $RadioConsoleProxy
+
+  ${NSD_CreateRadioButton} 8u 52u 92% 11u "$(CONSOLE_MODE_ALL)"
+  Pop $RadioConsoleAll
+
+  ; An existing guacwin.json decides the default: an upgrade keeps what the
+  ; person chose before, a fresh install starts with the safe loopback mode.
+  ${If} ${FileExists} "$DataDir\GuacWin\config\guacwin.json"
+    ${NSD_SetState} $RadioConsoleKeep ${BST_CHECKED}
+  ${Else}
+    ${NSD_SetState} $RadioConsoleLoopback ${BST_CHECKED}
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 72u 100% 60u "$(CONSOLE_HINT_ADMIN)"
+  Pop $ConsoleHint
+
+  nsDialogs::Show
+FunctionEnd
+
+Function ConsolePageLeave
+  StrCpy $ConsoleMode ""
+
+  ${NSD_GetState} $RadioConsoleLoopback $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $ConsoleMode "loopback"
+  ${EndIf}
+  ${NSD_GetState} $RadioConsoleProxy $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $ConsoleMode "loopback_proxy"
+  ${EndIf}
+  ${NSD_GetState} $RadioConsoleAll $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $ConsoleMode "all"
+  ${EndIf}
+
+  ${If} $ConsoleMode == ""
+    Return
+  ${EndIf}
+
+  DetailPrint "管理コンソールの公開範囲を「$ConsoleMode」に設定しています"
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" console-bind $ConsoleMode'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION|MB_OK "$(CONSOLE_APPLY_FAILED)"
+  ${EndIf}
+FunctionEnd
 
 ; ---------------------------------------------------------------------------
 ; Automatic start and service page
@@ -1040,6 +1149,21 @@ Function .onInit
   ${GetOptions} $R0 "/START_SERVICE" $R1
   ${IfNot} ${Errors}
     StrCpy $AutoStartService "1"
+  ${EndIf}
+
+  ; Silent install: /CONSOLE_BIND=loopback|loopback_proxy|all
+  ; (omitted or "keep" leaves an existing guacwin.json alone)
+  StrCpy $ConsoleMode ""
+  ClearErrors
+  ${GetOptions} $R0 "/CONSOLE_BIND=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "loopback"
+      StrCpy $ConsoleMode "loopback"
+    ${ElseIf} $R1 == "loopback_proxy"
+      StrCpy $ConsoleMode "loopback_proxy"
+    ${ElseIf} $R1 == "all"
+      StrCpy $ConsoleMode "all"
+    ${EndIf}
   ${EndIf}
 
   ; Was the service running before the installation? An upgrade stops it, and

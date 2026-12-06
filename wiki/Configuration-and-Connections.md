@@ -15,6 +15,7 @@
   "runtimeDir": "runtime",
   "logDir": "data/logs",
   "consoleAddr": "127.0.0.1",
+  "consoleBindMode": "loopback",
   "consolePort": 38180,
   "openBrowser": true,
   "autoStart": true,
@@ -53,7 +54,9 @@
 
 | キー | 既定 | 説明 |
 | --- | --- | --- |
-| `consolePort` | 38180 | 管理コンソールのポート (127.0.0.1 のみ) |
+| `consolePort` | 38180 | 管理コンソールのポート |
+| `consoleBindMode` | `loopback` | 管理コンソールの公開範囲 (下の 3 モード) |
+| `consoleAddr` | `127.0.0.1` | `consoleBindMode` に合わせて自動で書き換わる旧項目 |
 | `autoStart` | true | コンソール起動時にスタックも起動する |
 | `openBrowser` | true | 起動時にブラウザを開く |
 | `tomcat.port` | 38080 | Guacamole の URL のポート |
@@ -69,6 +72,31 @@
 | `autoStartDelaySeconds` | 30 | ログオン後の自動起動で待つ秒数 (0〜86400) |
 
 ポートは 1〜65535 で、相互に重複できません (保存時に検証されます)。
+
+### 管理コンソールの公開範囲 (v1.1.2)
+
+| `consoleBindMode` | 待ち受け | アクセスできる相手 | プロキシヘッダー |
+| --- | --- | --- | --- |
+| `loopback` (既定) | `127.0.0.1:38180` | この PC のブラウザだけ | `X-Forwarded-*` / `Forwarded` を付けた要求は 403 |
+| `loopback_proxy` | `127.0.0.1:38180` | この PC 上のリバースプロキシ経由 | `X-Forwarded-Host` / `X-Forwarded-Proto` / `X-Forwarded-For` / `Forwarded` を信頼 |
+| `all` | `0.0.0.0:38180` | LAN の他の端末 | 信頼しない (ブラウザの Host を使う) |
+
+`consoleBindMode` を省略した古い `guacwin.json` は、`consoleAddr` が `0.0.0.0` なら `all`、
+それ以外は `loopback` として読みます。`guacwin.json` の `consoleAddr` はモードに合わせて
+自動で書き換わります (`loopback` / `loopback_proxy` → `127.0.0.1`、`all` → `0.0.0.0`)。
+
+設定画面の「管理コンソールの公開範囲」、インストーラの同名ページ、コマンドラインの
+`guacwin console-bind` のどれでも同じ値にできます。変更は次回の起動 (サービス使用時は
+サービス再起動) から反映されます。
+
+- `loopback_proxy` では、`X-Forwarded-Host` (なければ `Forwarded` の `host=`) をブラウザの
+  Host とみなし、フォームの `Origin` / `Referer` と照合します。プロキシは `127.0.0.1` に
+  転送してください (HTTPS 終端可)。ログにはプロキシ経由の host / proto / client が 1 回
+  記録され、設定画面に「この画面へのアクセス」として表示されます。
+- `all` では `Origin` / `Referer` が `Host` と一致する POST だけを受け付けます。ファイアウォールで
+  TCP 38180 を許可してください (`guacwin firewall console-add`、管理者用インストーラは自動)。
+- どのモードでも、接続先 URL (トレイ、2 つ目のコンソール、サービス、ショートカット、
+  `/api/status` の `consoleUrl`) は `http://127.0.0.1:38180/` のままです。
 
 ## 自動起動
 
