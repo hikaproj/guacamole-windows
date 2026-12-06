@@ -25,3 +25,23 @@ func InspectAutoStart() AutoStartState { return AutoStartState{} }
 func ApplyAutoStart(mode string, delaySeconds int, exePath, root string) (string, error) {
 	return "", ErrServicesUnsupported
 }
+
+// ApplyAutoStartUserPart is unavailable outside Windows.
+func ApplyAutoStartUserPart(mode string, delaySeconds int, exePath string) (string, error) {
+	return "", ErrServicesUnsupported
+}
+
+// ApplyAutoStartMachinePart is unavailable outside Windows.
+func ApplyAutoStartMachinePart(mode string, delaySeconds int, exePath, root string) (string, error) {
+	return "", ErrServicesUnsupported
+}
+
+// AutoStartNeedsElevation reports false outside Windows: there is no OS
+// registration to change, so the settings are only saved.
+func AutoStartNeedsElevation(mode string) bool { return false }
+
+// AutoStartNeedsElevationFor is AutoStartNeedsElevation for an inspected state.
+func AutoStartNeedsElevationFor(mode string, st AutoStartState) bool { return false }
+
+// RunningAsSystem reports false outside Windows.
+func RunningAsSystem() bool { return false }

@@ -9,7 +9,7 @@
 
 ## 入手
 
-`GuacWin-Portable-1.0.6.zip` を展開すると次の構成になります。
+`GuacWin-Portable-1.0.7.zip` を展開すると次の構成になります。
 
 ```
 GuacWin-Portable\

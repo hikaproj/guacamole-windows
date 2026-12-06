@@ -91,7 +91,7 @@
     <p class="hint">
       「ログオン後」は現在のユーザーのスタートアップ (Run キー) に通知領域の GuacWin を登録し、ログオンから指定秒後にスタックを開始します (0 秒ならすぐ)。サービスとして動いている場合は、どのユーザーでも動くようコンピューターの Run キー (HKLM) に登録します。
       「ログオン前」は Windows サービス GuacWin を登録します。サービスは画面のない状態で guacd と Tomcat を起動するため、PC を再起動しても Guacamole をすぐ使えます。
-      ログオン前の設定には管理者権限が必要です。保存すると、以前のサービス・スタートアップ・スケジュールタスクは自動で片付けられます。
+      ログオン前の設定には管理者権限が必要です。保存すると Windows の UAC の確認が表示されるので、「はい」を押すとその場で適用されます。以前のサービス・スタートアップ・スケジュールタスクは自動で片付けられます。
     </p>
     <table class="table">
       <tbody>
@@ -117,6 +117,10 @@
           <th>スケジュールタスク</th>
           <td>{{if .AutoStartState.ScheduledTaskExists}}GuacWin が残っています (保存すると削除します){{else}}なし{{end}}</td>
         </tr>
+        <tr>
+          <th>設定との一致</th>
+          <td>{{if .AutoStartNeedsApply}}<span class="pill bad">不一致</span> 設定は「{{autoStartName .AutoStartMode}}」、Windows の状態は「{{autoStartName .AutoStartOS.OSMode}}」です{{else}}<span class="pill ok">一致</span> 設定どおりに登録されています{{end}}</td>
+        </tr>
       </tbody>
     </table>
 
@@ -126,6 +130,28 @@
     </div>
   </form>
 </section>
+
+{{if .AutoStartNeedsApply}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "shield"}}</span>
+    <div>
+      <h2>自動起動の適用</h2>
+      <p class="muted small">設定は「{{autoStartName .AutoStartMode}}」ですが、Windows の登録は「{{autoStartName .AutoStartOS.OSMode}}」のままです</p>
+    </div>
+  </header>
+  <p class="hint">
+    {{if .AutoStartPrivileged}}この GuacWin は管理者権限で動いているため、そのまま適用できます。{{else if .AutoStartNeedsElevation}}適用すると Windows の UAC の確認が表示されます。「はい」を押すと、その場でサービスとスタートアップの登録が更新されます。<br>前回 UAC をキャンセルした場合や、サービスを手動で止めた場合も、ここからやり直せます。{{else}}登録内容を設定に合わせ直します。{{end}}
+  </p>
+  <form class="actions" method="post" action="/settings/autostart/apply">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="mode" value="{{.AutoStartMode}}">
+    <input type="hidden" name="delay" value="{{.AutoStartDelay}}">
+    <button class="btn primary" type="submit">{{icon "shield"}}<span>管理者権限で適用</span></button>
+    <span class="muted small">{{autoStartName .AutoStartMode}} として登録します。</span>
+  </form>
+</section>
+{{end}}
 
 <section class="card">
   <header class="card-head">

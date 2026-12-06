@@ -4,7 +4,7 @@
 QEMU、カーネル、initramfs、user-mapping.xml の有無を一覧します。
 
 ```
-GuacWin 1.0.6 環境チェック
+GuacWin 1.0.7 環境チェック
 ----------------------------------------------------------------
   [OK] 設定ファイル        C:\ProgramData\GuacWin\config\guacwin.json
   [OK] Java (JRE)          C:\ProgramData\GuacWin\runtime\jre\bin\java.exe
@@ -167,6 +167,22 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch-runtime.ps1 -SkipJava -Sk
 3. 接続も初期化する場合は `data\guacamole\user-mapping.xml` を削除します。
    初回起動時にランダムなパスワードで再生成されます。
 
+### ログオン前の自動起動を設定できない (UAC をキャンセルした)
+
+v1.0.7 では、設定画面の「設定を保存」で Windows の UAC の確認が表示されます。
+「いいえ」を選ぶと設定だけが保存され、表の「設定との一致」が「不一致」になります。
+もう一度適用するには、設定画面の「管理者権限で適用」を押してください。
+
+```powershell
+# コマンドから確認・適用する場合 (管理者として実行)
+guacwin autostart status
+guacwin autostart apply --mode before_logon_delayed --delay 30
+```
+
+UAC の確認に別の管理者アカウントを使っても、ログオン後の起動 (Run キー) は
+操作している本人のプロファイルに登録されます (サービスなどのコンピューター側だけが
+昇格プロセスで変更されます)。
+
 ### ポートが既に使われている
 
 ```powershell
@@ -238,7 +254,7 @@ v1.0.3 で修正済みです。古いバージョンで「アプリと機能」�
 
 ```powershell
 # 1. 新しいインストーラを一度実行してから、アプリと機能から削除する
-GuacWin-Setup-1.0.6.exe
+GuacWin-Setup-1.0.7.exe
 
 # 2. 同梱の PowerShell 版アンインストーラ (v1.0.0 以降のすべてに対応)
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force

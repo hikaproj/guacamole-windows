@@ -62,11 +62,12 @@ func New(cfg *config.Config, sup *supervisor.Supervisor, bus *logbus.Bus) (*Serv
 		mux:   http.NewServeMux(),
 	}
 	funcs := template.FuncMap{
-		"icon":         func(name string) template.HTML { return template.HTML(assets.SVG(name)) },
-		"stateLabel":   stateLabel,
-		"stateClass":   stateClass,
-		"protocolName": guacxml.ProtocolLabel,
-		"int":          func(i int) string { return strconv.Itoa(i) },
+		"icon":          func(name string) template.HTML { return template.HTML(assets.SVG(name)) },
+		"stateLabel":    stateLabel,
+		"stateClass":    stateClass,
+		"protocolName":  guacxml.ProtocolLabel,
+		"autoStartName": autoStartModeName,
+		"int":           func(i int) string { return strconv.Itoa(i) },
 		"pct": func(part, total float64) string {
 			if total <= 0 {
 				return "0"
@@ -155,6 +156,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/accounts/add", s.handleAddAccount)
 	s.mux.HandleFunc("/accounts/delete", s.handleDeleteAccount)
 	s.mux.HandleFunc("/settings/save", s.handleSaveSettings)
+	s.mux.HandleFunc("/settings/autostart/apply", s.handleApplyAutoStart)
 	s.mux.HandleFunc("/properties/save", s.handleSaveProperties)
 	s.mux.HandleFunc("/api/user-mapping-xml", s.handleUserMappingXML)
 	s.mux.HandleFunc("/logs", s.handleLogsPage)
@@ -256,6 +258,12 @@ type pageData struct {
 	AutoStartMode  string
 	AutoStartDelay int
 	AutoStartState platform.AutoStartState
+	// AutoStartOS is what Windows currently does. When it is not the saved
+	// mode, AutoStartNeedsApply asks the page to offer "管理者権限で適用".
+	AutoStartOS             autoStartStatus
+	AutoStartNeedsApply     bool
+	AutoStartNeedsElevation bool
+	AutoStartPrivileged     bool
 }
 
 // fieldView feeds templates/fields.html: one protocol's parameter groups with
@@ -341,38 +349,44 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 	// pages that show the setting ask for it.
 	autoState := platform.AutoStartState{}
 	autoMode := s.cfg.AutoStartMode
+	autoStatus := autoStartStatus{OSMode: config.AutoStartNone}
 	if page == "settings" || page == "dashboard" {
 		autoState = platform.InspectAutoStart()
+		autoStatus = inspectAutoStartStatus(s.cfg, autoState)
 		if autoMode == "" {
-			autoMode = detectAutoStartMode(autoState)
+			autoMode = autoStatus.OSMode
 		}
 	}
 	return pageData{
-		Page:            page,
-		Title:           title,
-		Token:           s.token,
-		Version:         version.Version,
-		Commit:          version.Commit,
-		Status:          s.sup.Status(),
-		Config:          s.cfg,
-		Appliance:       vm.Inspect(s.cfg),
-		Mapping:         m,
-		Account:         account,
-		Accounts:        m.Users,
-		NameIssues:      m.NameIssues(),
-		Problem:         problem,
-		Now:             time.Now(),
-		Hostname:        hostname,
-		Protocols:       guacxml.Protocols(),
-		Catalog:         guacxml.Catalog(),
-		PropertyCatalog: guacxml.PropertiesCatalog(),
-		PropertyValues:  values,
-		ExtraProperties: extra,
-		XMLPath:         s.cfg.UserMappingPath(),
-		UserMapping:     mappingText,
-		AutoStartMode:   autoMode,
-		AutoStartDelay:  s.cfg.AutoStartDelaySeconds,
-		AutoStartState:  autoState,
+		Page:                    page,
+		Title:                   title,
+		Token:                   s.token,
+		Version:                 version.Version,
+		Commit:                  version.Commit,
+		Status:                  s.sup.Status(),
+		Config:                  s.cfg,
+		Appliance:               vm.Inspect(s.cfg),
+		Mapping:                 m,
+		Account:                 account,
+		Accounts:                m.Users,
+		NameIssues:              m.NameIssues(),
+		Problem:                 problem,
+		Now:                     time.Now(),
+		Hostname:                hostname,
+		Protocols:               guacxml.Protocols(),
+		Catalog:                 guacxml.Catalog(),
+		PropertyCatalog:         guacxml.PropertiesCatalog(),
+		PropertyValues:          values,
+		ExtraProperties:         extra,
+		XMLPath:                 s.cfg.UserMappingPath(),
+		UserMapping:             mappingText,
+		AutoStartMode:           autoMode,
+		AutoStartDelay:          s.cfg.AutoStartDelaySeconds,
+		AutoStartState:          autoState,
+		AutoStartOS:             autoStatus,
+		AutoStartNeedsApply:     autoStatus.NeedsApply,
+		AutoStartNeedsElevation: autoStatus.NeedsElevation,
+		AutoStartPrivileged:     autoStatus.Privileged,
 	}
 }
 
@@ -1182,33 +1196,104 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// An empty saved mode means an upgraded configuration: compare against the
 	// mode the service or startup entries currently imply.
 	if prevAutoMode == "" {
-		prevAutoMode = detectAutoStartMode(platform.InspectAutoStart())
+		prevAutoMode = platform.DetectAutoStartMode(platform.InspectAutoStart())
 	}
 	autoChanged := autoMode != "" && (autoMode != prevAutoMode ||
 		(autoMode == config.AutoStartAfterLogon && autoDelay != prevAutoDelay))
 	if autoChanged {
-		exe, exeErr := os.Executable()
+		exe, exeErr := autoStartExecutable()
 		if exeErr != nil {
 			exe = ""
 		}
-		out, applyErr := platform.ApplyAutoStart(autoMode, autoDelay, exe, s.cfg.Root)
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			if strings.TrimSpace(line) != "" {
-				s.bus.Addf("[guacwin] 自動起動: %s", strings.TrimSpace(line))
-			}
-		}
+		applyErr := s.applyAutoStartMode(autoMode, autoDelay, exe)
 		if applyErr != nil {
 			s.bus.Addf("[guacwin] 自動起動を OS に反映できませんでした: %v", applyErr)
-			if errors.Is(applyErr, platform.ErrServicesUnsupported) {
+			switch {
+			case errors.Is(applyErr, platform.ErrServicesUnsupported):
 				redirect(w, r, "/settings", "設定を保存しました (この環境では Windows の自動起動は変更しません)", false)
-				return
+			case errors.Is(applyErr, platform.ErrUACCancelled):
+				redirect(w, r, "/settings", "設定は保存しましたが、UAC がキャンセルされたため自動起動は OS に反映していません。下の「管理者権限で適用」で再試行できます", true)
+			default:
+				redirect(w, r, "/settings", "設定は保存しましたが、自動起動を OS に反映できませんでした: "+applyErr.Error()+"。下の「管理者権限で適用」で再試行できます", true)
 			}
-			redirect(w, r, "/settings", "設定は保存しましたが、自動起動を OS に反映できませんでした: "+applyErr.Error(), true)
 			return
 		}
 		s.bus.Addf("[guacwin] 自動起動の設定を OS に反映しました")
+		redirect(w, r, "/settings", "設定を保存し、自動起動を OS に反映しました ("+autoStartModeName(autoMode)+")。ポートを変更した場合は再起動してください", false)
+		return
 	}
 	redirect(w, r, "/settings", "設定を保存しました。ポートを変更した場合は再起動してください", false)
+}
+
+// handleApplyAutoStart applies the saved autostart mode again. It is the target
+// of the "管理者権限で適用" button, which the settings page shows while Windows
+// does not have the saved mode - most often because the UAC prompt was dismissed
+// or the console was started without the rights a service needs.
+func (s *Server) handleApplyAutoStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/settings", "フォームを読み取れませんでした", true)
+		return
+	}
+	mode := strings.TrimSpace(r.FormValue("mode"))
+	if mode == "" {
+		mode = s.cfg.AutoStartMode
+	}
+	if mode == "" {
+		mode = platform.DetectAutoStartMode(platform.InspectAutoStart())
+	}
+	delay := s.cfg.AutoStartDelaySeconds
+	if v := strings.TrimSpace(r.FormValue("delay")); v != "" {
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil || n < 0 || n > 86400 {
+			redirect(w, r, "/settings", "自動起動の遅延時間は 0〜86400 秒で入力してください", true)
+			return
+		}
+		delay = n
+	}
+	switch mode {
+	case config.AutoStartNone, config.AutoStartBeforeLogon, config.AutoStartBeforeLogonDelayed, config.AutoStartAfterLogon:
+	default:
+		redirect(w, r, "/settings", "自動起動の種類が不正です", true)
+		return
+	}
+	// The button may carry a mode that differs from the last save (an older
+	// tab). Keep guacwin.json in step with what is actually applied.
+	if mode != s.cfg.AutoStartMode || delay != s.cfg.AutoStartDelaySeconds {
+		s.cfg.AutoStartMode = mode
+		s.cfg.AutoStartDelaySeconds = delay
+		s.cfg.AutoStart = mode != config.AutoStartNone
+		if err := s.cfg.Validate(); err != nil {
+			redirect(w, r, "/settings", err.Error(), true)
+			return
+		}
+		if err := s.cfg.Save(); err != nil {
+			redirect(w, r, "/settings", err.Error(), true)
+			return
+		}
+	}
+	exe, exeErr := autoStartExecutable()
+	if exeErr != nil {
+		redirect(w, r, "/settings", "実行ファイルの場所を取得できません: "+exeErr.Error(), true)
+		return
+	}
+	if err := s.applyAutoStartMode(mode, delay, exe); err != nil {
+		s.bus.Addf("[guacwin] 自動起動を OS に反映できませんでした: %v", err)
+		switch {
+		case errors.Is(err, platform.ErrServicesUnsupported):
+			redirect(w, r, "/settings", "この環境では Windows の自動起動は変更できません (Windows でのみ対応しています)", false)
+		case errors.Is(err, platform.ErrUACCancelled):
+			redirect(w, r, "/settings", "UAC がキャンセルされました。自動起動は OS に反映していません。もう一度「管理者権限で適用」を押してください", true)
+		default:
+			redirect(w, r, "/settings", "自動起動を OS に反映できませんでした: "+err.Error(), true)
+		}
+		return
+	}
+	s.bus.Addf("[guacwin] 自動起動を OS に反映しました (%s)", autoStartModeName(mode))
+	redirect(w, r, "/settings", "自動起動を OS に反映しました ("+autoStartModeName(mode)+")", false)
 }
 
 // ---------------------------------------------------------------- helpers
@@ -1298,21 +1383,6 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-// detectAutoStartMode reports the mode that matches the operating system when
-// guacwin.json has not recorded one (upgraded installations).
-func detectAutoStartMode(st platform.AutoStartState) string {
-	if st.ServiceRegistered {
-		if st.ServiceStartMode == "delayed-auto" {
-			return config.AutoStartBeforeLogonDelayed
-		}
-		return config.AutoStartBeforeLogon
-	}
-	if st.StartupShortcutExists || st.AllUsersShortcutExists {
-		return config.AutoStartAfterLogon
-	}
-	return config.AutoStartNone
 }
 
 func stateLabel(s supervisor.State) string {

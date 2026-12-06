@@ -125,9 +125,9 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
 1. `dist\payload\` にインストーラ用のファイルを集める
-2. `makensis "-DPRODUCT_VERSION=1.0.6" "-DPRODUCT_FILEVERSION=1.0.6.0" installer\guacwin.nsi` で `dist\GuacWin-Setup-1.0.6.exe` を作る
-3. `dist\GuacWin-Installer-1.0.6.zip`、`dist\GuacWin-Portable-1.0.6.zip`、`dist\GuacWin-Full-Source-1.0.6.zip` を作る
-4. `runtime\vm\` にアプライアンスがあれば `dist\GuacWin-Guacd-Appliance-1.0.6.zip` も作る
+2. `makensis "-DPRODUCT_VERSION=1.0.7" "-DPRODUCT_FILEVERSION=1.0.7.0" installer\guacwin.nsi` で `dist\GuacWin-Setup-1.0.7.exe` を作る
+3. `dist\GuacWin-Installer-1.0.7.zip`、`dist\GuacWin-Portable-1.0.7.zip`、`dist\GuacWin-Full-Source-1.0.7.zip` を作る
+4. `runtime\vm\` にアプライアンスがあれば `dist\GuacWin-Guacd-Appliance-1.0.7.zip` も作る
 
 Linux では `scripts/make-dist.sh` が同じ処理を行います (makensis は NSISDIR を設定して使用)。
 
@@ -137,7 +137,7 @@ Linux では `scripts/make-dist.sh` が同じ処理を行います (makensis は
 - [ ] `python3 scripts/dev-smoke-test.py` が全項目成功
 - [ ] `guacwin vm prepare` が成功し、`runtime\vm\` に 2 ファイルができる
 - [ ] 絵文字が含まれていない (`grep -P "[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]" -r .` が空)
-- [ ] `GuacWin-Setup-1.0.6.exe` のインストールとアンインストールを実機で確認
+- [ ] `GuacWin-Setup-1.0.7.exe` のインストールとアンインストールを実機で確認
 - [ ] アンインストール後に `runtime` とインストール先のフォルダーが残らないことを確認
 - [ ] 旧バージョン (v1.0.0 / 1.0.1 / 1.0.2) からの上書きインストールを確認
 - [ ] ポータブル版を USB メモリで起動確認

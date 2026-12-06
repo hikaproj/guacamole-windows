@@ -4,7 +4,7 @@
 ; Build (payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.0.6" "-DPRODUCT_FILEVERSION=1.0.6.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.0.7" "-DPRODUCT_FILEVERSION=1.0.7.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
 ;
@@ -24,10 +24,10 @@ SetCompressor /SOLID lzma
 ; The build script passes -DPRODUCT_VERSION / -DPRODUCT_FILEVERSION. These
 ; defaults keep a plain "makensis installer\guacwin.nsi" working.
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.0.6"
+  !define PRODUCT_VERSION "1.0.7"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.0.6.0"
+  !define PRODUCT_FILEVERSION "1.0.7.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"

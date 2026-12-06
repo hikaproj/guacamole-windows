@@ -70,6 +70,29 @@ func InspectAutoStart() AutoStartState {
 	return st
 }
 
+// applyScope selects which part of Windows an apply may change.
+//
+// Switching the autostart is split in two halves because they belong to
+// different owners:
+//
+//	scopeUser    the Run key of the logged-on user and that user's Startup
+//	             folder, which a normal user may write without any prompt
+//	scopeMachine the Windows service, the machine Run key, the all-users
+//	             Startup folder and the scheduled task, which need an
+//	             administrator
+//
+// The management console applies the user half itself and runs only the machine
+// half through UAC. That keeps the logon entry inside the profile of the person
+// using the console, even when the UAC prompt is answered with another
+// administrator's credentials.
+type applyScope int
+
+const (
+	scopeUser applyScope = 1 << iota
+	scopeMachine
+	scopeAll = scopeUser | scopeMachine
+)
+
 // ApplyAutoStart switches the OS registration to one of the four modes without
 // leaving an old service, shortcut or scheduled task behind. It is safe to call
 // for every save: each branch removes the other mechanisms first.
@@ -78,125 +101,218 @@ func InspectAutoStart() AutoStartState {
 //	mode "before_logon"         service with start=auto
 //	mode "before_logon_delayed" service with start=delayed-auto
 //	mode "after_logon"          per-user startup shortcut with --autostart-delay
+//
+// Every part needs administrator rights for the service and the machine keys;
+// a normal user reaches the same result through ApplyAutoStartUserPart plus an
+// elevated helper that runs ApplyAutoStartMachinePart.
 func ApplyAutoStart(mode string, delaySeconds int, exePath, root string) (string, error) {
+	return applyAutoStart(mode, delaySeconds, exePath, root, scopeAll)
+}
+
+// ApplyAutoStartUserPart changes only what the logged-on user owns and needs no
+// administrator rights: the HKCU Run value and the per-user Startup folder.
+func ApplyAutoStartUserPart(mode string, delaySeconds int, exePath string) (string, error) {
+	return applyAutoStart(mode, delaySeconds, exePath, "", scopeUser)
+}
+
+// ApplyAutoStartMachinePart changes only what needs an administrator: the
+// service, the HKLM Run value, the all-users Startup folder and the scheduled
+// task. It is what the elevated helper process runs, so it never starts the
+// management console and cannot collide with the one the user has open.
+func ApplyAutoStartMachinePart(mode string, delaySeconds int, exePath, root string) (string, error) {
+	return applyAutoStart(mode, delaySeconds, exePath, root, scopeMachine)
+}
+
+// AutoStartNeedsElevation reports whether switching to mode has to change
+// something only an administrator can change. Choosing a service mode always
+// does; the logon mode only does while a service, a machine wide Run value, an
+// all-users shortcut or an old scheduled task is still registered and has to be
+// removed first.
+func AutoStartNeedsElevation(mode string) bool {
+	return AutoStartNeedsElevationFor(mode, InspectAutoStart())
+}
+
+// AutoStartNeedsElevationFor is AutoStartNeedsElevation for a state that was
+// already inspected, so a page that shows the state does not query Windows
+// twice.
+func AutoStartNeedsElevationFor(mode string, st AutoStartState) bool {
+	switch mode {
+	case "before_logon", "before_logon_delayed":
+		return true
+	case "none", "after_logon":
+		return st.ServiceRegistered ||
+			st.AllUsersShortcutExists ||
+			st.ScheduledTaskExists ||
+			(st.RunEntryExists && strings.EqualFold(st.RunEntryScope, "HKLM"))
+	}
+	return false
+}
+
+func applyAutoStart(mode string, delaySeconds int, exePath, root string, scope applyScope) (string, error) {
 	if delaySeconds < 0 {
 		delaySeconds = 0
 	}
 	if delaySeconds > 86400 {
 		delaySeconds = 86400
 	}
-	var log strings.Builder
-
 	switch mode {
-	case "none":
-		removeAutoStartShortcuts(&log)
-		removeRunEntries(&log)
-		removeScheduledTask(&log)
-		if _, ok := serviceInfo(); ok {
-			if !IsAdmin() {
-				fmt.Fprintln(&log, "既存のサービス GuacWin の削除には管理者権限が必要です。")
-			}
-			out, err := UninstallService()
-			log.WriteString(out)
-			if err != nil {
-				fmt.Fprintf(&log, "サービスの削除に失敗しました: %v\n", err)
-			}
-		}
-		if _, still := serviceInfo(); still {
-			return strings.TrimSpace(log.String()), errors.New("サービス GuacWin が残っています。管理者として GuacWin を起動し、もう一度保存してください")
-		}
-	case "before_logon", "before_logon_delayed":
-		removeAutoStartShortcuts(&log)
-		removeRunEntries(&log)
-		removeScheduledTask(&log)
-		if !IsAdmin() {
-			return strings.TrimSpace(log.String()), errors.New("ログオン前の自動起動には管理者権限が必要です。管理者として GuacWin を起動し、設定を保存し直してください")
-		}
-		// Keep an existing registration as it is: reinstalling would stop the
-		// service, and when this console *is* that service the stop would kill
-		// the request that is being answered.
-		if _, exists := serviceInfo(); exists {
-			fmt.Fprintln(&log, "既存のサービス GuacWin を使います")
-		} else {
-			out, err := InstallService(exePath, root)
-			log.WriteString(out)
-			if err != nil {
-				return strings.TrimSpace(log.String()), err
-			}
-		}
-		start := "auto"
-		if mode == "before_logon_delayed" {
-			start = "delayed-auto"
-		}
-		cfgOut, cfgErr := Run("sc.exe", "config", ServiceName, "start=", start)
-		log.Write(cfgOut)
-		if cfgErr != nil {
-			return strings.TrimSpace(log.String()), fmt.Errorf("サービスの開始タイミングを %s に変更できません: %w", start, cfgErr)
-		}
-	case "after_logon":
-		removeAutoStartShortcuts(&log)
-		removeRunEntries(&log)
-		removeScheduledTask(&log)
-		// Register the logon entry first: removing the service can end this
-		// very process (the console usually runs inside it), and the logon
-		// start must survive that.
-		if err := createRunEntry(exePath, delaySeconds, &log); err != nil {
-			return strings.TrimSpace(log.String()), err
-		}
-		if _, ok := serviceInfo(); ok {
-			if !IsAdmin() {
-				fmt.Fprintln(&log, "既存のサービス GuacWin の削除には管理者権限が必要です。")
-			}
-			out, err := UninstallService()
-			log.WriteString(out)
-			if err != nil {
-				fmt.Fprintf(&log, "サービスの削除に失敗しました: %v\n", err)
-			}
-		}
-		if _, still := serviceInfo(); still {
-			return strings.TrimSpace(log.String()), errors.New("サービス GuacWin が残っているため、ログオン後の自動起動と競合します。管理者として GuacWin を起動し、もう一度保存してください")
-		}
+	case "none", "after_logon", "before_logon", "before_logon_delayed":
 	default:
 		return "", fmt.Errorf("不明な自動起動モードです: %q", mode)
 	}
+	var log strings.Builder
+	userPart := scope&scopeUser != 0
+	machinePart := scope&scopeMachine != 0
+
+	// A process that runs as SYSTEM (the console inside the Windows service)
+	// has no profile of its own, so its logon entry belongs in the machine Run
+	// key. That is the only case where the user half writes HKLM.
+	runRoot := userRunRoot()
+
+	if userPart {
+		removeStartupShortcut(userStartupDir(), &log)
+		removeRunEntry("HKCU", &log)
+		if runRoot == "HKLM" {
+			removeRunEntry(runRoot, &log)
+		}
+	}
+	if machinePart {
+		removeStartupShortcut(allUsersStartupDir(), &log)
+		// Do not delete the value the user half just wrote when both halves use
+		// HKLM (the console running inside the service).
+		if !(userPart && runRoot == "HKLM") {
+			removeRunEntry("HKLM", &log)
+		}
+		removeScheduledTask(&log)
+	}
+
+	switch mode {
+	case "none":
+		if machinePart {
+			if err := removeServiceRegistration(&log); err != nil {
+				return strings.TrimSpace(log.String()), err
+			}
+		}
+	case "after_logon":
+		// Register the logon entry before the service is removed: removing the
+		// service can end this very process (the console usually runs inside
+		// it), and the logon start must survive that.
+		if userPart {
+			if err := createRunEntry(runRoot, exePath, delaySeconds, &log); err != nil {
+				return strings.TrimSpace(log.String()), err
+			}
+		}
+		if machinePart {
+			if err := removeServiceRegistration(&log); err != nil {
+				return strings.TrimSpace(log.String()), err
+			}
+		}
+	case "before_logon", "before_logon_delayed":
+		if machinePart {
+			if err := ensureServiceRegistration(mode, exePath, root, &log); err != nil {
+				return strings.TrimSpace(log.String()), err
+			}
+		}
+	}
 	return strings.TrimSpace(log.String()), nil
+}
+
+// ensureServiceRegistration installs the service when it is missing and sets
+// the start type. An existing registration is reused untouched, because
+// reinstalling would stop it, and when this console runs inside that service
+// the stop would kill the request that is being answered.
+func ensureServiceRegistration(mode, exePath, root string, log *strings.Builder) error {
+	if !IsAdmin() {
+		return fmt.Errorf("%w: ログオン前の自動起動には管理者権限が必要です", ErrElevationRequired)
+	}
+	if _, exists := serviceInfo(); exists {
+		fmt.Fprintln(log, "既存のサービス GuacWin を使います")
+	} else {
+		out, err := InstallService(exePath, root)
+		log.WriteString(out)
+		if err != nil {
+			return err
+		}
+	}
+	start := "auto"
+	if mode == "before_logon_delayed" {
+		start = "delayed-auto"
+	}
+	out, err := Run("sc.exe", "config", ServiceName, "start=", start)
+	log.Write(out)
+	if err != nil {
+		return fmt.Errorf("サービスの開始タイミングを %s に変更できません: %w", start, err)
+	}
+	return nil
+}
+
+// removeServiceRegistration deletes the service and verifies that the Service
+// Control Manager no longer knows it.
+func removeServiceRegistration(log *strings.Builder) error {
+	if _, ok := serviceInfo(); !ok {
+		return nil
+	}
+	if !IsAdmin() {
+		fmt.Fprintln(log, "既存のサービス GuacWin の削除には管理者権限が必要です。")
+	}
+	out, err := UninstallService()
+	log.WriteString(out)
+	if err != nil {
+		fmt.Fprintf(log, "サービスの削除に失敗しました: %v\n", err)
+	}
+	if _, still := serviceInfo(); still {
+		if !IsAdmin() {
+			return fmt.Errorf("%w: サービス GuacWin が残っています。管理者権限で適用し直してください", ErrElevationRequired)
+		}
+		return errors.New("サービス GuacWin が残っています。管理者として GuacWin を起動し、もう一度保存してください")
+	}
+	return nil
 }
 
 // startupShortcutPath is the per-user Startup folder, which needs no
 // administrator rights and is the natural place for "after logon".
 func startupShortcutPath() string {
+	dir := userStartupDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, startupShortcutName)
+}
+
+// userStartupDir is the Startup folder of the logged-on user.
+func userStartupDir() string {
 	appData := os.Getenv("APPDATA")
 	if appData == "" {
 		return ""
 	}
-	return filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", startupShortcutName)
+	return filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
 }
 
-// startupDirs lists the per-user and all-users Startup folders so switching
-// modes also removes a shortcut an older installer wrote for every user.
-func startupDirs() []string {
-	var dirs []string
-	if appData := os.Getenv("APPDATA"); appData != "" {
-		dirs = append(dirs, filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"))
+// allUsersStartupDir is the Startup folder every account runs, which needs an
+// administrator to change.
+func allUsersStartupDir() string {
+	programData := os.Getenv("ProgramData")
+	if programData == "" {
+		return ""
 	}
-	if programData := os.Getenv("ProgramData"); programData != "" {
-		dirs = append(dirs, filepath.Join(programData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"))
-	}
-	return dirs
+	return filepath.Join(programData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
 }
 
-func removeAutoStartShortcuts(log *strings.Builder) {
-	for _, dir := range startupDirs() {
-		for _, name := range []string{startupShortcutName, "GuacWin.cmd"} {
-			path := filepath.Join(dir, name)
-			err := os.Remove(path)
-			switch {
-			case err == nil:
-				fmt.Fprintf(log, "古いスタートアップ %s を削除しました\n", path)
-			case os.IsNotExist(err):
-			default:
-				fmt.Fprintf(log, "スタートアップ %s を削除できません: %v\n", path, err)
-			}
+// removeStartupShortcut deletes the old shortcuts from one Startup folder. An
+// empty folder name means the environment did not tell where it is.
+func removeStartupShortcut(dir string, log *strings.Builder) {
+	if dir == "" {
+		return
+	}
+	for _, name := range []string{startupShortcutName, "GuacWin.cmd"} {
+		path := filepath.Join(dir, name)
+		err := os.Remove(path)
+		switch {
+		case err == nil:
+			fmt.Fprintf(log, "古いスタートアップ %s を削除しました\n", path)
+		case os.IsNotExist(err):
+		default:
+			fmt.Fprintf(log, "スタートアップ %s を削除できません: %v\n", path, err)
 		}
 	}
 }
@@ -209,17 +325,20 @@ func removeScheduledTask(log *strings.Builder) {
 	}
 }
 
-// runKeyRoot is where an after-logon entry belongs. The Windows service runs
-// the console as SYSTEM, whose HKCU is not a person's profile; writing the
-// machine Run key there starts the tray in every user's session instead.
-func runKeyRoot() string {
-	if runningAsSystem() {
+// userRunRoot is where a logon entry written by this process belongs. The
+// Windows service runs the console as SYSTEM, whose HKCU is not a person's
+// profile; writing the machine Run key there starts the tray in every user's
+// session instead.
+func userRunRoot() string {
+	if RunningAsSystem() {
 		return "HKLM"
 	}
 	return "HKCU"
 }
 
-func runningAsSystem() bool {
+// RunningAsSystem reports whether this process is the Windows service, which
+// runs as LocalSystem (or one of the other service accounts).
+func RunningAsSystem() bool {
 	user := strings.ToLower(strings.TrimSpace(os.Getenv("USERNAME")))
 	profile := strings.ToLower(os.Getenv("USERPROFILE"))
 	return user == "system" || user == "local service" || user == "network service" ||
@@ -239,36 +358,33 @@ func queryRunEntry(root string) (string, bool) {
 }
 
 // createRunEntry registers the tray in the Run key with the after-logon delay.
-func createRunEntry(exePath string, delaySeconds int, log *strings.Builder) error {
+func createRunEntry(root, exePath string, delaySeconds int, log *strings.Builder) error {
 	target, args := trayCommand(exePath, delaySeconds)
 	command := fmt.Sprintf("\"%s\" %s", target, args)
-	root := runKeyRoot()
 	out, err := Run("reg.exe", "add", runKeyPath(root), "/v", "GuacWin", "/t", "REG_SZ", "/d", command, "/f")
 	log.Write(out)
 	if err != nil {
-		return fmt.Errorf("スタートアップ (Run) に登録できません: %w", err)
+		return fmt.Errorf("スタートアップ (Run\\%s) に登録できません: %w", root, err)
 	}
 	if _, ok := queryRunEntry(root); !ok {
-		return errors.New("スタートアップ (Run) の登録を確認できませんでした")
+		return fmt.Errorf("スタートアップ (Run\\%s) の登録を確認できませんでした", root)
 	}
 	return nil
 }
 
-// removeRunEntries deletes the Run value from both scopes. A failed HKLM delete
+// removeRunEntry deletes the GuacWin value from one hive. A failed HKLM delete
 // (no administrator rights) is logged but does not stop the other work.
-func removeRunEntries(log *strings.Builder) {
-	for _, root := range []string{"HKCU", "HKLM"} {
-		if _, ok := queryRunEntry(root); !ok {
-			continue
-		}
-		out, err := Run("reg.exe", "delete", runKeyPath(root), "/v", "GuacWin", "/f")
-		if err == nil {
-			fmt.Fprintf(log, "古いスタートアップ (Run\\%s) を削除しました\n", root)
-			continue
-		}
-		log.Write(out)
-		fmt.Fprintf(log, "スタートアップ (Run\\%s) を削除できません: %v\n", root, err)
+func removeRunEntry(root string, log *strings.Builder) {
+	if _, ok := queryRunEntry(root); !ok {
+		return
 	}
+	out, err := Run("reg.exe", "delete", runKeyPath(root), "/v", "GuacWin", "/f")
+	if err == nil {
+		fmt.Fprintf(log, "古いスタートアップ (Run\\%s) を削除しました\n", root)
+		return
+	}
+	log.WriteString(string(out))
+	fmt.Fprintf(log, "スタートアップ (Run\\%s) を削除できません: %v\n", root, err)
 }
 
 // trayCommand picks guacwin-tray.exe next to the running executable, and falls

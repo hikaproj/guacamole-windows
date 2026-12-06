@@ -242,6 +242,30 @@ def main() -> int:
              "autoStartMode": "after_logon", "autoStartDelaySeconds": "15"},
         )
 
+        # ---- applying the autostart from the management console -----------
+        # The saved mode is not what this machine runs, so the settings page
+        # must report the mismatch and offer the one-click apply button. Posting
+        # that button must answer with a notice instead of crashing, and must
+        # still check the CSRF token.
+        status, body = get(base + "/settings")
+        html = body.decode("utf-8")
+        check("設定と OS の状態の不一致が表示される", "設定との一致" in html and "不一致" in html)
+        check("管理者権限で適用のボタンがある",
+              'action="/settings/autostart/apply"' in html and "管理者権限で適用" in html,
+              "%d bytes" % len(body))
+        status, _, headers = post(base + "/settings/autostart/apply",
+                                  {"token": token, "mode": "after_logon", "delay": "15"})
+        check("管理者権限で適用は案内を返す",
+              status == 303 and ("notice=" in headers.get("Location", "") or "problem=" in headers.get("Location", "")),
+              headers.get("Location", ""))
+        status, _, headers = post(base + "/settings/autostart/apply",
+                                  {"token": "bad", "mode": "after_logon", "delay": "15"})
+        check("適用の操作もトークンが必要", status == 403, str(status))
+        status, _, headers = post(base + "/settings/autostart/apply",
+                                  {"token": token, "mode": "bogus", "delay": "15"})
+        check("不正なモードの適用は拒否される",
+              status == 303 and "problem=" in headers.get("Location", ""), headers.get("Location", ""))
+
         # Connection round trip
         status, _, _ = post(
             base + "/connections/save",
@@ -554,6 +578,37 @@ def main() -> int:
         st = json.loads(get(base + "/api/status")[1])
         check("status に全体の状態と操作中フラグがある",
               st.get("state") == "error" and st.get("busy") == "")
+
+        # ---- autostart command line ---------------------------------------
+        # The management console starts "autostart apply --scope machine"
+        # through UAC and reads the result file. Outside Windows the machine
+        # half is unavailable, but the command must still fail cleanly and
+        # leave a result the console can show.
+        result_path = os.path.join(workdir, "data", "autostart", "apply-test.json")
+        apply = subprocess.run([args.binary, "autostart", "apply", "--mode", "before_logon",
+                                "--delay", "30", "--root", workdir, "--result", result_path],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        check("autostart apply は Windows 以外で失敗する",
+              apply.returncode != 0, str(apply.returncode))
+        apply_result = json.load(open(result_path, encoding="utf-8")) if os.path.exists(result_path) else {}
+        check("autostart apply は結果ファイルを残す",
+              apply_result.get("ok") is False and apply_result.get("mode") == "before_logon"
+              and apply_result.get("scope") == "machine", str(apply_result)[:120])
+        apply = subprocess.run([args.binary, "autostart", "apply", "--mode", "sometimes"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        check("autostart apply は不正なモードを拒否する",
+              apply.returncode == 2, apply.stdout.decode("utf-8", "replace")[-80:])
+        status_run = subprocess.run([args.binary, "autostart", "status", "--json"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        status_json = {}
+        try:
+            status_json = json.loads(status_run.stdout.decode("utf-8", "replace"))
+        except Exception:
+            pass
+        check("autostart status は JSON を返す",
+              status_run.returncode == 0 and status_json.get("supported") is False
+              and status_json.get("mode") == "none"
+              and "needsElevation" in status_json, str(status_json)[:120])
 
     finally:
         proc.send_signal(signal.SIGINT)

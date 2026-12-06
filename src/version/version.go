@@ -5,7 +5,7 @@ package version
 //
 //	go build -ldflags "-X guacwin/src/version.Version=1.0.1 -X guacwin/src/version.Commit=abc1234"
 var (
-	Version = "1.0.6"
+	Version = "1.0.7"
 	Commit  = "unknown"
 	Build   = "source"
 )

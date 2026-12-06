@@ -14,6 +14,7 @@
 //	guacwin doctor    check the local environment
 //	guacwin firewall  add/remove the Windows Firewall rule
 //	guacwin service   install/uninstall/start/stop the Windows service
+//	guacwin autostart apply/status the autostart registration in Windows
 package app
 
 import (
@@ -55,6 +56,7 @@ const usage = `GuacWin - Windows ネイティブ Apache Guacamole ランナー
   guacwin doctor                環境を点検します
   guacwin firewall add|remove   Windows ファイアウォール規則を操作します
   guacwin service <command>     Windows サービスを操作します
+  guacwin autostart <command>   自動起動の OS 登録を確認・適用します
   guacwin version               バージョンを表示します
 
 共通オプション:
@@ -109,6 +111,8 @@ func Main(args []string) int {
 		return runFirewall(rest)
 	case "service":
 		return runService(rest)
+	case "autostart":
+		return runAutoStart(rest)
 	case "service-run":
 		return runServiceHost(rest)
 	default:

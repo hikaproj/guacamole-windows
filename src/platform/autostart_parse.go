@@ -1,6 +1,65 @@
 package platform
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
+
+// AutoStart modes as they are stored in guacwin.json and on the command line.
+// They match the constants of the config package; they are repeated here so the
+// platform package does not depend on the settings document.
+const (
+	AutoStartNone               = "none"
+	AutoStartBeforeLogon        = "before_logon"
+	AutoStartBeforeLogonDelayed = "before_logon_delayed"
+	AutoStartAfterLogon         = "after_logon"
+)
+
+// DetectAutoStartMode reports the mode the operating system currently implies,
+// which is what the settings page compares the saved mode against. A Run value
+// counts as after_logon: since 1.0.6 the logon start is registered there rather
+// than as a Startup shortcut.
+func DetectAutoStartMode(st AutoStartState) string {
+	if st.ServiceRegistered {
+		if st.ServiceStartMode == "delayed-auto" {
+			return AutoStartBeforeLogonDelayed
+		}
+		return AutoStartBeforeLogon
+	}
+	if st.RunEntryExists || st.StartupShortcutExists || st.AllUsersShortcutExists {
+		return AutoStartAfterLogon
+	}
+	return AutoStartNone
+}
+
+// RunEntryDelay reads the --autostart-delay value out of a Run value such as
+//
+//	"C:\Program Files\GuacWin\guacwin-tray.exe" --autostart-delay 30
+//
+// so the settings page can tell whether the saved delay is the registered one.
+func RunEntryDelay(command string) (int, bool) {
+	fields := strings.Fields(command)
+	for i, field := range fields {
+		value := ""
+		switch {
+		case strings.EqualFold(field, "--autostart-delay"):
+			if i+1 < len(fields) {
+				value = fields[i+1]
+			}
+		case strings.HasPrefix(field, "--autostart-delay="):
+			value = strings.TrimPrefix(field, "--autostart-delay=")
+		}
+		if value = strings.Trim(value, "\"');,"); value == "" {
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		return n, true
+	}
+	return 0, false
+}
 
 // parseServiceStartMode reads the START_TYPE line of "sc.exe qc <name>".
 //

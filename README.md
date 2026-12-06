@@ -51,7 +51,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 | --- | --- |
 | WSL / Docker | 不要。Hyper-V の有効化も必須ではありません (WHPX があれば使い、無ければ TCG) |
 | 公式ソフトウェア | Guacamole 1.6.0、guacd 1.6.0 (Alpine の公式パッケージ)、Tomcat 9、Temurin JRE 21、Alpine 3.25、QEMU |
-| 管理コンソール | 状態表示、起動・停止・再起動 (状態に応じてボタンが自動で切り替わる)、複数アカウントと接続 (RDP/VNC/SSH/Telnet/Kubernetes) の編集、Guacamole 設定、Monaco XML エディタ、ライブログ、GuacWin 設定、自動起動の詳細設定 |
+| 管理コンソール | 状態表示、起動・停止・再起動 (状態に応じてボタンが自動で切り替わる)、複数アカウントと接続 (RDP/VNC/SSH/Telnet/Kubernetes) の編集、Guacamole 設定、Monaco XML エディタ、ライブログ、GuacWin 設定、自動起動の詳細設定と UAC 昇格による適用 |
 | ポータブル | `data\` にすべて保存。USB メモリで持ち運べる。レジストリを書かない |
 | インストーラ | Program Files へ配置し、実行環境 (約 250 MB) をその場で取得。任意のインストール先、スタートメニュー、アンインストーラ、任意でファイアウォール規則と Windows サービス |
 | 通知領域 | `guacwin-tray.exe` (Win32 API 直叩き、追加ランタイム不要) と PowerShell 版の両方 |
@@ -72,22 +72,22 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.0.6)
+## 配布ファイル (v1.0.7)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても
 取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.0.6.exe` | NSIS インストーラ (これ 1 つでインストールできます) |
-| `GuacWin-Installer-1.0.6.zip` | インストーラと PowerShell 版インストーラの一式 |
-| `GuacWin-Portable-1.0.6.zip` | レジストリを使わないポータブル版 |
-| `GuacWin-Guacd-Appliance-1.0.6.zip` | guacd 同梱の initramfs とカーネル (オフライン用) |
-| `GuacWin-Full-Source-1.0.6.zip` | ソースコード一式 |
+| `GuacWin-Setup-1.0.7.exe` | NSIS インストーラ (これ 1 つでインストールできます) |
+| `GuacWin-Installer-1.0.7.zip` | インストーラと PowerShell 版インストーラの一式 |
+| `GuacWin-Portable-1.0.7.zip` | レジストリを使わないポータブル版 |
+| `GuacWin-Guacd-Appliance-1.0.7.zip` | guacd 同梱の initramfs とカーネル (オフライン用) |
+| `GuacWin-Full-Source-1.0.7.zip` | ソースコード一式 |
 
 ## クイックスタート (インストーラ版)
 
-1. `GuacWin-Setup-1.0.6.exe` を実行します (管理者権限)。
+1. `GuacWin-Setup-1.0.7.exe` を実行します (管理者権限)。
    `installer\Install.cmd` から PowerShell 版インストーラを使うこともできます。
    インストール先は任意のフォルダーを選べます (空白を含むパスも可)。
    既に GuacWin が入っている場合は、バージョンを比べて自動で選びます。
@@ -97,7 +97,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
    インストーラはその場で `runtime\` に Tomcat / JRE / QEMU / `guacamole.war` /
    guacd アプライアンスを取得します (約 250 MB、数分)。完了時点で追加の
    PowerShell 操作は不要です。オフラインで入れたい場合は
-   `GuacWin-Setup-1.0.6.exe /SKIP_RUNTIME` で取得を省略できます。
+   `GuacWin-Setup-1.0.7.exe /SKIP_RUNTIME` で取得を省略できます。
    ダウンロード済みの実行環境も削除して取り直したい場合は `/CLEAN_RUNTIME` を付けます。
    取得の経過と結果は `%ProgramData%\GuacWin\logs\fetch-runtime.log` に残ります。
    取得できなかった場合もエラーで止まらず、ログのパスと「実行環境の取得を再実行」
@@ -111,10 +111,10 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ## クイックスタート (ポータブル版)
 
-1. `GuacWin-Portable-1.0.6.zip` を任意のフォルダーに展開します (例: `D:\Tools\GuacWin-Portable`)。
+1. `GuacWin-Portable-1.0.7.zip` を任意のフォルダーに展開します (例: `D:\Tools\GuacWin-Portable`)。
 2. `Start-GuacWin.bat` を実行します。
 3. 初回は `scripts\fetch-runtime.ps1 -Root "<展開先>"` で実行環境を取得します
-   (すでに `GuacWin-Guacd-Appliance-1.0.6.zip` を展開した場合は `-SkipAppliance` で短縮できます)。
+   (すでに `GuacWin-Guacd-Appliance-1.0.7.zip` を展開した場合は `-SkipAppliance` で短縮できます)。
 4. 以降は `Start-GuacWin.bat` / `Stop-GuacWin.bat` だけで運用できます。
 
 レジストリもスタートメニューも変更しません。フォルダーを削除すれば元に戻ります。
@@ -128,8 +128,8 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 - スタートメニューの「GuacWin > アンインストール」
 - コマンド: `"C:\Program Files\GuacWin\installer\Uninstall-GuacWin.exe" /S`
 
-`Uninstall-GuacWin.ps1` は v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 / 1.0.5 / 1.0.6 のすべてに対応しています。
-古いバージョンが「アプリと機能」から消せない場合は、`GuacWin-Setup-1.0.6.exe` を
+`Uninstall-GuacWin.ps1` は v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 / 1.0.5 / 1.0.6 / 1.0.7 のすべてに対応しています。
+古いバージョンが「アプリと機能」から消せない場合は、`GuacWin-Setup-1.0.7.exe` を
 一度実行するか、次のコマンドで削除できます。
 
 ```powershell
@@ -152,7 +152,7 @@ QEMU と Java は、そのインストールの `runtime` から起動してい�
 | --- | --- |
 | ダッシュボード | 全体の状態、guacd / Tomcat の状態と PID、起動・停止・再起動、最新ログ |
 | 接続 | ログインユーザーとパスワード、RDP / VNC / SSH / Telnet の接続先の追加・編集・削除 |
-| 設定 | ポート番号、待ち受けアドレス (LAN 公開)、VM のメモリ・CPU・アクセラレータ、ヒープ |
+| 設定 | ポート番号、待ち受けアドレス (LAN 公開)、VM のメモリ・CPU・アクセラレータ、ヒープ、自動起動 (UAC の確認を経てその場で適用) |
 | ログ | guacd のシリアルコンソールと Tomcat の標準出力のライブ表示、絞り込み、保存 |
 | このソフトウェア | バージョン、構成コンポーネント、セキュリティの前提 |
 
@@ -171,6 +171,8 @@ guacwin vm prepare [--force] guacd アプライアンスの取得・作成
 guacwin doctor               環境の点検
 guacwin firewall add|remove  Windows ファイアウォール規則の操作 (管理者)
 guacwin service install|uninstall|start|stop|status
+guacwin autostart status     自動起動の OS 側の状態を表示
+guacwin autostart apply      自動起動の OS 登録を適用 (管理者権限)
 guacwin version              バージョン表示
 ```
 
@@ -296,6 +298,7 @@ Windows 側の同じ場所に展開すれば起動時のダウンロードが無
 | `Could not set up host forwarding rule` | 前回の QEMU や java がポートを塞いでいます。v1.0.5 は起動前に自動で停止し、ポートの持ち主をログに出します |
 | `MIME タイプが "text/css" ではなく "application/octet-stream"` | Tomcat の `conf\web.xml` に MIME マッピングがありません。v1.0.6 は起動時に `text/css` などを自動で追加します |
 | ログイン後に画面が止まる (`DOMException: String contains an invalid character`) | 接続名に日本語が入っています。v1.0.6 は「接続」画面でアカウントごとに警告し、半角名へ 1 クリックで修正できます |
+| ログオン前の自動起動にできない | 設定の「設定を保存」で UAC の確認が出ます。「はい」を押すと適用されます。キャンセルした場合は「設定との一致」が「不一致」になるので、「管理者権限で適用」からやり直せます (v1.0.7) |
 | 画面が真っ白 | ブラウザの開発者ツールで WebSocket を確認。プロキシが WebSocket を遮断していないか |
 | RDP で証明書エラー | 接続の追加パラメータに `ignore-cert=true` |
 | 他の PC から使えない | 設定で待ち受けを `0.0.0.0` にし、ファイアウォール規則を追加 |
