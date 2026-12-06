@@ -144,7 +144,7 @@ v1.0.3 で修正済みです。古いバージョンで「アプリと機能」�
 
 ```powershell
 # 1. 新しいインストーラを一度実行してから、アプリと機能から削除する
-GuacWin-Setup-1.0.3.exe
+GuacWin-Setup-1.0.4.exe
 
 # 2. 同梱の PowerShell 版アンインストーラ (v1.0.0 以降のすべてに対応)
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force
@@ -153,6 +153,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\in
 設定と実行環境も消す場合は `-RemoveData` を付けます。
 `runtime` や `installer` が使用中で消せない場合は、QEMU と java を停止してから
 再実行してください (`installer\Stop-GuacWinProcesses.ps1`)。
+
+## 実行環境が自動で取得されない / インストールが途中で止まる
+
+v1.0.4 で、インストーラは 64 ビットの PowerShell
+(`%WINDIR%\Sysnative\WindowsPowerShell\v1.0\powershell.exe`) を使って
+`fetch-runtime.ps1` を自動で実行するようになりました。それでも取得できない場合は、
+次のログを確認してください。
+
+```
+%ProgramData%\GuacWin\logs\fetch-runtime.log
+```
+
+インストーラの最後の画面に「実行環境の取得を再実行」ボタンと「ログを開く」ボタンが
+出ます。ネットワークに接続してから再実行してください。手動で実行する場合:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\scripts\fetch-runtime.ps1" -Root "C:\Program Files\GuacWin"
+```
+
+プロキシが必要な環境では、先に `netsh winhttp set proxy` を設定します。
+既に Tomcat / JRE / QEMU が入っている場合はそのまま使われ、足りないファイルだけを
+取得します。ダウンロードは 3 回まで自動で再試行します。
 
 ## それでも解決しない場合
 

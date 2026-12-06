@@ -127,19 +127,23 @@ func runService(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	cfg, err := loadConfig(o)
-	if err != nil {
-		fatal(err)
-		return 1
-	}
 	if !platform.ServiceSupported() {
 		fmt.Fprintln(os.Stderr, "Windows サービスの登録は Windows でのみ対応しています。")
 		return 1
 	}
+	// The service sub commands never need the configuration: install only needs
+	// the installation folder, and uninstall must keep working after the data
+	// folder was deleted. Loading (and saving) the configuration here would also
+	// recreate %ProgramData%\GuacWin during an uninstall.
 	switch sub {
 	case "install":
 		if !platform.IsAdmin() {
 			fmt.Fprintln(os.Stderr, "サービスの登録には管理者権限が必要です。PowerShell を管理者として実行してください。")
+			return 1
+		}
+		cfg, err := loadConfig(o)
+		if err != nil {
+			fatal(err)
 			return 1
 		}
 		exe, err := os.Executable()

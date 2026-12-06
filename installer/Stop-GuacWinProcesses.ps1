@@ -179,9 +179,17 @@ foreach ($name in $names) {
     $processName = [System.IO.Path]::GetFileNameWithoutExtension($name)
     $list = @(Get-Process -Name $processName -ErrorAction SilentlyContinue)
     if ($list.Count -gt 0) {
-        & taskkill.exe /IM $name /F 2>&1 | Out-Null
+        & taskkill.exe /IM $name /F | Out-Null
     }
 }
+
+# QEMU and the JVM can take a moment to release their files; stop anything
+# that is still there and give Windows time to close the handles.
+if ($Root -ne "") {
+    Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix (Join-Path $Root "runtime\qemu") -Label "qemu-system-x86_64.exe"
+    Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $Root "runtime\jre") -Label "java.exe"
+}
+Start-Sleep -Milliseconds 500
 
 Write-Line "[OK] 停止処理が完了しました。"
 exit 0

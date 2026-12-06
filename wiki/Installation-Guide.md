@@ -9,9 +9,9 @@
 
 WSL、Docker、Hyper-V の機能追加は不要です。
 
-## 方法 1: NSIS インストーラ (GuacWin-Setup-1.0.3.exe)
+## 方法 1: NSIS インストーラ (GuacWin-Setup-1.0.4.exe)
 
-1. `GuacWin-Setup-1.0.3.exe` を実行します。
+1. `GuacWin-Setup-1.0.4.exe` を実行します。
    SmartScreen の警告が出た場合は「詳細情報」から「実行」を選びます
    (署名がないため。ビルド元が不明な場合は実行しないでください)。
 2. コンポーネントを選びます。
@@ -31,14 +31,27 @@ WSL、Docker、Hyper-V の機能追加は不要です。
 
 配置先は `C:\Program Files\GuacWin`、データは `C:\ProgramData\GuacWin` です。
 インストール先は任意のフォルダーを選べます (空白を含むパスも可)。
-既に GuacWin が入っている場合は、そのフォルダーへ上書きします。上書きの前に
-サービス・コンソール・トレイ・QEMU・JRE を停止するため、ファイルが使用中に
-なることはありません (「既にインストールされています」というダイアログも出ません)。
+既に GuacWin が入っている場合は、インストール済みのバージョンと比べて自動で選びます。
+
+| 状態 | 動作 |
+| --- | --- |
+| 未インストール | 新規インストール |
+| 既存が今回より古い | サービス・コンソール・トレイ・QEMU・JRE を停止して上書きアップデート |
+| 既存が今回と同じか新しい | アンインストールしてからインストール |
+
+どちらの場合も「既にインストールされています」というダイアログは出ません。
+既存の検出は 64 ビット / 32 ビットのレジストリ、`App Paths`、`Program Files` と
+`Program Files (x86)`、`VERSION` ファイルから行います。アンインストールは新しい
+インストーラ自身が行うため、古い `Uninstall-GuacWin.exe` が壊れていても削除できます。
+`%ProgramData%\GuacWin` の設定と `runtime` は残り、実行環境は足りない分だけ補います。
 
 インストーラは完了前に `runtime\` へ実行環境 (約 250 MB) を自動で取得します。
-オフラインで入れたい場合は `GuacWin-Setup-1.0.3.exe /SKIP_RUNTIME` で省略できます。
-取得に失敗してもインストーラはエラーで止まらず、インストールを完了して
-あとから実行するコマンドを画面に表示します。
+オフラインで入れたい場合は `GuacWin-Setup-1.0.4.exe /SKIP_RUNTIME` で省略できます。
+`/CLEAN_RUNTIME` を付けると、ダウンロード済みの `runtime` も削除して取り直します。
+取得の経過は `%ProgramData%\GuacWin\logs\fetch-runtime.log` に残ります。
+取得に失敗してもインストーラはエラーで止まらず、インストールを完了して、
+ログのパスと「実行環境の取得を再実行」ボタン、実行するコマンドを画面に表示します。
+自動で最後まで終わった場合はこの画面は出ません。
 
 ## 方法 2: PowerShell インストーラ
 
@@ -147,7 +160,7 @@ guacwin service status
   "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.exe" /S
   ```
 
-`.ps1` 版 (v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 のすべてに対応) を使う場合:
+`.ps1` 版 (v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 / 1.0.4 のすべてに対応) を使う場合:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force
@@ -169,7 +182,7 @@ NSIS 版は `/S` (サイレント) と `/S /REMOVE_DATA` (設定も削除) に�
 `runtime` を含むすべてのファイル、ショートカット (全ユーザーと現在のユーザー)、
 レジストリ (64 ビットと WOW6432Node) を削除します。
 
-古いバージョンが「アプリと機能」から消せない場合は、`GuacWin-Setup-1.0.3.exe` を
+古いバージョンが「アプリと機能」から消せない場合は、`GuacWin-Setup-1.0.4.exe` を
 一度実行してから上の操作を行ってください。
 
 ## うまくいかないとき

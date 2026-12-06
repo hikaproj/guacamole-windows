@@ -4,9 +4,14 @@
 ; Build (payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.0.3" "-DPRODUCT_FILEVERSION=1.0.3.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.0.4" "-DPRODUCT_FILEVERSION=1.0.4.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
+;
+; Install behaviour on a machine that already has GuacWin:
+;   older version  -> stop the old copy, overwrite it in place (upgrade)
+;   same or newer  -> stop it, remove it (uninstall), then install again
+; %ProgramData%\GuacWin (settings, user-mapping.xml, runtime state) is kept.
 ; ---------------------------------------------------------------------------
 
 Unicode true
@@ -19,10 +24,10 @@ SetCompressor /SOLID lzma
 ; The build script passes -DPRODUCT_VERSION / -DPRODUCT_FILEVERSION. These
 ; defaults keep a plain "makensis installer\guacwin.nsi" working.
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.0.3"
+  !define PRODUCT_VERSION "1.0.4"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.0.3.0"
+  !define PRODUCT_FILEVERSION "1.0.4.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
@@ -45,6 +50,8 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "WordFunc.nsh"
+!include "x64.nsh"
 !include "nsDialogs.nsh"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
@@ -56,10 +63,18 @@ BrandingText "${PRODUCT_NAME} - Windows native Apache Guacamole runner"
 RequestExecutionLevel admin
 
 Var SkipRuntime
+Var CleanRuntime
 Var RuntimeFailed
 Var OldRoot
+Var PrevVersion
+Var PrevMode
 Var RemoveData
 Var NoteLabel
+Var NoteStatus
+Var NoteRunButton
+Var NoteLogButton
+Var PowerShellExe
+Var DataDir
 
 VIProductVersion "${PRODUCT_FILEVERSION}"
 VIAddVersionKey /LANG=0 "ProductName"     "${PRODUCT_NAME}"
@@ -86,6 +101,35 @@ Page custom RuntimeNoteShow RuntimeNoteLeave
 ; ---------------------------------------------------------------------------
 ; Helpers
 ; ---------------------------------------------------------------------------
+
+; ---------------------------------------------------------------------------
+; PowerShell path
+;
+; The installer is a 32-bit process. Calling $SYSDIR\WindowsPowerShell started
+; the 32-bit PowerShell under WOW64, which sees C:\Program Files (x86) and the
+; redirected registry. The runtime download then worked with the wrong paths,
+; which is why the automatic run looked broken. On 64-bit Windows the 64-bit
+; PowerShell is reached through Sysnative.
+; ---------------------------------------------------------------------------
+!macro ResolvePowerShellBody
+  StrCpy $PowerShellExe "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${RunningX64}
+  ${AndIf} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    StrCpy $PowerShellExe "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+  ${IfNot} ${FileExists} "$PowerShellExe"
+    StrCpy $PowerShellExe "powershell.exe"
+  ${EndIf}
+!macroend
+
+Function ResolvePowerShell
+  !insertmacro ResolvePowerShellBody
+  DetailPrint "PowerShell: $PowerShellExe"
+FunctionEnd
+
+Function un.ResolvePowerShell
+  !insertmacro ResolvePowerShellBody
+FunctionEnd
 
 ; Write the Add/Remove Programs entry in both registry views so that every
 ; version of the entry (including the WOW6432Node copy older releases made)
@@ -115,6 +159,156 @@ Function WriteUninstallRegistry
   WriteRegDWORD HKLM "${PRODUCT_UNINST_KEY}" "NoRepair" 1
 FunctionEnd
 
+; Strip the trailing CR/LF of a VERSION file read with FileRead.
+; Input and output: $R0
+Function TrimVersion
+  trim_loop:
+    StrCpy $R1 $R0 1 -1
+    ${If} $R1 == "$\r"
+    ${OrIf} $R1 == "$\n"
+    ${OrIf} $R1 == " "
+      StrCpy $R0 $R0 -1
+      Goto trim_loop
+    ${EndIf}
+FunctionEnd
+
+; Does $R0 look like a GuacWin folder? Result in $R1 (1/0).
+; A folder only becomes a delete target when one of the markers is inside it.
+Function TestGuacWinRoot
+  StrCpy $R1 "0"
+  ${If} $R0 == ""
+    Return
+  ${EndIf}
+  ${If} ${FileExists} "$R0\guacwin.exe"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\guacwin-tray.exe"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\.installed"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\installer\Uninstall-GuacWin.ps1"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\scripts\fetch-runtime.ps1"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\runtime\*.*"
+    StrCpy $R1 "1"
+  ${EndIf}
+FunctionEnd
+
+; Find an existing installation and decide what to do with it.
+; Sets $OldRoot, $PrevVersion, $PrevMode (none / upgrade / reinstall).
+Function GetPreviousInstall
+  StrCpy $OldRoot ""
+  StrCpy $PrevVersion ""
+  StrCpy $PrevMode "none"
+
+  SetRegView 64
+  ReadRegStr $0 HKLM "${PRODUCT_UNINST_KEY}" "InstallLocation"
+  ReadRegStr $1 HKLM "${PRODUCT_UNINST_KEY}" "DisplayVersion"
+  ${If} $0 != ""
+    StrCpy $OldRoot "$0"
+    StrCpy $PrevVersion "$1"
+  ${EndIf}
+  ${If} $OldRoot == ""
+    SetRegView 32
+    ReadRegStr $0 HKLM "${PRODUCT_UNINST_KEY}" "InstallLocation"
+    ReadRegStr $1 HKLM "${PRODUCT_UNINST_KEY}" "DisplayVersion"
+    ${If} $0 != ""
+      StrCpy $OldRoot "$0"
+      StrCpy $PrevVersion "$1"
+    ${EndIf}
+  ${EndIf}
+  SetRegView 64
+
+  ${If} $OldRoot == ""
+    ReadRegStr $0 HKCU "${PRODUCT_UNINST_KEY}" "InstallLocation"
+    ReadRegStr $1 HKCU "${PRODUCT_UNINST_KEY}" "DisplayVersion"
+    ${If} $0 != ""
+      StrCpy $OldRoot "$0"
+      StrCpy $PrevVersion "$1"
+    ${EndIf}
+  ${EndIf}
+
+  ; Older versions pointed the App Paths entry at the executable; the folder is
+  ; still usable when the uninstall key was removed by a failed uninstall.
+  ${If} $OldRoot == ""
+    ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" ""
+    ${If} $0 == ""
+      SetRegView 32
+      ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" ""
+      SetRegView 64
+    ${EndIf}
+    ${If} $0 == ""
+      ReadRegStr $0 HKCU "${PRODUCT_DIR_REGKEY}" ""
+    ${EndIf}
+    ${If} $0 != ""
+      ${GetParent} "$0" $0
+      StrCpy $OldRoot "$0"
+    ${EndIf}
+  ${EndIf}
+
+  ; No registry entry at all: look at the default folders.
+  ${If} $OldRoot == ""
+    ${If} ${FileExists} "$PROGRAMFILES64\GuacWin\guacwin.exe"
+      StrCpy $OldRoot "$PROGRAMFILES64\GuacWin"
+    ${ElseIf} ${FileExists} "$PROGRAMFILES32\GuacWin\guacwin.exe"
+      StrCpy $OldRoot "$PROGRAMFILES32\GuacWin"
+    ${EndIf}
+  ${EndIf}
+
+  ; Never treat a drive root (or Windows itself) as an installation folder,
+  ; even if the registry entry is damaged.
+  ${If} $OldRoot != ""
+    StrLen $0 "$OldRoot"
+    ${If} $0 < 4
+      StrCpy $OldRoot ""
+    ${EndIf}
+  ${EndIf}
+  ${If} $OldRoot == "$WINDIR"
+    StrCpy $OldRoot ""
+  ${EndIf}
+
+  ; Only accept the folder when it still contains GuacWin files.
+  ${If} $OldRoot != ""
+    StrCpy $R0 "$OldRoot"
+    Call TestGuacWinRoot
+    ${If} $R1 != "1"
+      StrCpy $OldRoot ""
+    ${EndIf}
+  ${EndIf}
+
+  ; The version from the VERSION file is the fallback for entries without
+  ; DisplayVersion (and for a manually copied installation folder).
+  ${If} $OldRoot != ""
+  ${AndIf} $PrevVersion == ""
+  ${AndIf} ${FileExists} "$OldRoot\VERSION"
+    FileOpen $9 "$OldRoot\VERSION" r
+    FileRead $9 $0
+    FileClose $9
+    StrCpy $R0 "$0"
+    Call TrimVersion
+    StrCpy $PrevVersion "$R0"
+  ${EndIf}
+
+  ${If} $OldRoot != ""
+    ; A /D=... override (or a path chosen on the command line) stays in
+    ; effect: only the untouched default folder is redirected to the folder of
+    ; the existing installation.
+    ${If} $INSTDIR == "$PROGRAMFILES64\GuacWin"
+      StrCpy $INSTDIR "$OldRoot"
+    ${EndIf}
+    ${If} $PrevVersion == ""
+      StrCpy $PrevMode "upgrade"
+    ${Else}
+      ${VersionCompare} "$PrevVersion" "${PRODUCT_VERSION}" $0
+      ${If} $0 == "2"
+        StrCpy $PrevMode "upgrade"
+      ${Else}
+        StrCpy $PrevMode "reinstall"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 ; Stop the console, the tray, the service, QEMU and the JRE of an earlier
 ; installation so their files can be replaced or deleted.
 Function StopExistingInstall
@@ -123,12 +317,105 @@ Function StopExistingInstall
   File "/oname=$PLUGINSDIR\Stop-GuacWinProcesses.ps1" "..\dist\payload\installer\Stop-GuacWinProcesses.ps1"
   ${If} $OldRoot != ""
   ${AndIf} $OldRoot != $INSTDIR
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$OldRoot"'
+    nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$OldRoot"'
     Pop $0
   ${EndIf}
-  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$INSTDIR"'
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$INSTDIR"'
   Pop $0
   Sleep 600
+FunctionEnd
+
+; Uninstall the copy that is already there (used when the installed version is
+; the same or newer than this package). The app files, shortcuts, firewall rule,
+; service and registry entries go; runtime\ and %ProgramData%\GuacWin stay so
+; the settings survive and fetch-runtime.ps1 can repair the runtime without
+; downloading everything again. Root comes in $R0.
+Function CleanupPreviousInstall
+  StrCpy $R0 "$INSTDIR"
+  ${If} $OldRoot != ""
+    StrCpy $R0 "$OldRoot"
+  ${EndIf}
+  Call TestGuacWinRoot
+  ${If} $R1 != "1"
+    DetailPrint "既存の GuacWin フォルダーではないため、削除せずに上書きします: $R0"
+    Return
+  ${EndIf}
+
+  DetailPrint "既存の GuacWin をアンインストールしています: $R0"
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\Stop-GuacWinProcesses.ps1" "..\dist\payload\installer\Stop-GuacWinProcesses.ps1"
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$R0" -RemoveService'
+  Pop $0
+  nsExec::Exec 'taskkill /IM guacwin.exe /F'
+  Pop $0
+  nsExec::Exec 'taskkill /IM guacwin-tray.exe /F'
+  Pop $0
+  nsExec::Exec 'sc stop GuacWin'
+  Pop $0
+  nsExec::Exec 'sc delete GuacWin'
+  Pop $0
+  Sleep 1200
+
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="GuacWin (Guacamole HTTP)"'
+  Pop $0
+
+  SetShellVarContext all
+  Delete "$SMPROGRAMS\GuacWin\*.lnk"
+  RMDir "$SMPROGRAMS\GuacWin"
+  Delete "$DESKTOP\GuacWin.lnk"
+  Delete "$SMSTARTUP\GuacWin.lnk"
+  SetShellVarContext current
+  Delete "$SMPROGRAMS\GuacWin\*.lnk"
+  RMDir "$SMPROGRAMS\GuacWin"
+  Delete "$DESKTOP\GuacWin.lnk"
+  Delete "$SMSTARTUP\GuacWin.lnk"
+
+  SetRegView 64
+  DeleteRegKey HKLM "${PRODUCT_UNINST_KEY}"
+  DeleteRegKey HKLM "${PRODUCT_DIR_REGKEY}"
+  SetRegView 32
+  DeleteRegKey HKLM "${PRODUCT_UNINST_KEY}"
+  DeleteRegKey HKLM "${PRODUCT_DIR_REGKEY}"
+  SetRegView 64
+  DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
+  DeleteRegKey HKCU "${PRODUCT_DIR_REGKEY}"
+
+  ; runtime\ (and its download cache) is kept on purpose.
+  DetailPrint "以前のファイルを削除しています: $R0"
+  RMDir /r "$R0\assets"
+  RMDir /r "$R0\scripts"
+  RMDir /r "$R0\vm"
+  RMDir /r "$R0\wiki"
+  RMDir /r "$R0\config"
+  RMDir /r "$R0\data"
+  RMDir /r "$R0\logs"
+  Delete "$R0\guacwin.exe"
+  Delete "$R0\guacwin-tray.exe"
+  Delete "$R0\README.md"
+  Delete "$R0\LICENSE"
+  Delete "$R0\VERSION"
+  Delete "$R0\CHANGELOG.md"
+  Delete "$R0\THIRD-PARTY-NOTICES.md"
+  Delete "$R0\.installed"
+  Delete "$R0\installer\Uninstall-GuacWin.exe"
+  Delete "$R0\installer\Uninstall-GuacWin.ps1"
+  Delete "$R0\installer\Install-GuacWin.ps1"
+  Delete "$R0\installer\Install.cmd"
+  Delete "$R0\installer\Stop-GuacWinProcesses.ps1"
+  RMDir "$R0\installer"
+
+  ; A running QEMU or JVM can hold a file for a moment after it was asked to
+  ; quit; retry once.
+  ${If} ${FileExists} "$R0\guacwin.exe"
+    Sleep 1500
+    Delete "$R0\guacwin.exe"
+  ${EndIf}
+  ${If} ${FileExists} "$R0\installer\*.*"
+    Sleep 1000
+    RMDir /r "$R0\installer"
+  ${EndIf}
+  DetailPrint "既存のインストールを整理しました (runtime と設定は残しています)"
 FunctionEnd
 
 ; ---------------------------------------------------------------------------
@@ -137,8 +424,20 @@ FunctionEnd
 Section "GuacWin 本体 (必須)" SEC_MAIN
   SectionIn RO
 
-  ; An upgrade has to stop the old copy before its files are overwritten.
-  Call StopExistingInstall
+  ; An upgrade stops the old copy; a same-or-newer installation is removed
+  ; first. Both paths are silent and never show an error dialog.
+  ${If} $PrevMode == "reinstall"
+    Call CleanupPreviousInstall
+  ${Else}
+    Call StopExistingInstall
+  ${EndIf}
+
+  ; /CLEAN_RUNTIME throws away the downloaded runtime as well and fetches it
+  ; again; the default keeps it so a reinstall does not download 250 MB.
+  ${If} $CleanRuntime == "1"
+    DetailPrint "runtime を削除して取得し直します"
+    RMDir /r "$INSTDIR\runtime"
+  ${EndIf}
 
   SetOutPath "$INSTDIR"
   SetOverwrite on
@@ -208,14 +507,14 @@ Section "実行環境を取得 (Tomcat / JRE / QEMU / guacd)" SEC_RUNTIME
 
   DetailPrint "実行環境をダウンロードしています (約 250 MB、数分かかります)"
   DetailPrint "Tomcat / JRE / QEMU / guacd アプライアンスを取得します"
-  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\fetch-runtime.ps1" -Root "$INSTDIR"'
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\fetch-runtime.ps1" -Root "$INSTDIR"'
   Pop $0
   ${If} $0 != 0
     ; Never stop the installation with an error dialog: the finish flow shows a
-    ; normal page with the exact command to run later.
+    ; normal page with the log path and a retry button.
     StrCpy $RuntimeFailed "1"
     DetailPrint "実行環境の取得が完了しませんでした (終了コード $0)。"
-    DetailPrint "セットアップの最後に、あとから取得する手順を表示します。"
+    DetailPrint "ログ: $DataDir\GuacWin\logs\fetch-runtime.log"
   ${Else}
     DetailPrint "実行環境の取得が完了しました。"
   ${EndIf}
@@ -259,6 +558,8 @@ SectionEnd
 
 Section "Windows サービスとして登録" SEC_SERVICE
   DetailPrint "Windows サービス GuacWin を登録しています"
+  ; guacwin.exe service install stops and removes an existing registration
+  ; first, so this also works when the service is already there or running.
   nsExec::Exec '"$INSTDIR\guacwin.exe" service install'
   Pop $0
   ${If} $0 != 0
@@ -272,6 +573,8 @@ Section "ログオン時に自動起動" SEC_STARTUP
 SectionEnd
 
 Section "Uninstall"
+  Call un.ResolvePowerShell
+
   ; -------------------------------------------------------------------------
   ; 1. Stop everything that can lock a file
   ; -------------------------------------------------------------------------
@@ -279,7 +582,7 @@ Section "Uninstall"
   SetOutPath "$PLUGINSDIR"
   File "/oname=$PLUGINSDIR\Stop-GuacWinProcesses.ps1" "..\dist\payload\installer\Stop-GuacWinProcesses.ps1"
   DetailPrint "GuacWin のサービスとプロセスを停止しています"
-  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$INSTDIR" -RemoveService'
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$INSTDIR" -RemoveService'
   Pop $0
 
   ; Belt and braces: these are silent and never show an error dialog.
@@ -323,9 +626,8 @@ Section "Uninstall"
   DeleteRegKey HKLM "${PRODUCT_UNINST_KEY}"
   DeleteRegKey HKLM "${PRODUCT_DIR_REGKEY}"
   SetRegView 64
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\guacwin.exe"
-  DeleteRegKey HKLM "Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin"
+  DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
+  DeleteRegKey HKCU "${PRODUCT_DIR_REGKEY}"
 
   ; -------------------------------------------------------------------------
   ; 5. Files
@@ -349,6 +651,7 @@ Section "Uninstall"
   Delete "$INSTDIR\.installed"
   Delete "$INSTDIR\installer\Uninstall-GuacWin.ps1"
   Delete "$INSTDIR\installer\Install-GuacWin.ps1"
+  Delete "$INSTDIR\installer\Install.cmd"
   Delete "$INSTDIR\installer\Stop-GuacWinProcesses.ps1"
   Delete "$INSTDIR\installer\Uninstall-GuacWin.exe"
   RMDir "$INSTDIR\installer"
@@ -398,7 +701,7 @@ SectionEnd
 ; Section descriptions
 ; ---------------------------------------------------------------------------
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "GuacWin の実行ファイル、アイコン、ドキュメントを Program Files に配置します。既存のバージョンがある場合は、そのフォルダーへ上書きします。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "GuacWin の実行ファイル、アイコン、ドキュメントを Program Files に配置します。既存のバージョンがある場合は、そのバージョンを比べて上書き、またはアンインストールしてから入れ直します。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_RUNTIME} "Tomcat、JRE、QEMU、guacamole.war、guacd アプライアンスをインストール先の runtime フォルダーへ取得します。約 250 MB をダウンロードします。オフラインでインストールする場合は /SKIP_RUNTIME を付けて実行してください。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "すべてのユーザーのスタートメニューに GuacWin のショートカットを作成します。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "すべてのユーザーのデスクトップに GuacWin のショートカットを作成します。"
@@ -408,7 +711,7 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---------------------------------------------------------------------------
-; Runtime note page (only shown when the download did not finish)
+; Runtime note page (only shown when the automatic download did not finish)
 ; ---------------------------------------------------------------------------
 Function RuntimeNoteShow
   ${If} ${Silent}
@@ -426,14 +729,25 @@ Function RuntimeNoteShow
     Abort
   ${EndIf}
 
-  ${NSD_CreateLabel} 0 0 100% 46u "実行環境 (Tomcat / JRE / QEMU / guacd) のダウンロードが完了しませんでした。$\r$\nGuacWin 自体はインストール済みです。ネットワークに接続した状態で、次のコマンドを管理者として 1 回実行すると取得できます。"
+  ${NSD_CreateLabel} 0 0 100% 34u "実行環境 (Tomcat / JRE / QEMU / guacd) のダウンロードが完了しませんでした。GuacWin 自体はインストール済みです。インターネットに接続した状態で「実行環境の取得を再実行」を押すか、下のコマンドを管理者として実行してください。"
   Pop $NoteLabel
 
-  ${NSD_CreateText} 0 50u 100% 14u "powershell -ExecutionPolicy Bypass -File $\"$INSTDIR\scripts\fetch-runtime.ps1$\" -Root $\"$INSTDIR$\""
+  ${NSD_CreateText} 0 38u 100% 12u "powershell -ExecutionPolicy Bypass -File $\"$INSTDIR\scripts\fetch-runtime.ps1$\" -Root $\"$INSTDIR$\""
   Pop $NoteLabel
 
-  ${NSD_CreateLabel} 0 68u 100% 30u "スタートメニューの「GuacWin 管理コンソール」からも状態を確認できます。プロキシが必要な環境では、先に netsh winhttp set proxy を設定してください。"
+  ${NSD_CreateLabel} 0 54u 100% 10u "ログ: $DataDir\GuacWin\logs\fetch-runtime.log"
   Pop $NoteLabel
+
+  ${NSD_CreateButton} 0 68u 62u 14u "実行環境の取得を再実行"
+  Pop $NoteRunButton
+  ${NSD_OnClick} $NoteRunButton RuntimeNoteRetry
+
+  ${NSD_CreateButton} 66u 68u 40u 14u "ログを開く"
+  Pop $NoteLogButton
+  ${NSD_OnClick} $NoteLogButton RuntimeNoteOpenLog
+
+  ${NSD_CreateLabel} 0 88u 100% 24u ""
+  Pop $NoteStatus
 
   nsDialogs::Show
 FunctionEnd
@@ -441,15 +755,45 @@ FunctionEnd
 Function RuntimeNoteLeave
 FunctionEnd
 
+Function RuntimeNoteRetry
+  EnableWindow $NoteRunButton 0
+  GetDlgItem $9 $HWNDPARENT 1
+  EnableWindow $9 0
+  ${NSD_SetText} $NoteStatus "実行環境を取得しています。数分かかることがあります..."
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\fetch-runtime.ps1" -Root "$INSTDIR"'
+  Pop $0
+  ${If} $0 == 0
+    ${NSD_SetText} $NoteStatus "完了しました。「次へ」でインストールを終了できます。"
+  ${Else}
+    ${NSD_SetText} $NoteStatus "まだ完了しませんでした (終了コード $0)。$DataDir\GuacWin\logs\fetch-runtime.log を確認してください。"
+  ${EndIf}
+  EnableWindow $NoteRunButton 1
+  EnableWindow $9 1
+FunctionEnd
+
+Function RuntimeNoteOpenLog
+  ${If} ${FileExists} "$DataDir\GuacWin\logs\fetch-runtime.log"
+    ExecShell "open" "notepad.exe" "$DataDir\GuacWin\logs\fetch-runtime.log"
+  ${Else}
+    MessageBox MB_OK|MB_ICONINFORMATION "ログはまだありません。実行環境の取得を実行すると作成されます。"
+  ${EndIf}
+FunctionEnd
+
 ; ---------------------------------------------------------------------------
 ; .onInit
 ; ---------------------------------------------------------------------------
 Function .onInit
-  SetRegView 64
+  Call ResolvePowerShell
+
+  ; %ProgramData%\GuacWin: $APPDATA with the all-users shell context.
+  SetShellVarContext all
+  StrCpy $DataDir "$APPDATA"
+  SetShellVarContext current
 
   ; /SKIP_RUNTIME keeps an offline or minimal install short: the runtime can be
   ; fetched later with scripts\fetch-runtime.ps1.
   StrCpy $SkipRuntime "0"
+  StrCpy $CleanRuntime "0"
   StrCpy $RuntimeFailed "0"
   ${GetParameters} $R0
   ClearErrors
@@ -457,21 +801,13 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $SkipRuntime "1"
   ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/CLEAN_RUNTIME" $R1
+  ${IfNot} ${Errors}
+    StrCpy $CleanRuntime "1"
+  ${EndIf}
 
   ; Install over the folder of an existing version instead of refusing or
   ; creating a second copy. No dialog: an upgrade is a normal operation.
-  SetRegView 64
-  StrCpy $OldRoot ""
-  ReadRegStr $0 HKLM "${PRODUCT_UNINST_KEY}" "InstallLocation"
-  ${If} $0 == ""
-    SetRegView 32
-    ReadRegStr $0 HKLM "${PRODUCT_UNINST_KEY}" "InstallLocation"
-    SetRegView 64
-  ${EndIf}
-  ${If} $0 != ""
-    StrCpy $OldRoot "$0"
-    ${If} ${FileExists} "$0\guacwin.exe"
-      StrCpy $INSTDIR "$0"
-    ${EndIf}
-  ${EndIf}
+  Call GetPreviousInstall
 FunctionEnd

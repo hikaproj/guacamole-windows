@@ -8,8 +8,10 @@
     アンインストール情報 (アプリと機能)、任意で Windows ファイアウォール規則と
     Windows サービスを登録します。
 
-    既に GuacWin が入っている場合は、先にサービスとプロセスを停止してから
-    ファイルを上書きします。アンインストールは Uninstall-GuacWin.ps1 で行います。
+    既に GuacWin が入っている場合は、バージョンを比べて次のように動きます。
+    - 既存のバージョンが古い: サービスとプロセスを停止して上書きします。
+    - 既存のバージョンが同じか新しい: 一度アンインストールしてから入れ直します
+      (設定と実行環境は %ProgramData%\GuacWin に残します)。
 
     管理者として実行してください。
 
@@ -74,6 +76,218 @@ function Write-WarnLine {
     Write-Host "[!] $Message" -ForegroundColor Yellow
 }
 
+function Get-RegString {
+    param([string]$Hive, [string]$View, [string]$SubKey, [string]$Name)
+    try {
+        $hiveValue = [Microsoft.Win32.RegistryHive]::LocalMachine
+        if ($Hive -eq "HKCU") { $hiveValue = [Microsoft.Win32.RegistryHive]::CurrentUser }
+        $viewValue = [Microsoft.Win32.RegistryView]::Registry64
+        if ($View -eq "32") { $viewValue = [Microsoft.Win32.RegistryView]::Registry32 }
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hiveValue, $viewValue)
+        $key = $base.OpenSubKey($SubKey)
+        if ($null -eq $key) {
+            $base.Close()
+            return ""
+        }
+        $lookup = $Name
+        if ($Name -eq "(default)") { $lookup = "" }
+        $value = $key.GetValue($lookup, $null)
+        $key.Close()
+        $base.Close()
+        if ($null -eq $value) { return "" }
+        return [string]$value
+    }
+    catch {
+        return ""
+    }
+}
+
+function Compare-GuacVersion {
+    param([string]$Left, [string]$Right)
+    $la = @($Left.Trim().Split("."))
+    $ra = @($Right.Trim().Split("."))
+    $count = $la.Count
+    if ($ra.Count -gt $count) { $count = $ra.Count }
+    for ($i = 0; $i -lt $count; $i++) {
+        $lv = 0
+        $rv = 0
+        if ($i -lt $la.Count) { [void][int]::TryParse($la[$i], [ref]$lv) }
+        if ($i -lt $ra.Count) { [void][int]::TryParse($ra[$i], [ref]$rv) }
+        if ($lv -lt $rv) { return -1 }
+        if ($lv -gt $rv) { return 1 }
+    }
+    return 0
+}
+
+function Test-GuacWinRoot {
+    param([string]$Path)
+    if ($Path -eq "") { return $false }
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    foreach ($marker in @("guacwin.exe", "guacwin-tray.exe", ".installed", "installer\Uninstall-GuacWin.ps1", "scripts\fetch-runtime.ps1", "runtime")) {
+        if (Test-Path -LiteralPath (Join-Path $Path $marker)) { return $true }
+    }
+    return $false
+}
+
+function Get-InstalledGuacWin {
+    # Earlier versions registered themselves in WOW6432Node and later ones in
+    # the 64-bit view, so every source is checked: uninstall entries, App Paths
+    # and finally the default folders.
+    $root = ""
+    $version = ""
+    $uninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin"
+    foreach ($view in @("64", "32")) {
+        if ($root -eq "") {
+            $location = Get-RegString -Hive "HKLM" -View $view -SubKey $uninstallKey -Name "InstallLocation"
+            if ($location -ne "") { $root = $location }
+        }
+        if ($version -eq "") {
+            $found = Get-RegString -Hive "HKLM" -View $view -SubKey $uninstallKey -Name "DisplayVersion"
+            if ($found -ne "") { $version = $found }
+        }
+    }
+    if ($root -eq "") {
+        $location = Get-RegString -Hive "HKCU" -View "64" -SubKey $uninstallKey -Name "InstallLocation"
+        if ($location -ne "") { $root = $location }
+    }
+    if ($version -eq "") {
+        $found = Get-RegString -Hive "HKCU" -View "64" -SubKey $uninstallKey -Name "DisplayVersion"
+        if ($found -ne "") { $version = $found }
+    }
+    if ($root -eq "") {
+        foreach ($view in @("64", "32")) {
+            $exe = Get-RegString -Hive "HKLM" -View $view -SubKey "Software\Microsoft\Windows\CurrentVersion\App Paths\guacwin.exe" -Name "(default)"
+            if ($exe -ne "") {
+                $root = Split-Path -Parent $exe
+                break
+            }
+        }
+    }
+    if ($root -eq "") {
+        $candidates = @()
+        if ($env:ProgramFiles) { $candidates += (Join-Path $env:ProgramFiles "GuacWin") }
+        if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} "GuacWin") }
+        foreach ($candidate in $candidates) {
+            if (Test-GuacWinRoot -Path $candidate) { $root = $candidate; break }
+        }
+    }
+    if ($version -eq "" -and $root -ne "") {
+        $versionFile = Join-Path $root "VERSION"
+        if (Test-Path -LiteralPath $versionFile) {
+            try { $version = (Get-Content -LiteralPath $versionFile -Raw).Trim() } catch { $version = "" }
+        }
+    }
+    return [pscustomobject]@{ Root = $root; Version = $version }
+}
+
+function Remove-DirectoryTree {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $Path)) { return }
+        Start-Sleep -Milliseconds (300 * $attempt)
+    }
+    Write-WarnLine "削除できませんでした (使用中か権限がありません): $Path"
+}
+
+function Stop-GuacWinEverywhere {
+    param([string]$RootPath)
+    $stopHelper = Join-Path $PSScriptRoot "Stop-GuacWinProcesses.ps1"
+    if (-not (Test-Path -LiteralPath $stopHelper)) {
+        $stopHelper = Join-Path $RootPath "installer\Stop-GuacWinProcesses.ps1"
+    }
+    if (Test-Path -LiteralPath $stopHelper) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $stopHelper -Root $RootPath -RemoveService
+        $LASTEXITCODE = 0
+    }
+    foreach ($name in @("guacwin.exe", "guacwin-tray.exe")) {
+        $processName = [System.IO.Path]::GetFileNameWithoutExtension($name)
+        if (@(Get-Process -Name $processName -ErrorAction SilentlyContinue).Count -gt 0) {
+            & taskkill.exe /IM $name /F | Out-Null
+        }
+    }
+    & sc.exe stop "GuacWin" | Out-Null
+    & sc.exe delete "GuacWin" | Out-Null
+    Start-Sleep -Milliseconds 800
+}
+
+function Remove-GuacWinRegistry {
+    $keys = @(
+        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin",
+        "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin",
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin",
+        "HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\guacwin.exe",
+        "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\guacwin.exe",
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\guacwin.exe")
+    foreach ($key in $keys) {
+        if (Test-Path -LiteralPath $key) {
+            Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Remove-GuacWinShortcuts {
+    $menuDirs = @()
+    if ($env:ProgramData) {
+        $menuDirs += (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\GuacWin")
+    }
+    $menuDirs += [Environment]::GetFolderPath("Programs")
+    foreach ($menuDir in $menuDirs) {
+        if ($menuDir -eq "") { continue }
+        $path = $menuDir
+        if ([System.IO.Path]::GetFileName($menuDir) -ne "GuacWin") {
+            $path = Join-Path $menuDir "GuacWin"
+        }
+        Remove-DirectoryTree -Path $path
+    }
+    $desktops = @()
+    if ($env:PUBLIC) { $desktops += (Join-Path $env:PUBLIC "Desktop") }
+    $desktops += [Environment]::GetFolderPath("Desktop")
+    $startups = @()
+    if ($env:ProgramData) {
+        $startups += (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Startup")
+    }
+    $startups += [Environment]::GetFolderPath("Startup")
+    foreach ($desktop in $desktops) {
+        if ($desktop -eq "") { continue }
+        $link = Join-Path $desktop "GuacWin.lnk"
+        if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
+    }
+    foreach ($startup in $startups) {
+        if ($startup -eq "") { continue }
+        $link = Join-Path $startup "GuacWin.lnk"
+        if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Remove-PreviousInstall {
+    param([string]$RootPath)
+    if (-not (Test-GuacWinRoot -Path $RootPath)) {
+        Write-WarnLine "既存の GuacWin フォルダーではないため、削除しません: $RootPath"
+        return
+    }
+    Stop-GuacWinEverywhere -RootPath $RootPath
+    & netsh advfirewall firewall delete rule name="GuacWin (Guacamole HTTP)" | Out-Null
+    Remove-GuacWinShortcuts
+    Remove-GuacWinRegistry
+    # The app files go; runtime\ (with its download cache) stays so the reinstall
+    # does not download 250 MB again. fetch-runtime.ps1 repairs it afterwards.
+    foreach ($directory in @("assets", "scripts", "vm", "wiki", "config", "data", "logs")) {
+        Remove-DirectoryTree -Path (Join-Path $RootPath $directory)
+    }
+    foreach ($file in @("guacwin.exe", "guacwin-tray.exe", "README.md", "LICENSE", "VERSION", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md", ".installed", "installer\Uninstall-GuacWin.exe", "installer\Uninstall-GuacWin.ps1", "installer\Install-GuacWin.ps1", "installer\Install.cmd", "installer\Stop-GuacWinProcesses.ps1")) {
+        $path = Join-Path $RootPath $file
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+    }
+    $installerDir = Join-Path $RootPath "installer"
+    if (Test-Path -LiteralPath $installerDir) {
+        $left = @(Get-ChildItem -LiteralPath $installerDir -Force -ErrorAction SilentlyContinue)
+        if ($left.Count -eq 0) { Remove-Item -LiteralPath $installerDir -Force -ErrorAction SilentlyContinue }
+    }
+    Write-Host "[OK] 既存のインストールを整理しました (設定と runtime は残しています)" -ForegroundColor Green
+}
+
 if (-not (Test-Admin)) {
     Write-Host "[!] 管理者権限が必要です。管理者として起動し直します。" -ForegroundColor Yellow
     $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ("`"" + $PSCommandPath + "`""))
@@ -96,10 +310,52 @@ if (-not (Test-Admin)) {
 }
 
 $sourceDir = Split-Path -Parent $PSScriptRoot
+
+# The version this package installs (VERSION next to the scripts or in the
+# packaged payload).
+$sourceVersion = "1.0.4"
+$sourceVersionFile = Join-Path $sourceDir "VERSION"
+if (-not (Test-Path -LiteralPath $sourceVersionFile)) {
+    $sourceVersionFile = Join-Path $sourceDir "dist\payload\VERSION"
+}
+if (Test-Path -LiteralPath $sourceVersionFile) {
+    $sourceVersion = (Get-Content -LiteralPath $sourceVersionFile -Raw).Trim()
+}
+
+# An existing installation decides the folder and the install mode:
+#   older version  -> upgrade (overwrite in place)
+#   same or newer  -> uninstall, then install again
+$previous = Get-InstalledGuacWin
+$mode = "none"
+if ($Root -eq "" -and $previous.Root -ne "" -and (Test-GuacWinRoot -Path $previous.Root)) {
+    $Root = $previous.Root
+}
+
 if ($Root -eq "") {
     $Root = Join-Path $env:ProgramFiles "GuacWin"
 }
 $Root = [System.IO.Path]::GetFullPath($Root)
+
+if ($previous.Root -ne "" -and (Test-GuacWinRoot -Path $previous.Root)) {
+    try {
+        $previousPath = [System.IO.Path]::GetFullPath($previous.Root).TrimEnd("\")
+    }
+    catch {
+        $previousPath = $previous.Root
+    }
+    if ($previousPath -eq $Root.TrimEnd("\")) {
+        $comparison = -1
+        if ($previous.Version -ne "") {
+            $comparison = Compare-GuacVersion -Left $previous.Version -Right $sourceVersion
+        }
+        if ($comparison -ge 0) {
+            $mode = "reinstall"
+        }
+        else {
+            $mode = "upgrade"
+        }
+    }
+}
 
 if ($Root -match "^[A-Za-z]:$") {
     Write-Host "[NG] ドライブの直下にはインストールできません: $Root" -ForegroundColor Red
@@ -110,18 +366,24 @@ Write-Host ""
 Write-Host "  GuacWin インストーラ (PowerShell)" -ForegroundColor White
 Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host "  インストール先: $Root"
+Write-Host "  バージョン    : $sourceVersion"
+if ($mode -eq "reinstall") {
+    Write-Host "  既存のバージョン: $($previous.Version) (アンインストールしてから入れ直します)"
+}
+elseif ($mode -eq "upgrade") {
+    Write-Host "  既存のバージョン: $($previous.Version) (上書きアップデートします)"
+}
 
 # ---------------------------------------------------------------------------
-# 0. 既存のバージョンを停止 (上書きインストール)
+# 0. 既存のバージョンを停止・整理
 # ---------------------------------------------------------------------------
-$stopHelper = Join-Path $PSScriptRoot "Stop-GuacWinProcesses.ps1"
-if (-not (Test-Path $stopHelper)) {
-    $stopHelper = Join-Path $Root "installer\Stop-GuacWinProcesses.ps1"
+if ($mode -eq "reinstall") {
+    Write-Step "既存の GuacWin $($previous.Version) をアンインストールしています"
+    Remove-PreviousInstall -RootPath $Root
 }
-if (Test-Path $stopHelper) {
+else {
     Write-Step "既存の GuacWin を停止しています"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $stopHelper -Root $Root
-    $LASTEXITCODE = 0
+    Stop-GuacWinEverywhere -RootPath $Root
 }
 
 # ---------------------------------------------------------------------------
@@ -178,7 +440,17 @@ foreach ($item in $files) {
     if (-not (Test-Path $toDir)) {
         New-Item -ItemType Directory -Path $toDir -Force | Out-Null
     }
-    Copy-Item -Path $from -Destination $to -Force
+    # A file can stay locked for a moment after its process was stopped.
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Copy-Item -Path $from -Destination $to -Force -ErrorAction Stop
+            break
+        }
+        catch {
+            if ($attempt -ge 3) { Write-WarnLine "上書きできませんでした: $($item.To)" }
+            Start-Sleep -Milliseconds (400 * $attempt)
+        }
+    }
 }
 
 # Icons and wiki
@@ -188,7 +460,12 @@ foreach ($dir in @("assets\icons", "wiki")) {
     if (Test-Path $from) {
         $to = Join-Path $Root $dir
         if (-not (Test-Path $to)) { New-Item -ItemType Directory -Path $to -Force | Out-Null }
-        Copy-Item -Path (Join-Path $from "*") -Destination $to -Recurse -Force
+        try {
+            Copy-Item -Path (Join-Path $from "*") -Destination $to -Recurse -Force -ErrorAction Stop
+        }
+        catch {
+            Write-WarnLine "一部のファイルを上書きできませんでした: $dir"
+        }
     }
 }
 
@@ -277,7 +554,7 @@ else {
 # 3. Add/Remove Programs (64-bit view and WOW6432Node)
 # ---------------------------------------------------------------------------
 Write-Step "アンインストール情報を登録しています"
-$version = "1.0.3"
+$version = $sourceVersion
 $versionFile = Join-Path $Root "VERSION"
 if (Test-Path $versionFile) {
     $version = (Get-Content $versionFile -Raw).Trim()

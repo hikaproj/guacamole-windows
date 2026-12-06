@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -130,30 +131,117 @@ func setStatus(state, accepted, waitHint uint32) {
 	procSetSvcStatus.Call(svcHandle, uintptr(unsafe.Pointer(&svcStatus)))
 }
 
-// InstallService registers the Windows service with sc.exe. The command line
-// points back at this executable in service-run mode.
-func InstallService(exePath, root string) (string, error) {
-	binPath := fmt.Sprintf(`"%s" service-run --root "%s"`, exePath, root)
-	out, err := Run("sc.exe", "create", ServiceName,
-		"binPath=", binPath,
-		"start=", "auto",
-		"DisplayName=", ServiceDisplayName,
-	)
-	if err != nil {
-		return string(out), fmt.Errorf("サービスを登録できません: %w", err)
-	}
-	if _, err := Run("sc.exe", "description", ServiceName,
-		"GuacWin - Windows native Apache Guacamole runner (guacd appliance + Tomcat)"); err != nil {
-		// A missing description is not fatal.
-		_ = err
-	}
-	return string(out), nil
+// serviceInfo runs "sc query" and reports its output and whether the service
+// exists. A missing service makes sc.exe exit with a non-zero status, which is
+// the normal state for a first installation.
+func serviceInfo() (string, bool) {
+	out, err := Run("sc.exe", "query", ServiceName)
+	return strings.TrimSpace(string(out)), err == nil
 }
 
-// UninstallService removes the service.
+// waitServiceGone waits until the Service Control Manager no longer knows the
+// service. sc.exe marks a deleted service "for deletion" while a running
+// instance still holds it, and "sc create" fails with 1073 until it is gone.
+func waitServiceGone(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, ok := serviceInfo(); !ok {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// waitServiceStopped waits until the service reports STOPPED (or disappears).
+func waitServiceStopped(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for {
+		text, ok := serviceInfo()
+		if !ok || strings.Contains(text, "STOPPED") {
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// InstallService registers the Windows service with sc.exe. The command line
+// points back at this executable in service-run mode.
+//
+// It can be called on a machine where GuacWin is already registered (an
+// upgrade or a repeated install): the old service is stopped and deleted
+// first, and the registration is retried once after the Service Control
+// Manager has released the old name. That removes the 1073 "service already
+// exists" error a plain "sc create" returned.
+func InstallService(exePath, root string) (string, error) {
+	binPath := fmt.Sprintf(`"%s" service-run --root "%s"`, exePath, root)
+	var log strings.Builder
+
+	if text, ok := serviceInfo(); ok {
+		log.WriteString(text)
+		log.WriteString("\r\n")
+		out, _ := Run("sc.exe", "stop", ServiceName)
+		log.Write(out)
+		waitServiceStopped(25 * time.Second)
+		out, _ = Run("sc.exe", "delete", ServiceName)
+		log.Write(out)
+		if !waitServiceGone(25 * time.Second) {
+			log.WriteString("サービス GuacWin の削除待ちがタイムアウトしました。登録を再試行します。\r\n")
+		}
+	}
+
+	create := func() ([]byte, error) {
+		return Run("sc.exe", "create", ServiceName,
+			"binPath=", binPath,
+			"start=", "auto",
+			"DisplayName=", ServiceDisplayName,
+		)
+	}
+	out, err := create()
+	log.Write(out)
+	if err != nil {
+		// The name can still be held for a moment on a busy machine; try once
+		// more after asking the SCM to remove it again.
+		if _, stillThere := serviceInfo(); stillThere {
+			Run("sc.exe", "stop", ServiceName)
+			waitServiceStopped(10 * time.Second)
+			Run("sc.exe", "delete", ServiceName)
+			waitServiceGone(10 * time.Second)
+			out, err = create()
+			log.Write(out)
+		}
+	}
+	if err != nil {
+		return log.String(), fmt.Errorf("サービスを登録できません: %w", err)
+	}
+	// A missing description is not fatal.
+	if out, derr := Run("sc.exe", "description", ServiceName,
+		"GuacWin - Windows native Apache Guacamole runner (guacd appliance + Tomcat)"); derr == nil {
+		log.Write(out)
+	}
+	return log.String(), nil
+}
+
+// UninstallService removes the service. Removing a service that is not
+// installed is not an error: installers and the uninstaller can call it
+// unconditionally.
 func UninstallService() (string, error) {
+	if _, ok := serviceInfo(); !ok {
+		return "サービス GuacWin は登録されていません。", nil
+	}
+	Run("sc.exe", "stop", ServiceName)
+	waitServiceStopped(20 * time.Second)
 	out, err := Run("sc.exe", "delete", ServiceName)
-	return string(out), err
+	if err != nil {
+		return string(out), err
+	}
+	waitServiceGone(20 * time.Second)
+	return string(out), nil
 }
 
 // StartServiceByName starts a registered service.

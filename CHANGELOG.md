@@ -3,6 +3,58 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.0.4] - 2026-12-06
+
+実行環境の自動取得が動いていないように見えた問題を直し、インストール済みの
+バージョンに応じて「アップデート」と「アンインストールしてから再インストール」を
+自動で選ぶようにしました。すでに Tomcat / JRE / QEMU / サービス / 古い GuacWin が
+入っている状態でも、エラーで止まりません。
+
+### 修正
+
+- 実行環境 (fetch-runtime.ps1) が自動で実行されないように見えた問題
+  - NSIS は 32 ビットのプログラムなので、`$SYSDIR\WindowsPowerShell` を呼ぶと
+    WOW64 の 32 ビット PowerShell が起動していた。64 ビット Windows では
+    `$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe` を使い、
+    見つからない場合だけ `$SYSDIR` に戻すようにした。
+  - `fetch-runtime.ps1` の経過とエラーをすべて
+    `%ProgramData%\GuacWin\logs\fetch-runtime.log` に保存するようにした
+    (`-LogPath` で変更可)。
+  - 取得に失敗したときにエラーダイアログを出さず、ログのパスと
+    「実行環境の取得を再実行」ボタン、「ログを開く」ボタンを表示するようにした。
+    成功したときはこのページを出さず、最後まで自動で完了する。
+- `fetch-runtime.ps1` を、既に色々入っている環境でも失敗しないようにした
+  - ダウンロードは 1 ファイルにつき 3 回まで自動で再試行する。
+  - 既存の Tomcat / JRE / QEMU / guacamole.war は再利用し、
+    欠けているファイルだけを補う。
+  - 置き換える前に、このインストールの `runtime\qemu` の QEMU と
+    `runtime\jre` の java.exe を停止する (他の用途の QEMU / Java は停止しない)。
+  - 削除・展開・移動をリトライし、ロック中のフォルダーは上書きに切り替える。
+  - ことが起きても終了コードとログだけを返し、インストーラを止めない。
+- インストール済みバージョンによる分岐 (NSIS と PowerShell 版の両方)
+  - 未インストール: そのまま新規インストール。
+  - 既存のバージョンが古い: サービスとプロセスを停止して上書きアップデート。
+  - 既存のバージョンが同じか新しい: アンインストールしてからインストール。
+  - 既存の検出は 64 ビットと 32 ビットのレジストリ (`Uninstall\GuacWin`、
+    `App Paths\guacwin.exe`)、HKLM / HKCU、`Program Files` / `Program Files (x86)`、
+    `VERSION` ファイルの順で行う。
+  - アンインストールは新しいインストーラ自身が行うため、旧バージョンの
+    `Uninstall-GuacWin.exe` が壊れていても確実に消せる。
+  - 削除する前に、そのフォルダーが GuacWin のものか (guacwin.exe /
+    .installed / installer / runtime の有無) を確認する。
+  - `%ProgramData%\GuacWin` の設定と `runtime` は保持し、
+    `fetch-runtime.ps1` で修復する (再ダウンロードを最小限にする)。
+    `/CLEAN_RUNTIME` を付けた場合は `runtime` も削除して取り直す。
+- Windows サービスの二重登録
+  - `guacwin.exe service install` が、既に `GuacWin` サービスがあるときに
+    `sc create` の 1073 (既に存在する) で失敗していた。停止・削除してから
+    登録し、SCM が名前を手放すまで待って再試行するようにした。
+  - `service uninstall` は、サービスが無くても正常終了するようにした。
+  - `service install` / `uninstall` が設定ファイルを読み書きしないようにし、
+    アンインストール中に `%ProgramData%\GuacWin` を作り直さないようにした。
+- ファイアウォール規則、ショートカット、レジストリが既にある場合も、
+  一度削除してから作り直すようにした。
+
 ## [1.0.3] - 2026-12-06
 
 アンインストールできない問題、インストール中に表示されていたエラー、配布ファイル名を
