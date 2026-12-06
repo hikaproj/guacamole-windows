@@ -35,6 +35,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
+$LASTEXITCODE = 0
 
 if ($Root -eq "") {
     $Root = Split-Path -Parent $PSScriptRoot
@@ -42,6 +43,7 @@ if ($Root -eq "") {
 $Root = [System.IO.Path]::GetFullPath($Root)
 
 $qemu = Join-Path $Root "runtime\qemu\qemu-system-x86_64.exe"
+$firmwareDir = Split-Path -Parent $qemu
 $kernel = Join-Path $Root "runtime\vm\vmlinuz-virt"
 $initrd = Join-Path $Root "runtime\vm\guacd-initramfs.cpio.gz"
 
@@ -54,8 +56,8 @@ foreach ($path in @($qemu, $kernel, $initrd)) {
 }
 
 if ($Accel -eq "auto") {
-    $help = & $qemu "-accel" "help" 2>&1
-    if ($help -match "(?m)^whpx$") {
+    $help = @(& $qemu "-accel" "help" 2>&1)
+    if (($help -join "`n") -match "(?m)^whpx$") {
         $Accel = "whpx"
     }
     else {
@@ -75,10 +77,12 @@ $qemuArgs = @(
     "-m", "$MemoryMB",
     "-smp", "$CPUs",
     "-display", "none",
+    "-vga", "none",
     "-monitor", "none",
     "-no-reboot",
     "-rtc", "base=utc"
 ) + $accelArgs + @(
+    "-L", $firmwareDir,
     "-kernel", $kernel,
     "-initrd", $initrd,
     "-append", "console=ttyS0,115200 quiet loglevel=5",

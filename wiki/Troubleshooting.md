@@ -137,6 +137,23 @@ netstat -ano | findstr :34822
 
 `data\tomcat\logs\` には Tomcat の詳細ログ (catalina、localhost、access) があります。
 
+### アンインストールできない / フォルダーが残る
+
+v1.0.3 で修正済みです。古いバージョンで「アプリと機能」から削除できない場合は、
+次のどちらかで削除できます。
+
+```powershell
+# 1. 新しいインストーラを一度実行してから、アプリと機能から削除する
+GuacWin-Setup-1.0.3.exe
+
+# 2. 同梱の PowerShell 版アンインストーラ (v1.0.0 以降のすべてに対応)
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force
+```
+
+設定と実行環境も消す場合は `-RemoveData` を付けます。
+`runtime` や `installer` が使用中で消せない場合は、QEMU と java を停止してから
+再実行してください (`installer\Stop-GuacWinProcesses.ps1`)。
+
 ## それでも解決しない場合
 
 次の情報を添えて報告してください。

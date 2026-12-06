@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# Build every GuacWin release artifact on Linux or macOS:
+# Build every GuacWin release artifact on Linux or macOS. Every file name
+# carries the version from VERSION so two releases never look alike:
 #
-#   dist/guacwin.exe             cross compiled launcher
-#   dist/guacwin-tray.exe        tray build
-#   dist/GuacWin-Setup.exe       NSIS installer (needs makensis)
-#   dist/GuacWin-Installer.zip   installer payload + scripts
-#   dist/GuacWin-Portable.zip    portable edition
-#   dist/GuacWin-Full-Source.zip complete source tree
+#   dist/guacwin.exe                        cross compiled launcher
+#   dist/guacwin-tray.exe                   tray build
+#   dist/GuacWin-Setup-<ver>.exe            NSIS installer (needs makensis)
+#   dist/GuacWin-Installer-<ver>.zip        installer payload + scripts
+#   dist/GuacWin-Portable-<ver>.zip         portable edition
+#   dist/GuacWin-Full-Source-<ver>.zip      complete source tree
+#   dist/GuacWin-Guacd-Appliance-<ver>.zip  prebuilt guacd appliance
+#
+# Unversioned copies of the four archives are written as well, because the
+# GitHub Actions workflow in .github/workflows/build.yml refers to those names
+# when it collects build artifacts. They are never uploaded to a release.
 #
 # Usage: ./scripts/make-dist.sh [--skip-exe] [--skip-installer]
 # ---------------------------------------------------------------------------
@@ -17,15 +23,21 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 DIST="$ROOT/dist"
 PAYLOAD="$DIST/payload"
-VERSION="$(cat VERSION 2>/dev/null || echo 1.0.0)"
+VERSION="$(tr -d ' \t\r\n' < VERSION)"
 SKIP_EXE=0
 SKIP_NSIS=0
+
+SETUP="GuacWin-Setup-$VERSION.exe"
+INSTALLER_ZIP="GuacWin-Installer-$VERSION.zip"
+PORTABLE_ZIP="GuacWin-Portable-$VERSION.zip"
+SOURCE_ZIP="GuacWin-Full-Source-$VERSION.zip"
+APPLIANCE_ZIP="GuacWin-Guacd-Appliance-$VERSION.zip"
 
 for arg in "$@"; do
     case "$arg" in
         --skip-exe) SKIP_EXE=1 ;;
         --skip-installer) SKIP_NSIS=1 ;;
-        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -34,6 +46,7 @@ log() { printf '\n[*] %s\n' "$*"; }
 die() { printf '[NG] %s\n' "$*" >&2; exit 1; }
 
 mkdir -p "$DIST"
+rm -f "$DIST"/GuacWin-Setup*.exe "$DIST"/GuacWin-*.zip
 
 if [ "$SKIP_EXE" -eq 0 ]; then
     log "実行ファイルをビルドしています (Windows/amd64)"
@@ -51,7 +64,7 @@ cp assets/guacwin.ico "$PAYLOAD/assets/"
 cp assets/icons/*.svg "$PAYLOAD/assets/icons/"
 cp scripts/fetch-runtime.ps1 scripts/build-launcher.ps1 scripts/verify-install.ps1 "$PAYLOAD/scripts/"
 cp vm/guacd-init.sh vm/build-guacd-image.sh vm/start-guacd-vm.ps1 vm/stop-guacd-vm.ps1 "$PAYLOAD/vm/"
-cp installer/Uninstall-GuacWin.ps1 installer/Install-GuacWin.ps1 installer/Install.cmd "$PAYLOAD/installer/"
+cp installer/Uninstall-GuacWin.ps1 installer/Install-GuacWin.ps1 installer/Stop-GuacWinProcesses.ps1 installer/Install.cmd "$PAYLOAD/installer/"
 cp wiki/*.md "$PAYLOAD/wiki/"
 
 if [ "$SKIP_NSIS" -eq 0 ]; then
@@ -77,17 +90,20 @@ if [ "$SKIP_NSIS" -eq 0 ]; then
     fi
     if [ -n "$MAKENSIS" ]; then
         "$MAKENSIS" -V2 "-DPRODUCT_VERSION=$VERSION" "-DPRODUCT_FILEVERSION=$VERSION.0" installer/guacwin.nsi
-        log "dist/GuacWin-Setup.exe を作成しました"
+        [ -f "$DIST/$SETUP" ] || die "dist/$SETUP が作られませんでした"
+        log "dist/$SETUP を作成しました"
     else
         printf '[!] makensis が見つかりません。インストーラのコンパイルを省略します。\n'
     fi
 fi
 
 log "zip を作成しています"
-python3 - "$ROOT" "$DIST" "$PAYLOAD" <<'PY'
+python3 - "$ROOT" "$DIST" "$PAYLOAD" "$VERSION" "$INSTALLER_ZIP" "$PORTABLE_ZIP" "$SOURCE_ZIP" <<'PY'
 import os, sys, zipfile
 
-root, dist, payload = sys.argv[1], sys.argv[2], sys.argv[3]
+root, dist, payload, version = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+installer_zip_name, portable_zip_name, source_zip_name = sys.argv[5], sys.argv[6], sys.argv[7]
+setup_name = "GuacWin-Setup-" + version + ".exe"
 
 def add_tree(zf, src, prefix):
     for base, dirs, files in os.walk(src):
@@ -97,27 +113,23 @@ def add_tree(zf, src, prefix):
             rel = os.path.relpath(full, src).replace(os.sep, "/")
             zf.write(full, prefix + "/" + rel if prefix else rel)
 
-def zip_dir(path, prefix, extra=()):
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        add_tree(zf, prefix, "")
-        for item in extra:
-            zf.write(item, os.path.basename(item))
+def report(path):
     size = os.path.getsize(path) / (1 << 20)
-    print("    %-28s %6.1f MB" % (os.path.basename(path), size))
+    print("    %-34s %6.1f MB" % (os.path.basename(path), size))
 
 # Installer bundle: payload + NSIS sources + compiled setup
-installer_zip = os.path.join(dist, "GuacWin-Installer.zip")
+installer_zip = os.path.join(dist, installer_zip_name)
 with zipfile.ZipFile(installer_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     add_tree(zf, payload, "")
     for name in ("guacwin.nsi", "build-installer.ps1"):
         zf.write(os.path.join(root, "installer", name), name)
-    setup = os.path.join(dist, "GuacWin-Setup.exe")
+    setup = os.path.join(dist, setup_name)
     if os.path.exists(setup):
-        zf.write(setup, "GuacWin-Setup.exe")
-print("    %-28s %6.1f MB" % ("GuacWin-Installer.zip", os.path.getsize(installer_zip) / (1 << 20)))
+        zf.write(setup, setup_name)
+report(installer_zip)
 
 # Portable edition
-portable_zip = os.path.join(dist, "GuacWin-Portable.zip")
+portable_zip = os.path.join(dist, portable_zip_name)
 src = os.path.join(root, "portable", "GuacWin-Portable")
 with zipfile.ZipFile(portable_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     add_tree(zf, src, "GuacWin-Portable")
@@ -128,10 +140,10 @@ with zipfile.ZipFile(portable_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) a
         zf.write(os.path.join(root, "scripts", name), "GuacWin-Portable/scripts/" + name)
     zf.write(os.path.join(root, "LICENSE"), "GuacWin-Portable/LICENSE")
     zf.write(os.path.join(root, "THIRD-PARTY-NOTICES.md"), "GuacWin-Portable/THIRD-PARTY-NOTICES.md")
-print("    %-28s %6.1f MB" % ("GuacWin-Portable.zip", os.path.getsize(portable_zip) / (1 << 20)))
+report(portable_zip)
 
 # Full source
-source_zip = os.path.join(dist, "GuacWin-Full-Source.zip")
+source_zip = os.path.join(dist, source_zip_name)
 skip_dirs = {".git", "dist", "runtime", "data"}
 with zipfile.ZipFile(source_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     for name in sorted(os.listdir(root)):
@@ -142,16 +154,16 @@ with zipfile.ZipFile(source_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as 
             add_tree(zf, full, "guacamole-windows-native/" + name)
         else:
             zf.write(full, "guacamole-windows-native/" + name)
-print("    %-28s %6.1f MB" % ("GuacWin-Full-Source.zip", os.path.getsize(source_zip) / (1 << 20)))
+report(source_zip)
 PY
 
 if [ -s "$ROOT/runtime/vm/guacd-initramfs.cpio.gz" ] && [ -s "$ROOT/runtime/vm/vmlinuz-virt" ]; then
     log "guacd アプライアンス (ビルド済み) をまとめています"
-    python3 - "$ROOT" "$DIST" <<'PY'
+    python3 - "$ROOT" "$DIST" "$VERSION" "$APPLIANCE_ZIP" <<'PY'
 import os, sys, zipfile
-root, dist = sys.argv[1], sys.argv[2]
-out = os.path.join(dist, "GuacWin-Guacd-Appliance.zip")
-readme = """GuacWin guacd appliance (prebuilt)
+root, dist, version, name = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+out = os.path.join(dist, name)
+readme = """GuacWin guacd appliance (prebuilt) / GuacWin """ + version + """
 
   vmlinuz-virt               Alpine netboot kernel
   guacd-initramfs.cpio.gz    Alpine RAM disk with guacamole-server baked in
@@ -164,8 +176,10 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     zf.write(os.path.join(root, "runtime", "vm", "vmlinuz-virt"), "runtime/vm/vmlinuz-virt")
     zf.write(os.path.join(root, "runtime", "vm", "guacd-initramfs.cpio.gz"), "runtime/vm/guacd-initramfs.cpio.gz")
     zf.writestr("README.txt", readme)
-print("    %-28s %6.1f MB" % ("GuacWin-Guacd-Appliance.zip", os.path.getsize(out) / (1 << 20)))
+print("    %-34s %6.1f MB" % (os.path.basename(out), os.path.getsize(out) / (1 << 20)))
 PY
+else
+    printf '[!] runtime/vm にアプライアンスがないため %s は作りません。\n' "$APPLIANCE_ZIP"
 fi
 
 log "絵文字の検査"
@@ -173,5 +187,13 @@ python3 scripts/check-emoji.py "$ROOT" || die "絵文字が含まれています
 
 rm -rf "$PAYLOAD"
 
+# Compatibility copies for .github/workflows/build.yml (artifact collection
+# only). Releases use the versioned names above.
+if [ -f "$DIST/$SETUP" ]; then cp -f "$DIST/$SETUP" "$DIST/GuacWin-Setup.exe"; fi
+for pair in "$INSTALLER_ZIP:GuacWin-Installer.zip" "$PORTABLE_ZIP:GuacWin-Portable.zip" "$SOURCE_ZIP:GuacWin-Full-Source.zip" "$APPLIANCE_ZIP:GuacWin-Guacd-Appliance.zip"; do
+    from="${pair%%:*}"; to="${pair##*:}"
+    if [ -f "$DIST/$from" ]; then cp -f "$DIST/$from" "$DIST/$to"; fi
+done
+
 log "完了しました"
-ls -lh "$DIST"/*.exe "$DIST"/*.zip 2>/dev/null || true
+ls -lh "$DIST"/guacwin*.exe "$DIST"/*.zip 2>/dev/null || true

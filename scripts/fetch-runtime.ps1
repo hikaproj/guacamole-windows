@@ -51,6 +51,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+$LASTEXITCODE = 0
 $script:Failures = 0
 
 function Write-Step {
@@ -73,6 +74,30 @@ function Write-Err {
     param([string]$Message)
     Write-Host "[NG] $Message" -ForegroundColor Red
     $script:Failures++
+}
+
+# Invoke-WebRequest returns a string on Windows PowerShell 5.1, but a byte[]
+# when a response is decoded as binary. Every text response goes through this.
+function ConvertTo-Text {
+    param($Content)
+    if ($null -eq $Content) {
+        return ""
+    }
+    if ($Content -is [byte[]]) {
+        return [System.Text.Encoding]::UTF8.GetString($Content)
+    }
+    return [string]$Content
+}
+
+# A pipeline that yields one item hands back a bare string, and $x[-1] would
+# then index the characters. Always wrap results in @().
+function Get-LastItem {
+    param($Items, [string]$Fallback)
+    $list = @($Items)
+    if ($list.Count -eq 0) {
+        return $Fallback
+    }
+    return [string]$list[$list.Count - 1]
 }
 
 function Resolve-Root {
@@ -114,15 +139,17 @@ function Get-File {
     $temp = "$Destination.part"
     if (Test-Path $temp) { Remove-Item $temp -Force }
     Write-Host "    ダウンロード: $Url"
+    $progress = $ProgressPreference
     try {
-        $progress = $ProgressPreference
         $ProgressPreference = "SilentlyContinue"
         Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -TimeoutSec 1800
-        $ProgressPreference = $progress
     }
     catch {
         if (Test-Path $temp) { Remove-Item $temp -Force }
         throw "ダウンロードに失敗しました: $Url`n$($_.Exception.Message)"
+    }
+    finally {
+        $ProgressPreference = $progress
     }
 
     $size = (Get-Item $temp).Length
@@ -133,7 +160,9 @@ function Get-File {
 
     if ($Sha512Url -ne "") {
         try {
-            $expected = (Invoke-WebRequest -Uri $Sha512Url -UseBasicParsing -TimeoutSec 120).Content
+            $response = Invoke-WebRequest -Uri $Sha512Url -UseBasicParsing -TimeoutSec 120
+            $expected = ConvertTo-Text $response.Content
+            $expected = $expected.Trim()
             $expected = ($expected -split "\s+")[0].ToLower()
             $actual = (Get-FileHash -Path $temp -Algorithm SHA512).Hash.ToLower()
             if ($expected -ne $actual) {
@@ -186,11 +215,12 @@ function Resolve-TomcatVersion {
     param([string]$Requested)
     if ($Requested -ne "") { return $Requested }
     try {
-        $html = (Invoke-WebRequest -Uri "https://dlcdn.apache.org/tomcat/tomcat-9/" -UseBasicParsing -TimeoutSec 120).Content
-        $found = [regex]::Matches($html, "v(9\.0\.\d+)/")
+        $response = Invoke-WebRequest -Uri "https://dlcdn.apache.org/tomcat/tomcat-9/" -UseBasicParsing -TimeoutSec 120
+        $html = ConvertTo-Text $response.Content
+        $found = @([regex]::Matches($html, "v(9\.0\.\d+)/"))
         if ($found.Count -gt 0) {
-            $versions = $found | ForEach-Object { $_.Groups[1].Value } | Sort-Object { [version]$_ }
-            return $versions[-1]
+            $versions = @($found | ForEach-Object { $_.Groups[1].Value } | Sort-Object { [version]$_ })
+            return (Get-LastItem $versions "9.0.124")
         }
     }
     catch {
@@ -201,27 +231,38 @@ function Resolve-TomcatVersion {
 
 function Resolve-QemuUrl {
     param([string]$Requested)
-    if ($Requested -ne "") { return $Requested }
+    if ($Requested -ne "") { return (ConvertTo-Text $Requested).Trim() }
     try {
-        $index = (Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/" -UseBasicParsing -TimeoutSec 120).Content
-        $years = [regex]::Matches($index, "(20\d\d)/") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
-        $latestYear = $years[-1]
-        $listing = (Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/$latestYear/" -UseBasicParsing -TimeoutSec 120).Content
-        $builds = [regex]::Matches($listing, "(qemu-w64-setup-\d+\.exe)") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
-        return "https://qemu.weilnetz.de/w64/$latestYear/$($builds[-1])"
+        $response = Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/" -UseBasicParsing -TimeoutSec 120
+        $index = ConvertTo-Text $response.Content
+        $years = @([regex]::Matches($index, "(20\d\d)/") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $latestYear = Get-LastItem $years ""
+        if ($latestYear -ne "") {
+            $response = Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/$latestYear/" -UseBasicParsing -TimeoutSec 120
+            $listing = ConvertTo-Text $response.Content
+            $builds = @([regex]::Matches($listing, "(qemu-w64-setup-\d+\.exe)") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+            $latestBuild = Get-LastItem $builds ""
+            if ($latestBuild -ne "") {
+                return "https://qemu.weilnetz.de/w64/$latestYear/$latestBuild"
+            }
+        }
     }
     catch {
         Write-Warn2 "QEMU の最新版を確認できませんでした: $($_.Exception.Message)"
-        return "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261205.exe"
     }
+    return "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261205.exe"
 }
 
 function Resolve-SdlUrl {
     try {
         $release = Invoke-RestMethod -Uri "https://api.github.com/repos/libsdl-org/SDL/releases/latest" `
             -Headers @{ "User-Agent" = "GuacWin" } -TimeoutSec 60
-        $asset = $release.assets | Where-Object { $_.name -match "win32-x64\.zip$" } | Select-Object -First 1
-        if ($asset) { return $asset.browser_download_url }
+        $assets = @()
+        if ($null -ne $release) {
+            $assets = @($release.assets)
+        }
+        $asset = @($assets | Where-Object { $_.name -match "win32-x64\.zip$" }) | Select-Object -First 1
+        if ($null -ne $asset -and $asset.name -ne "") { return [string]$asset.browser_download_url }
     }
     catch {
         Write-Warn2 "SDL3 の最新版を確認できませんでした: $($_.Exception.Message)"
@@ -358,7 +399,13 @@ function Install-Qemu {
             throw "QEMU のセットアップが終了コード $($proc.ExitCode) で失敗しました"
         }
     }
-    if (-not (Test-Path (Join-Path $TargetDir "qemu-system-x86_64.exe"))) {
+    # The NSIS based installer returns before the files are all on disk.
+    $exe = Join-Path $TargetDir "qemu-system-x86_64.exe"
+    $deadline = (Get-Date).AddSeconds(120)
+    while (-not (Test-Path $exe) -and ((Get-Date) -lt $deadline)) {
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not (Test-Path $exe)) {
         throw "QEMU の実行ファイルが見つかりません: $TargetDir"
     }
     Write-Ok "QEMU を配置しました: $TargetDir"
@@ -389,7 +436,7 @@ foreach ($d in @($script:Root, $script:Runtime, $script:CacheDir, $script:VMDir)
 # 1. Apache Tomcat 9 (先に展開しないと後の配置物ごと消える)
 if (-not $SkipTomcat) {
     Write-Step "Apache Tomcat (Windows x64 zip)"
-    $version = Resolve-TomcatVersion $TomcatVersion
+    $version = (ConvertTo-Text (Resolve-TomcatVersion $TomcatVersion)).Trim()
     $zipName = "apache-tomcat-$version-windows-x64.zip"
     $url = "https://dlcdn.apache.org/tomcat/tomcat-9/v$version/bin/$zipName"
     $zipPath = Join-Path $script:CacheDir $zipName
@@ -487,6 +534,7 @@ if ($installed -or ($programFiles -ne "" -and $stateRoot.StartsWith($programFile
 if (-not $SkipAppliance) {
     Write-Step "guacd アプライアンス (Alpine Linux + guacd)"
     if (Test-Path $guacwin) {
+        $LASTEXITCODE = 0
         & $guacwin vm prepare --root $stateRoot
         if ($LASTEXITCODE -ne 0) {
             Write-Err "guacd アプライアンスの作成に失敗しました (終了コード $LASTEXITCODE)"
@@ -507,6 +555,7 @@ if (Test-Path $guacwin) {
     if (-not (Test-Path $stateRoot)) {
         New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
     }
+    $LASTEXITCODE = 0
     & $guacwin setup --root $stateRoot
     if ($LASTEXITCODE -ne 0) {
         Write-Err "設定ファイルの作成に失敗しました (終了コード $LASTEXITCODE)"

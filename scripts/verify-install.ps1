@@ -27,8 +27,49 @@ if ($Root -eq "") {
 $Root = [System.IO.Path]::GetFullPath($Root)
 
 $runtime = Join-Path $Root "runtime"
-$data = Join-Path $Root "data"
+
+# An installed copy keeps its writable state in %ProgramData%\GuacWin; a
+# portable folder keeps everything next to the executable.
+$stateRoot = $Root
+if (Test-Path (Join-Path $Root ".installed")) {
+    $programData = [Environment]::GetFolderPath("CommonApplicationData")
+    if ($programData -ne "") {
+        $stateRoot = Join-Path $programData "GuacWin"
+    }
+}
+$configPath = Join-Path $stateRoot "config\guacwin.json"
+if (-not (Test-Path $configPath)) {
+    $alternate = Join-Path $Root "config\guacwin.json"
+    if (Test-Path $alternate) {
+        $stateRoot = $Root
+        $configPath = $alternate
+    }
+}
+$data = Join-Path $stateRoot "data"
 $problems = 0
+
+function Get-ConfigObject {
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return $null }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property) { return $null }
+    if ($null -eq $property.Value) { return $null }
+    return $property.Value
+}
+
+function Get-ConfigNumber {
+    param($Object, [string]$Name, [int]$Default)
+    if ($null -eq $Object) { return $Default }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property) { return $Default }
+    if ($null -eq $property.Value) { return $Default }
+    try {
+        return [int]$property.Value
+    }
+    catch {
+        return $Default
+    }
+}
 
 function Report {
     param([bool]$Ok, [string]$Name, [string]$Detail)
@@ -49,7 +90,6 @@ Write-Host "  ------------------------------------------------------------" -For
 Report (Test-Path (Join-Path $Root "guacwin.exe")) "guacwin.exe" (Join-Path $Root "guacwin.exe")
 Report (Test-Path (Join-Path $Root "guacwin-tray.exe")) "guacwin-tray.exe" (Join-Path $Root "guacwin-tray.exe")
 
-$configPath = Join-Path $Root "config\guacwin.json"
 $consolePort = 38180
 $tomcatPort = 38080
 $guacdPort = 34822
@@ -57,9 +97,9 @@ if (Test-Path $configPath) {
     Report $true "設定ファイル" $configPath
     try {
         $cfg = Get-Content $configPath -Raw | ConvertFrom-Json
-        $consolePort = [int]$cfg.consolePort
-        $tomcatPort = [int]$cfg.tomcat.port
-        $guacdPort = [int]$cfg.vm.guacdPort
+        $consolePort = Get-ConfigNumber $cfg "consolePort" 38180
+        $tomcatPort = Get-ConfigNumber (Get-ConfigObject $cfg "tomcat") "port" 38080
+        $guacdPort = Get-ConfigNumber (Get-ConfigObject $cfg "vm") "guacdPort" 34822
     }
     catch {
         Write-Host "  [!] 設定ファイルを JSON として読めません" -ForegroundColor Yellow
@@ -73,8 +113,8 @@ $java = Join-Path $runtime "jre\bin\java.exe"
 $javaOk = Test-Path $java
 Report $javaOk "JRE" $java
 if ($javaOk) {
-    $version = (& $java "-version" 2>&1 | Select-Object -First 1)
-    Write-Host "         $version"
+    $javaVersion = (& $java "-version" 2>&1 | Select-Object -First 1)
+    Write-Host "         $javaVersion"
 }
 
 Report (Test-Path (Join-Path $runtime "tomcat\bin\bootstrap.jar")) "Tomcat" (Join-Path $runtime "tomcat")
@@ -107,8 +147,8 @@ foreach ($entry in @(
 Write-Host ""
 $qemu = Join-Path $runtime "qemu\qemu-system-x86_64.exe"
 if (Test-Path $qemu) {
-    $help = & $qemu "-accel" "help" 2>&1
-    if ($help -match "(?m)^whpx$") {
+    $help = @(& $qemu "-accel" "help" 2>&1)
+    if (($help -join "`n") -match "(?m)^whpx$") {
         Write-Host "  アクセラレータ : whpx (Windows Hypervisor Platform が有効)" -ForegroundColor Green
     }
     else {

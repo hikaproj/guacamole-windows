@@ -5,8 +5,9 @@
 
 .DESCRIPTION
     1. dist\payload にインストーラ用のファイルを集める
-    2. makensis で dist\GuacWin-Setup.exe を作る
-    3. dist\GuacWin-Installer.zip / GuacWin-Portable.zip / GuacWin-Full-Source.zip を作る
+    2. makensis で dist\GuacWin-Setup-<version>.exe を作る
+    3. dist\GuacWin-Installer-<version>.zip / GuacWin-Portable-<version>.zip /
+       GuacWin-Full-Source-<version>.zip を作る
 
     guacwin.exe が無い場合は scripts\build-launcher.ps1 でビルドします (Go が必要)。
     makensis が無い場合はインストーラのコンパイルだけを飛ばします。
@@ -29,10 +30,14 @@ Set-StrictMode -Version 2.0
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root "dist"
 $payload = Join-Path $dist "payload"
-$version = "1.0.0"
+$version = "1.0.3"
 if (Test-Path (Join-Path $root "VERSION")) {
     $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
 }
+$setupName = "GuacWin-Setup-$version.exe"
+$installerZipName = "GuacWin-Installer-$version.zip"
+$portableZipName = "GuacWin-Portable-$version.zip"
+$sourceZipName = "GuacWin-Full-Source-$version.zip"
 
 function Write-Step {
     param([string]$Message)
@@ -88,6 +93,7 @@ $copyList = @(
     @{ From = "vm\stop-guacd-vm.ps1"; To = "vm\stop-guacd-vm.ps1" },
     @{ From = "installer\Uninstall-GuacWin.ps1"; To = "installer\Uninstall-GuacWin.ps1" },
     @{ From = "installer\Install-GuacWin.ps1"; To = "installer\Install-GuacWin.ps1" },
+    @{ From = "installer\Stop-GuacWinProcesses.ps1"; To = "installer\Stop-GuacWinProcesses.ps1" },
     @{ From = "installer\Install.cmd"; To = "installer\Install.cmd" }
 )
 foreach ($item in $copyList) {
@@ -122,7 +128,8 @@ if (-not $SkipInstaller) {
     if ($makensis) {
         & $makensis.Source "-DPRODUCT_VERSION=$version" "-DPRODUCT_FILEVERSION=$version.0" (Join-Path $root "installer\guacwin.nsi")
         if ($LASTEXITCODE -ne 0) { throw "makensis が失敗しました" }
-        Write-Host "    dist\GuacWin-Setup.exe"
+        if (-not (Test-Path (Join-Path $dist $setupName))) { throw "dist\$setupName が作られませんでした" }
+        Write-Host "    dist\$setupName"
     }
     else {
         Write-Host "    [!] makensis が見つかりません。インストーラのコンパイルを省略します。" -ForegroundColor Yellow
@@ -158,10 +165,10 @@ Copy-Item (Join-Path $root "scripts\verify-install.ps1") (Join-Path $portableSta
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $portableStaging "LICENSE") -Force
 Copy-Item (Join-Path $root "THIRD-PARTY-NOTICES.md") (Join-Path $portableStaging "THIRD-PARTY-NOTICES.md") -Force
 
-$portableZip = Join-Path $dist "GuacWin-Portable.zip"
+$portableZip = Join-Path $dist $portableZipName
 if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
 Compress-Archive -Path $portableStaging -DestinationPath $portableZip -CompressionLevel Optimal
-Write-Host ("    GuacWin-Portable.zip ({0:N1} MB)" -f ((Get-Item $portableZip).Length / 1MB))
+Write-Host ("    {0} ({1:N1} MB)" -f $portableZipName, ((Get-Item $portableZip).Length / 1MB))
 Remove-Item $portableStaging -Recurse -Force
 
 # Installer bundle (payload + installer scripts)
@@ -170,13 +177,13 @@ New-Item -ItemType Directory -Path $installerStaging -Force | Out-Null
 Copy-Item (Join-Path $payload "*") $installerStaging -Recurse -Force
 Copy-Item (Join-Path $root "installer\guacwin.nsi") $installerStaging -Force
 Copy-Item (Join-Path $root "installer\build-installer.ps1") $installerStaging -Force
-if (Test-Path (Join-Path $dist "GuacWin-Setup.exe")) {
-    Copy-Item (Join-Path $dist "GuacWin-Setup.exe") (Join-Path $installerStaging "GuacWin-Setup.exe") -Force
+if (Test-Path (Join-Path $dist $setupName)) {
+    Copy-Item (Join-Path $dist $setupName) (Join-Path $installerStaging $setupName) -Force
 }
-$installerZip = Join-Path $dist "GuacWin-Installer.zip"
+$installerZip = Join-Path $dist $installerZipName
 if (Test-Path $installerZip) { Remove-Item $installerZip -Force }
 Compress-Archive -Path $installerStaging -DestinationPath $installerZip -CompressionLevel Optimal
-Write-Host ("    GuacWin-Installer.zip ({0:N1} MB)" -f ((Get-Item $installerZip).Length / 1MB))
+Write-Host ("    {0} ({1:N1} MB)" -f $installerZipName, ((Get-Item $installerZip).Length / 1MB))
 Remove-Item $installerStaging -Recurse -Force
 
 # Full source
@@ -196,10 +203,10 @@ foreach ($junk in @("runtime", "data", "config\guacwin.json")) {
     $path = Join-Path $sourceRoot $junk
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
-$sourceZip = Join-Path $dist "GuacWin-Full-Source.zip"
+$sourceZip = Join-Path $dist $sourceZipName
 if (Test-Path $sourceZip) { Remove-Item $sourceZip -Force }
 Compress-Archive -Path $sourceRoot -DestinationPath $sourceZip -CompressionLevel Optimal
-Write-Host ("    GuacWin-Full-Source.zip ({0:N1} MB)" -f ((Get-Item $sourceZip).Length / 1MB))
+Write-Host ("    {0} ({1:N1} MB)" -f $sourceZipName, ((Get-Item $sourceZip).Length / 1MB))
 Remove-Item $sourceStaging -Recurse -Force
 
 Write-Host ""

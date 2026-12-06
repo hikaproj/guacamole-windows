@@ -72,15 +72,31 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
+## 配布ファイル (v1.0.3)
+
+すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても
+取り違えません。
+
+| ファイル | 内容 |
+| --- | --- |
+| `GuacWin-Setup-1.0.3.exe` | NSIS インストーラ (これ 1 つでインストールできます) |
+| `GuacWin-Installer-1.0.3.zip` | インストーラと PowerShell 版インストーラの一式 |
+| `GuacWin-Portable-1.0.3.zip` | レジストリを使わないポータブル版 |
+| `GuacWin-Guacd-Appliance-1.0.3.zip` | guacd 同梱の initramfs とカーネル (オフライン用) |
+| `GuacWin-Full-Source-1.0.3.zip` | ソースコード一式 |
+
 ## クイックスタート (インストーラ版)
 
-1. `GuacWin-Setup.exe` を実行します (管理者権限)。
+1. `GuacWin-Setup-1.0.3.exe` を実行します (管理者権限)。
    `installer\Install.cmd` から PowerShell 版インストーラを使うこともできます。
    インストール先は任意のフォルダーを選べます (空白を含むパスも可)。
+   既に GuacWin が入っている場合は、そのフォルダーへ上書きします
+   (先にサービスとプロセスを停止するため、ダイアログは出ません)。
    インストーラはその場で `runtime\` に Tomcat / JRE / QEMU / `guacamole.war` /
    guacd アプライアンスを取得します (約 250 MB、数分)。完了時点で追加の
    PowerShell 操作は不要です。オフラインで入れたい場合は
-   `GuacWin-Setup.exe /SKIP_RUNTIME` で取得を省略できます。
+   `GuacWin-Setup-1.0.3.exe /SKIP_RUNTIME` で取得を省略できます。
+   取得できなかった場合もエラーで止まらず、あとから実行するコマンドを画面に表示します。
 2. セットアップ完了時に「管理コンソールを起動する」を選ぶと
    `http://127.0.0.1:38180/` が開きます。
 3. 「起動」を押し、状態が「稼働中」になったら「Guacamole を開く」を押します。
@@ -90,13 +106,36 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ## クイックスタート (ポータブル版)
 
-1. `GuacWin-Portable.zip` を任意のフォルダーに展開します (例: `D:\Tools\GuacWin-Portable`)。
+1. `GuacWin-Portable-1.0.3.zip` を任意のフォルダーに展開します (例: `D:\Tools\GuacWin-Portable`)。
 2. `Start-GuacWin.bat` を実行します。
 3. 初回は `scripts\fetch-runtime.ps1 -Root "<展開先>"` で実行環境を取得します
-   (すでに `GuacWin-Guacd-Appliance.zip` を展開した場合は `-SkipAppliance` で短縮できます)。
+   (すでに `GuacWin-Guacd-Appliance-1.0.3.zip` を展開した場合は `-SkipAppliance` で短縮できます)。
 4. 以降は `Start-GuacWin.bat` / `Stop-GuacWin.bat` だけで運用できます。
 
 レジストリもスタートメニューも変更しません。フォルダーを削除すれば元に戻ります。
+
+## アンインストール
+
+「設定 > アプリ > インストールされているアプリ」(Windows 10 は「アプリと機能」) から
+`GuacWin` を選んで削除します。インストーラ版は次のどれでも削除できます。
+
+- 「アプリと機能」の `GuacWin` (内部的には `installer\Uninstall-GuacWin.exe` を起動します)
+- スタートメニューの「GuacWin > アンインストール」
+- コマンド: `"C:\Program Files\GuacWin\installer\Uninstall-GuacWin.exe" /S`
+
+`Uninstall-GuacWin.ps1` は v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 のすべてに対応しています。
+古いバージョンが「アプリと機能」から消せない場合は、`GuacWin-Setup-1.0.3.exe` を
+一度実行するか、次のコマンドで削除できます。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force
+```
+
+設定と実行環境 (`%ProgramData%\GuacWin`) は既定で残ります。完全に削除するには
+`-RemoveData` を付けるか、アンインストール時の確認で「はい」を選んでください。
+NSIS 版のアンインストーラを `/S` で実行した場合も設定は残ります。
+完全に削除するときは `/S /REMOVE_DATA` を指定します。
+QEMU と Java は、そのインストールの `runtime` から起動しているものだけを停止します。
 
 ---
 
@@ -219,10 +258,12 @@ python3 scripts/dev-smoke-test.py --binary /path/to/guacwin-linux   # 管理コ�
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-`dist\GuacWin-Setup.exe`、`dist\GuacWin-Installer.zip`、`dist\GuacWin-Portable.zip`、
-`dist\GuacWin-Full-Source.zip` を作成します (NSIS が必要)。
-`runtime\vm\` にアプライアンスがビルド済みの場合は `dist\GuacWin-Guacd-Appliance.zip`
-(guacd 同梱の initramfs とカーネル) も作成します。
+`dist\GuacWin-Setup-<version>.exe`、`dist\GuacWin-Installer-<version>.zip`、
+`dist\GuacWin-Portable-<version>.zip`、`dist\GuacWin-Full-Source-<version>.zip` を
+作成します (NSIS が必要)。
+`runtime\vm\` にアプライアンスがビルド済みの場合は
+`dist\GuacWin-Guacd-Appliance-<version>.zip` (guacd 同梱の initramfs とカーネル) も
+作成します。
 
 ### guacd アプライアンス
 
@@ -233,7 +274,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ./vm/build-guacd-image.sh --offline
 ```
 
-できた `runtime/vm/` の 2 ファイルは `dist/GuacWin-Guacd-Appliance.zip` としてまとめられ、
+できた `runtime/vm/` の 2 ファイルは `dist/GuacWin-Guacd-Appliance-<version>.zip` としてまとめられ、
 Windows 側の同じ場所に展開すれば起動時のダウンロードが無くなります。
 
 ---

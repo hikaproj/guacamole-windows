@@ -9,9 +9,9 @@
 
 WSL、Docker、Hyper-V の機能追加は不要です。
 
-## 方法 1: NSIS インストーラ (GuacWin-Setup.exe)
+## 方法 1: NSIS インストーラ (GuacWin-Setup-1.0.3.exe)
 
-1. `GuacWin-Setup.exe` を実行します。
+1. `GuacWin-Setup-1.0.3.exe` を実行します。
    SmartScreen の警告が出た場合は「詳細情報」から「実行」を選びます
    (署名がないため。ビルド元が不明な場合は実行しないでください)。
 2. コンポーネントを選びます。
@@ -19,18 +19,26 @@ WSL、Docker、Hyper-V の機能追加は不要です。
    | コンポーネント | 既定 | 説明 |
    | --- | --- | --- |
    | GuacWin 本体 | 必須 | 実行ファイルとドキュメントを Program Files に配置 |
+   | 実行環境を取得 | 選択 | Tomcat / JRE / QEMU / guacd を `runtime\` へダウンロード |
    | スタートメニューのショートカット | 選択 | 管理コンソール・トレイ・README |
    | デスクトップにショートカット | 任意 | |
    | Windows ファイアウォール規則 | 任意 | TCP 38080 をプライベートネットワークに開放 |
    | Windows サービスとして登録 | 任意 | ログオンしていなくても動作 |
    | ログオン時に自動起動 | 任意 | 通知領域へ常駐 |
 
-3. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:38180/` が開きます。
+3. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:38180/` が開きます
+   (既定ではチェックされていません。管理者権限のままブラウザーを開かないためです)。
 
 配置先は `C:\Program Files\GuacWin`、データは `C:\ProgramData\GuacWin` です。
 インストール先は任意のフォルダーを選べます (空白を含むパスも可)。
+既に GuacWin が入っている場合は、そのフォルダーへ上書きします。上書きの前に
+サービス・コンソール・トレイ・QEMU・JRE を停止するため、ファイルが使用中に
+なることはありません (「既にインストールされています」というダイアログも出ません)。
+
 インストーラは完了前に `runtime\` へ実行環境 (約 250 MB) を自動で取得します。
-オフラインで入れたい場合は `GuacWin-Setup.exe /SKIP_RUNTIME` で省略できます。
+オフラインで入れたい場合は `GuacWin-Setup-1.0.3.exe /SKIP_RUNTIME` で省略できます。
+取得に失敗してもインストーラはエラーで止まらず、インストールを完了して
+あとから実行するコマンドを画面に表示します。
 
 ## 方法 2: PowerShell インストーラ
 
@@ -122,16 +130,47 @@ guacwin service status
 
 ## 更新
 
-1. 新しい `GuacWin-Setup.exe` を実行して上書きインストールします
-   (既存のインストールを検出して確認します)。
-2. `data` と `runtime` はそのまま残ります。`guacamole.war` だけ入れ替えたい場合は
+1. 新しい `GuacWin-Setup-<version>.exe` を実行します。既存のインストール先を
+   自動で引き継ぎ、確認なしで上書きします。
+2. `%ProgramData%\GuacWin` の設定と `runtime` はそのまま残ります。
+   `guacamole.war` だけ入れ替えたい場合は
    `runtime\tomcat\webapps\guacamole.war` を置き換えてください。
 
 ## アンインストール
 
-- 「設定 > アプリ > インストールされているアプリ」から `GuacWin` を選びます。
-- または `installer\Uninstall-GuacWin.ps1` を管理者として実行します。
-  設定と実行環境を残すかどうかを確認されます (`-RemoveData` で完全削除)。
+- 「設定 > アプリ > インストールされているアプリ」(Windows 10 は「アプリと機能」) から
+  `GuacWin` を選びます。`installer\Uninstall-GuacWin.exe` が起動します。
+- スタートメニューの「GuacWin > アンインストール」からも実行できます。
+- コマンドで行う場合:
+
+  ```powershell
+  "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.exe" /S
+  ```
+
+`.ps1` 版 (v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 のすべてに対応) を使う場合:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force
+```
+
+オプション:
+
+| オプション | 効果 |
+| --- | --- |
+| `-Root D:\Apps\GuacWin` | インストール先を指定 (省略時はレジストリと既定の場所から探す) |
+| `-RemoveData` | `%ProgramData%\GuacWin` も削除 |
+| `-Force` (`-Yes`) | 確認の入力を省略 |
+
+NSIS 版は `/S` (サイレント) と `/S /REMOVE_DATA` (設定も削除) に対応します。
+サイレント実行で `/REMOVE_DATA` を付けない場合は設定を残します。
+
+アンインストーラはサービス、`guacwin.exe`、`guacwin-tray.exe`、そのインストールの
+`runtime\qemu` の QEMU、`runtime\jre` の `java.exe` を停止してから、
+`runtime` を含むすべてのファイル、ショートカット (全ユーザーと現在のユーザー)、
+レジストリ (64 ビットと WOW6432Node) を削除します。
+
+古いバージョンが「アプリと機能」から消せない場合は、`GuacWin-Setup-1.0.3.exe` を
+一度実行してから上の操作を行ってください。
 
 ## うまくいかないとき
 

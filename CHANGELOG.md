@@ -3,6 +3,70 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.0.3] - 2026-12-06
+
+アンインストールできない問題、インストール中に表示されていたエラー、配布ファイル名を
+修正しました。v1.0.0 から v1.0.2 までのどのバージョンが入っていても、上書きインストールと
+アンインストールができます。
+
+### 修正
+
+- アンインストール
+  - レジストリの `UninstallString` が `Uninstall-GuacWin.ps1` を指していたため、
+    「アプリと機能」からアンインストールを起動できなかった問題を修正。
+    `"<インストール先>\installer\Uninstall-GuacWin.exe"` を指し、
+    `QuietUninstallString` も登録するようにした。
+  - アンインストーラが `runtime` / `installer` を削除しておらずフォルダーが残っていた問題を修正。
+  - サービス (`guacwin.exe service stop` / `uninstall`、`sc stop` / `sc delete`)、
+    `guacwin.exe`、`guacwin-tray.exe`、そのインストールの `runtime\qemu` の QEMU、
+    `runtime\jre` の java.exe を停止してから削除するようにした。
+  - ショートカットを全ユーザーと現在のユーザーの両方から削除するようにした。
+  - レジストリを 64 ビットビューと WOW6432Node の両方から削除するようにした。
+  - `/S` (サイレント) 実行と `/REMOVE_DATA` に対応。対話時は
+    `%ProgramData%\GuacWin` を削除するかを確認する。
+  - `Uninstall-GuacWin.ps1` は v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 のすべてに対応。
+    `-Root` を省略してもレジストリと既定の場所からインストール先を探し、
+    `-Force` (`-Yes`) で対話なし、`-RemoveData` で設定も削除する。
+  - 削除対象が GuacWin のフォルダーかどうかを確認してから削除する安全策を追加。
+- インストール
+  - 既存のバージョンがある場合に「既にインストールされています」というダイアログを
+    出さず、そのフォルダーへ上書きするようにした。上書き前にサービスとプロセスを停止する。
+  - 実行環境の取得に失敗したときにエラーダイアログを出していたのをやめ、
+    インストールは完了させ、あとから実行するコマンドを画面に表示するようにした。
+  - レジストリを 64 ビットビューに統一し (NSIS の既定は WOW6432Node)、
+    `SetRegView` を明示した。
+  - ショートカットを全ユーザー向けに作成し、以前のバージョンが現在のユーザー向けに
+    作ったショートカットを片付けるようにした。
+  - 完了ページの「管理コンソールを起動する」を既定でオフにした (管理者権限で
+    ブラウザーを開かないため)。
+  - `installer/Stop-GuacWinProcesses.ps1` を追加。インストールの上書きと
+    アンインストールの前に、サービス・コンソール・トレイ・QEMU・JRE を停止する。
+- `fetch-runtime.ps1`
+  - PowerShell の厳格モード (`Set-StrictMode -Version 2.0`) で、要素が 1 つのときに
+    `$x[-1]` や `.Count` が文字列の末尾 1 文字を返していた問題を修正
+    (Tomcat と QEMU のバージョン解決)。必ず `@()` で配列にしてから参照する。
+  - `Invoke-WebRequest` の `.Content` が `byte[]` になる場合に対応。
+  - `$LASTEXITCODE` を参照前に初期化。
+  - QEMU のセットアップ後に実行ファイルが現れるまで待つようにした。
+  - ダウンロード中の `$ProgressPreference` を必ず元に戻すようにした。
+- `verify-install.ps1`
+  - インストール版で設定とデータを `%ProgramData%\GuacWin` から読むようにした
+    (従来は `runtime` の隣を探して常に NG になっていた)。
+  - 設定ファイルの項目が欠けていても厳格モードで止まらないようにした。
+- `start-guacd-vm.ps1`
+  - 単体起動でも `-vga none` と `-L <ファームウェア>` を付けるようにした。
+- `stop-guacd-vm.ps1`
+  - このインストールの QEMU だけを停止するようにした (`-Root` を追加)。
+- 配布ファイル名
+  - すべての配布物にバージョンを付けた: `GuacWin-Setup-1.0.3.exe`、
+    `GuacWin-Installer-1.0.3.zip`、`GuacWin-Portable-1.0.3.zip`、
+    `GuacWin-Guacd-Appliance-1.0.3.zip`、`GuacWin-Full-Source-1.0.3.zip`。
+- `Install-GuacWin.ps1`
+  - `UninstallString` を正しい引用符付きの `powershell.exe -NoProfile ...` 形式にし、
+    `QuietUninstallString` も登録するようにした。
+  - 既存のバージョンを停止してからファイルを上書きするようにした。
+  - レジストリを 64 ビットビューと WOW6432Node の両方に登録し、HKCU の古い項目を削除。
+
 ## [1.0.2] - 2026-12-06
 
 Windows 実機で見つかった起動障害の修正、インストールの自動化、Guacamole 設定の
@@ -131,3 +195,4 @@ Windows 実機で見つかった起動障害の修正、インストールの自
 [1.0.0]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.0
 [1.0.1]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.1
 [1.0.2]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.2
+[1.0.3]: https://github.com/hikaproj/guacamole-windows/releases/tag/v1.0.3
