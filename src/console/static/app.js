@@ -113,6 +113,12 @@
   var clr = document.getElementById("log-clear");
   var download = document.getElementById("log-download");
 
+  var lastSeq = 0;
+  Array.prototype.forEach.call(log.querySelectorAll(".log-line[data-seq]"), function (el) {
+    var seq = parseInt(el.getAttribute("data-seq"), 10);
+    if (!isNaN(seq) && seq > lastSeq) { lastSeq = seq; }
+  });
+
   function matches(text) {
     if (!filter || !filter.value) { return true; }
     return text.toLowerCase().indexOf(filter.value.toLowerCase()) !== -1;
@@ -125,11 +131,20 @@
   }
 
   function append(line) {
+    // lastSeq is seeded from the lines the page already contains. Anything at or
+    // below it was rendered before this stream started, so showing it again
+    // would duplicate the log (the page HTML carries the tail, the stream only
+    // carries what happens next).
+    if (line.seq) {
+      if (line.seq <= lastSeq) { return; }
+      lastSeq = line.seq;
+    }
     var time = document.createElement("span");
     time.className = "log-time";
     time.textContent = line.t || "";
     var row = document.createElement("span");
     row.className = "log-line";
+    if (line.seq) { row.setAttribute("data-seq", String(line.seq)); }
     if (/\b(ERROR|FATAL|Exception)\b/.test(line.text)) { row.className += " err"; }
     else if (/\b(WARN|warning)\b/.test(line.text)) { row.className += " warn"; }
     row.appendChild(time);
@@ -179,7 +194,12 @@
     return;
   }
 
-  var source = new EventSource("/api/logs?tail=0");
+  // Ask for the lines after the ones the page already shows. Without this the
+  // stream would either replay the whole buffer (every line twice) or lose a
+  // line that arrives between rendering and connecting.
+  var streamURL = "/api/logs?tail=0";
+  if (lastSeq > 0) { streamURL += "&since=" + lastSeq; }
+  var source = new EventSource(streamURL);
   source.onopen = function () {
     if (streamState) {
       streamState.textContent = "接続中";

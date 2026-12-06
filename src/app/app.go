@@ -276,6 +276,19 @@ func runConsole(args []string) int {
 		return 1
 	}
 
+	// One console per machine: a second one would start a second QEMU and a
+	// second Tomcat against the same ports, which is how an orphan QEMU used to
+	// appear. Report the running instance instead.
+	if message := platform.DescribePort(cfg.ConsolePort); message != "" {
+		fmt.Fprintln(os.Stderr, "GuacWin は既に起動しています。")
+		fmt.Fprintln(os.Stderr, "  "+message)
+		fmt.Fprintln(os.Stderr, "  管理コンソール: "+cfg.ConsoleURL())
+		if cfg.OpenBrowser && !o.noBrowser {
+			_ = platform.OpenBrowser(cfg.ConsoleURL())
+		}
+		return 0
+	}
+
 	app, err := newRuntime(cfg)
 	if err != nil {
 		fatal(err)
@@ -548,6 +561,12 @@ func runDoctor(args []string) int {
 	fmt.Println("----------------------------------------------------------------")
 	check("設定ファイル", fileExists(config.FilePath(cfg.Root)), config.FilePath(cfg.Root))
 	check("Java (JRE)", fileExists(cfg.ResourcePath(cfg.Tomcat.JavaExe)), cfg.ResourcePath(cfg.Tomcat.JavaExe))
+	check("JRE の jvm.cfg", fileExists(filepath.Join(tomcat.JREHome(cfg), "lib", "jvm.cfg")), filepath.Join(tomcat.JREHome(cfg), "lib", "jvm.cfg"))
+	if err := tomcat.CheckJava(cfg.ResourcePath(cfg.Tomcat.JavaExe)); err != nil {
+		fmt.Println("  JRE の実行      : NG (" + err.Error() + ")")
+	} else {
+		fmt.Println("  JRE の実行      : OK (java -version が成功)")
+	}
 	check("Tomcat", fileExists(filepath.Join(cfg.ResourcePath(cfg.Tomcat.Home), "bin", "bootstrap.jar")), cfg.ResourcePath(cfg.Tomcat.Home))
 	check("guacamole.war", fileExists(cfg.ResourcePath(cfg.Tomcat.WarPath)), cfg.ResourcePath(cfg.Tomcat.WarPath))
 	qemu := cfg.ResourcePath(cfg.VM.QemuExe)

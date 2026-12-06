@@ -313,7 +313,7 @@ $sourceDir = Split-Path -Parent $PSScriptRoot
 
 # The version this package installs (VERSION next to the scripts or in the
 # packaged payload).
-$sourceVersion = "1.0.4"
+$sourceVersion = "1.0.5"
 $sourceVersionFile = Join-Path $sourceDir "VERSION"
 if (-not (Test-Path -LiteralPath $sourceVersionFile)) {
     $sourceVersionFile = Join-Path $sourceDir "dist\payload\VERSION"

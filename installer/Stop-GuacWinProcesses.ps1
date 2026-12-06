@@ -12,11 +12,19 @@
     起動している QEMU と java.exe だけを停止します。他の用途で動いている
     QEMU や Java は止めません。
 
+    パスで判定できない場合 (別のアカウントで動くサービスなど) は
+    CommandLine で照合し、それでも分からないときは GuacWin が使うポート
+    (34822 / 38080 / 38005 / 38180) の持ち主を調べます。qemu-system-x86_64.exe
+    がこれらのポートを持っていれば GuacWin のものとみなして停止します。
+
 .PARAMETER Root
     GuacWin のインストール先。
 
 .PARAMETER RemoveService
     Windows サービスの登録 (GuacWin) も削除します。
+
+.PARAMETER TimeoutSeconds
+    終了を待つ秒数。
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File installer\Stop-GuacWinProcesses.ps1 -Root "C:\Program Files\GuacWin" -RemoveService
@@ -31,6 +39,11 @@ param(
 $ErrorActionPreference = "Continue"
 Set-StrictMode -Version 2.0
 $LASTEXITCODE = 0
+
+# The host ports GuacWin listens on. The old process that keeps one of them is
+# what makes the next start fail with
+# "Could not set up host forwarding rule" or "Address already in use".
+$script:GuacWinPorts = @(34822, 38080, 38005, 38180)
 
 function Write-Line {
     param([string]$Message)
@@ -52,11 +65,52 @@ function Get-ExecutablePath {
     return $path
 }
 
+# The command line starts with the executable path, so it can stand in when
+# ExecutablePath is empty (a process of another account, a service).
+function Get-CommandLine {
+    param($ProcessObject)
+    try {
+        $value = $ProcessObject.CommandLine
+        if ($null -ne $value) {
+            return [string]$value
+        }
+    }
+    catch {
+    }
+    return ""
+}
+
+function Test-PathMatch {
+    param(
+        [string]$Path,
+        [string]$CommandLine,
+        [string]$PathPrefix,
+        [string[]]$PathContains
+    )
+    $candidates = @()
+    if ($Path -ne "") { $candidates += $Path }
+    if ($CommandLine -ne "") { $candidates += $CommandLine }
+    foreach ($candidate in $candidates) {
+        $normalised = $candidate.Replace("/", "\")
+        if ($PathPrefix -ne "" -and $normalised.StartsWith($PathPrefix.Replace("/", "\"), [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+        foreach ($needle in $PathContains) {
+            if ($needle -eq "") { continue }
+            if ($normalised.IndexOf($needle.Replace("/", "\"), [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                return $true
+            }
+        }
+    }
+    return $false
+}
+
 function Stop-MatchingProcess {
     param(
         [string]$Name,
         [string]$PathPrefix,
-        [string]$Label
+        [string]$Label,
+        [string[]]$PathContains = @()
     )
     $targets = @()
     try {
@@ -72,12 +126,13 @@ function Stop-MatchingProcess {
         if ($null -eq $item) {
             continue
         }
-        if ($PathPrefix -ne "") {
+        if ($PathPrefix -ne "" -or $PathContains.Count -gt 0) {
             $path = Get-ExecutablePath $item
+            $commandLine = ""
             if ($path -eq "") {
-                continue
+                $commandLine = Get-CommandLine $item
             }
-            if (-not $path.StartsWith($PathPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            if (-not (Test-PathMatch -Path $path -CommandLine $commandLine -PathPrefix $PathPrefix -PathContains $PathContains)) {
                 continue
             }
         }
@@ -101,9 +156,114 @@ function Stop-MatchingProcess {
     }
 }
 
+# Get-NetTCPConnection exists on Windows 8 and later; netstat is the fallback.
+function Get-PortOwnerProcess {
+    param([int]$Port)
+    try {
+        $connections = @(Get-NetTCPConnection -LocalPort $Port -ErrorAction Stop)
+        foreach ($connection in $connections) {
+            if ($null -eq $connection) { continue }
+            if ($connection.State -ne "Listen") { continue }
+            $ownerId = [int]$connection.OwningProcess
+            if ($ownerId -gt 0) { return $ownerId }
+        }
+    }
+    catch {
+    }
+    try {
+        $lines = @(& netstat.exe -ano -p tcp 2>$null)
+        foreach ($line in $lines) {
+            $fields = @(([string]$line) -split "\s+" | Where-Object { $_ -ne "" })
+            if ($fields.Count -lt 5) { continue }
+            if ($fields[0] -ne "TCP") { continue }
+            $endpoint = [string]$fields[1]
+            $colon = $endpoint.LastIndexOf(":")
+            if ($colon -lt 0) { continue }
+            $portText = $endpoint.Substring($colon + 1)
+            if ($portText -ne [string]$Port) { continue }
+            $ownerId = 0
+            try {
+                $ownerId = [int]$fields[$fields.Count - 1]
+            }
+            catch {
+                $ownerId = 0
+            }
+            if ($ownerId -gt 0) { return $ownerId }
+        }
+    }
+    catch {
+    }
+    return 0
+}
+
+function Get-ProcessDetails {
+    param([int]$ProcessId)
+    $name = ""
+    $path = ""
+    try {
+        $process = @(Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId=" + $ProcessId) -ErrorAction SilentlyContinue)
+        if ($process.Count -gt 0 -and $null -ne $process[0]) {
+            $name = [string]$process[0].Name
+            $path = Get-ExecutablePath $process[0]
+        }
+    }
+    catch {
+    }
+    if ($name -eq "") {
+        try {
+            $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+            if ($null -ne $process) {
+                $name = [string]$process.ProcessName + ".exe"
+            }
+        }
+        catch {
+        }
+    }
+    return @{ Name = $name; Path = $path }
+}
+
+# Anything GuacWin left behind on its ports is stopped here even when its path
+# could not be compared (an older installation, a service of another account).
+function Stop-PortOwners {
+    param([string]$RootPath)
+    foreach ($port in $script:GuacWinPorts) {
+        $ownerId = Get-PortOwnerProcess -Port $port
+        if ($ownerId -le 0) {
+            continue
+        }
+        $details = Get-ProcessDetails -ProcessId $ownerId
+        $name = [string]$details.Name
+        $path = [string]$details.Path
+        $ours = $false
+        if ($name -eq "qemu-system-x86_64.exe") {
+            $ours = $true
+        }
+        elseif ($name -eq "java.exe") {
+            if ($path -eq "") {
+                $ours = $false
+            }
+            elseif (Test-PathMatch -Path $path -CommandLine "" -PathPrefix "" -PathContains @("\runtime\jre\", "\GuacWin\")) {
+                $ours = $true
+            }
+        }
+        if ($ours) {
+            try {
+                Stop-Process -Id $ownerId -Force -ErrorAction Stop
+                Write-Line ("    停止: ポート {0} を使用していた {1} (PID {2})" -f $port, $name, $ownerId)
+            }
+            catch {
+                Write-Line ("    [!] ポート {0} の {1} (PID {2}) を停止できませんでした: {3}" -f $port, $name, $ownerId, $_.Exception.Message)
+            }
+        }
+        else {
+            Write-Line ("    [!] ポート {0} は {1} (PID {2}) が使用中です。GuacWin 以外のプロセスは停止しません。" -f $port, $name, $ownerId)
+        }
+    }
+}
+
 if ($Root -ne "") {
     try {
-        $Root = [System.IO.Path]::GetFullPath($Root)
+        $Root = [System.IO.Path]::GetFullPath($Root).TrimEnd("\")
     }
     catch {
         $Root = ""
@@ -155,8 +315,17 @@ Stop-MatchingProcess -Name "guacwin.exe" -PathPrefix "" -Label "guacwin.exe"
 Stop-MatchingProcess -Name "guacwin-tray.exe" -PathPrefix "" -Label "guacwin-tray.exe"
 
 if ($Root -ne "") {
-    Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix (Join-Path $Root "runtime\qemu") -Label "qemu-system-x86_64.exe"
-    Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $Root "runtime\jre") -Label "java.exe"
+    Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix (Join-Path $Root "runtime\qemu") `
+        -PathContains @("\runtime\qemu\", "\GuacWin\runtime\qemu\") -Label "qemu-system-x86_64.exe"
+    Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $Root "runtime\jre") `
+        -PathContains @("\runtime\jre\") -Label "java.exe"
+}
+else {
+    # No root: only the GuacWin layout is known, so match the folders by name.
+    Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix "" `
+        -PathContains @("\GuacWin\runtime\qemu\") -Label "qemu-system-x86_64.exe"
+    Stop-MatchingProcess -Name "java.exe" -PathPrefix "" `
+        -PathContains @("\GuacWin\runtime\jre\") -Label "java.exe"
 }
 
 # 終了を待つ (ファイルのロックが外れるまで少し時間がかかる)
@@ -186,10 +355,26 @@ foreach ($name in $names) {
 # QEMU and the JVM can take a moment to release their files; stop anything
 # that is still there and give Windows time to close the handles.
 if ($Root -ne "") {
-    Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix (Join-Path $Root "runtime\qemu") -Label "qemu-system-x86_64.exe"
-    Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $Root "runtime\jre") -Label "java.exe"
+    Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix (Join-Path $Root "runtime\qemu") `
+        -PathContains @("\runtime\qemu\", "\GuacWin\runtime\qemu\") -Label "qemu-system-x86_64.exe"
+    Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $Root "runtime\jre") `
+        -PathContains @("\runtime\jre\") -Label "java.exe"
 }
+
+# Final sweep: whatever still holds a GuacWin port is asked to leave.
+Write-Line "[*] GuacWin のポートを確認しています"
+Stop-PortOwners -RootPath $Root
 Start-Sleep -Milliseconds 500
+Stop-PortOwners -RootPath $Root
+Start-Sleep -Milliseconds 500
+
+foreach ($port in $script:GuacWinPorts) {
+    $ownerId = Get-PortOwnerProcess -Port $port
+    if ($ownerId -gt 0) {
+        $details = Get-ProcessDetails -ProcessId $ownerId
+        Write-Line ("    [!] ポート {0} はまだ {1} (PID {2}) が使用中です。" -f $port, $details.Name, $ownerId)
+    }
+}
 
 Write-Line "[OK] 停止処理が完了しました。"
 exit 0

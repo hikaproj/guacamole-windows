@@ -4,10 +4,12 @@
 QEMU、カーネル、initramfs、user-mapping.xml の有無を一覧します。
 
 ```
-GuacWin 1.0.0 環境チェック
+GuacWin 1.0.5 環境チェック
 ----------------------------------------------------------------
   [OK] 設定ファイル        C:\ProgramData\GuacWin\config\guacwin.json
   [OK] Java (JRE)          C:\ProgramData\GuacWin\runtime\jre\bin\java.exe
+  [OK] JRE の jvm.cfg      C:\ProgramData\GuacWin\runtime\jre\lib\jvm.cfg
+  JRE の実行      : OK (java -version が成功)
   ...
 ```
 
@@ -127,6 +129,50 @@ netstat -ano | findstr :34822
 
 設定画面で別のポートに変更するか、競合しているプロセスを停止してください。
 
+## 「could not open ...\runtime\jre\lib\jvm.cfg」で Tomcat が終了する
+
+v1.0.5 で修正済みです。JRE の展開が途中で止まり、`bin\java.exe` だけが残った
+状態で「取得済み」と判定されていました。v1.0.5 以降は `lib\jvm.cfg` と
+`java -version` まで確認し、欠けていれば自動で取得し直します。
+
+古いバージョンを使っている場合は、JRE を消してから取得し直してください。
+
+```powershell
+Remove-Item "C:\Program Files\GuacWin\runtime\jre" -Recurse -Force
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\scripts\fetch-runtime.ps1" -Root "C:\Program Files\GuacWin"
+```
+
+## 「Could not set up host forwarding rule 'tcp:127.0.0.1:34822-:4822'」
+
+v1.0.5 で修正済みです。前回の QEMU や java が残ってポートを塞いでいました。
+v1.0.5 以降は起動前に残存プロセスを停止し、ポートの持ち主を調べます。
+それでも出る場合は、そのポートを使っているのが GuacWin 以外のプロセスです。
+
+```powershell
+netstat -ano -p tcp | findstr ":34822"
+tasklist /FI "PID eq <表示された PID>"
+```
+
+GuacWin のものだと確認できたら停止します。
+
+```powershell
+taskkill /PID <PID> /T /F
+```
+
+Windows の予約済み範囲に入っている場合は、次のように確認できます。
+
+```powershell
+netsh int ipv4 show excludedportrange protocol=tcp
+```
+
+Hyper-V / WSL / Docker が確保している範囲なら、
+`%ProgramData%\GuacWin\config\guacwin.json` の `vm.guacdPort` を別の番号に変えるか、
+`netsh int ipv4 set dynamicport tcp` で範囲を調整してください。
+
+## 同じログ行が 2 回表示される
+
+v1.0.5 で修正済みです。ページに表示済みの行を、購読開始時にもう一度送っていました。
+
 ## ログの読み方
 
 | 接頭辞 | 出力元 |
@@ -144,7 +190,7 @@ v1.0.3 で修正済みです。古いバージョンで「アプリと機能」�
 
 ```powershell
 # 1. 新しいインストーラを一度実行してから、アプリと機能から削除する
-GuacWin-Setup-1.0.4.exe
+GuacWin-Setup-1.0.5.exe
 
 # 2. 同梱の PowerShell 版アンインストーラ (v1.0.0 以降のすべてに対応)
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force

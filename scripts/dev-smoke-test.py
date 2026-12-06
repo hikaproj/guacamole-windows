@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -78,6 +79,31 @@ def wait_port(host: str, port: int, timeout: float = 15.0) -> bool:
         except Exception:
             time.sleep(0.2)
     return False
+
+
+def sse_text(url: str, wait: float = 1.5, last_event_id: str = "") -> str:
+    """Read an SSE stream for `wait` seconds and return what arrived."""
+    parsed = urllib.parse.urlparse(url)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=wait)
+    headers = {"Host": "127.0.0.1", "Accept": "text/event-stream"}
+    if last_event_id:
+        headers["Last-Event-ID"] = last_event_id
+    try:
+        conn.request("GET", parsed.path + ("?" + parsed.query if parsed.query else ""), headers=headers)
+        res = conn.getresponse()
+        chunks = []
+        while True:
+            data = res.read1(4096)
+            if not data:
+                break
+            chunks.append(data)
+    except (socket.timeout, TimeoutError):
+        pass
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return b"".join(chunks).decode("utf-8", "replace")
 
 
 def main() -> int:
@@ -258,6 +284,30 @@ def main() -> int:
             check("SSE が text/event-stream を返す", "text/event-stream" in ctype and b"data:" in chunk, ctype)
         except Exception as err:  # timeout is expected: the stream stays open
             check("SSE が text/event-stream を返す", False, str(err))
+
+        # The page is rendered with the log tail it shows, so the stream must not
+        # replay history: that made every line appear twice in 1.0.4.
+        stream = sse_text(base + "/api/logs?tail=0", wait=1.5)
+        check("tail=0 では履歴を再送しない", "data:" not in stream, repr(stream[:80]))
+
+        stream = sse_text(base + "/api/logs?tail=2", wait=1.5)
+        frames = [line for line in stream.splitlines() if line.startswith("data:")]
+        check("tail=2 で 2 行だけ送る", len(frames) == 2, "%d frames" % len(frames))
+        check("SSE の各行に id が付く", stream.count("id: ") == len(frames) and len(frames) > 0)
+
+        last_id = ""
+        for line in stream.splitlines():
+            if line.startswith("id: "):
+                last_id = line[4:].strip()
+        stream = sse_text(base + "/api/logs?tail=0", wait=1.5, last_event_id=last_id)
+        check("Last-Event-ID の続きだけを送る", "data:" not in stream, repr(stream[:80]))
+
+        stream = sse_text(base + "/api/logs?tail=0&since=" + last_id, wait=1.5)
+        check("since 指定では再送しない", "data:" not in stream, repr(stream[:80]))
+
+        status, body = get(base + "/logs")
+        html = body.decode("utf-8")
+        check("ログ行に data-seq が付く", 'data-seq="' in html and "log-line" in html)
 
         # Host header protection
         try:

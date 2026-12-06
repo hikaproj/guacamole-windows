@@ -110,11 +110,25 @@ else {
 }
 
 $java = Join-Path $runtime "jre\bin\java.exe"
+$jvmCfg = Join-Path $runtime "jre\lib\jvm.cfg"
 $javaOk = Test-Path $java
 Report $javaOk "JRE" $java
 if ($javaOk) {
-    $javaVersion = (& $java "-version" 2>&1 | Select-Object -First 1)
-    Write-Host "         $javaVersion"
+    # java.exe alone is not enough: without lib\jvm.cfg the JVM stops at once
+    # with "could not open ...\lib\jvm.cfg" and Tomcat never starts.
+    Report (Test-Path $jvmCfg) "JRE の lib\jvm.cfg" $jvmCfg
+    try {
+        $javaVersion = (& $java "-version" 2>&1 | Select-Object -First 1)
+        if ($LASTEXITCODE -eq 0) {
+            Report $true "JRE の実行" ([string]$javaVersion)
+        }
+        else {
+            Report $false "JRE の実行" ("java -version が終了コード " + $LASTEXITCODE + " で失敗しました")
+        }
+    }
+    catch {
+        Report $false "JRE の実行" $_.Exception.Message
+    }
 }
 
 Report (Test-Path (Join-Path $runtime "tomcat\bin\bootstrap.jar")) "Tomcat" (Join-Path $runtime "tomcat")

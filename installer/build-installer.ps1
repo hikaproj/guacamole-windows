@@ -30,7 +30,7 @@ Set-StrictMode -Version 2.0
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root "dist"
 $payload = Join-Path $dist "payload"
-$version = "1.0.4"
+$version = "1.0.5"
 if (Test-Path (Join-Path $root "VERSION")) {
     $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
 }

@@ -114,7 +114,7 @@
     </div>
     <a class="btn ghost small" href="/logs">{{icon "open"}}<span>すべて表示</span></a>
   </header>
-  <pre class="log" id="log" data-tail="80" data-live="1">{{range .Logs}}<span class="log-line"><span class="log-time">{{clock .Time}}</span> {{.Text}}</span>
+  <pre class="log" id="log" data-tail="80" data-live="1">{{range .Logs}}<span class="log-line" data-seq="{{.Seq}}"><span class="log-time">{{clock .Time}}</span> {{.Text}}</span>
 {{end}}</pre>
 </section>
 

@@ -7,7 +7,7 @@
     サービス、実行中のプロセス (QEMU と JRE を含む)、ファイアウォール規則、
     ショートカット、レジストリの登録情報、インストール先のファイルを削除します。
 
-    GuacWin 1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 / 1.0.4 のどれが入っていても実行できます。
+    GuacWin 1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 / 1.0.4 / 1.0.5 のどれが入っていても実行できます。
     インストール先は -Root、レジストリの InstallLocation、既定の
     Program Files\GuacWin の順に探します。見つかったフォルダーが GuacWin の
     ものかどうかを確認してから削除します。
@@ -127,7 +127,7 @@ function Get-ExecutablePath {
 }
 
 function Stop-MatchingProcess {
-    param([string]$Name, [string]$PathPrefix, [string]$Label)
+    param([string]$Name, [string]$PathPrefix, [string]$Label, [string[]]$PathContains = @())
     $targets = @()
     try {
         $targets = @(Get-CimInstance -ClassName Win32_Process -Filter ("Name='" + $Name + "'") -ErrorAction SilentlyContinue)
@@ -139,10 +139,30 @@ function Stop-MatchingProcess {
         if ($null -eq $item) {
             continue
         }
-        if ($PathPrefix -ne "") {
+        if ($PathPrefix -ne "" -or $PathContains.Count -gt 0) {
             $path = Get-ExecutablePath $item
-            if ($path -eq "") { continue }
-            if (-not $path.StartsWith($PathPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            $commandLine = ""
+            if ($path -eq "") {
+                # A service running as another account hides its path; the
+                # command line starts with it and is often still readable.
+                try {
+                    if ($null -ne $item.CommandLine) { $commandLine = [string]$item.CommandLine }
+                }
+                catch {
+                    $commandLine = ""
+                }
+                if ($commandLine -eq "") { continue }
+            }
+            $haystack = ($path + " " + $commandLine).Replace("/", "\")
+            $matched = $false
+            if ($PathPrefix -ne "" -and $haystack.StartsWith($PathPrefix.Replace("/", "\"), [System.StringComparison]::OrdinalIgnoreCase)) {
+                $matched = $true
+            }
+            foreach ($needle in $PathContains) {
+                if ($needle -eq "") { continue }
+                if ($haystack.IndexOf($needle.Replace("/", "\"), [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $matched = $true }
+            }
+            if (-not $matched) { continue }
         }
         $processId = 0
         try { $processId = [int]$item.ProcessId } catch { $processId = 0 }
@@ -306,8 +326,8 @@ if ($service.Count -gt 0) {
 
 Stop-MatchingProcess -Name "guacwin.exe" -PathPrefix "" -Label "guacwin.exe"
 Stop-MatchingProcess -Name "guacwin-tray.exe" -PathPrefix "" -Label "guacwin-tray.exe"
-Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix (Join-Path $installRoot "runtime\qemu") -Label "qemu-system-x86_64.exe"
-Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $installRoot "runtime\jre") -Label "java.exe"
+Stop-MatchingProcess -Name "qemu-system-x86_64.exe" -PathPrefix (Join-Path $installRoot "runtime\qemu") -PathContains @("\runtime\qemu\", "\GuacWin\runtime\qemu\") -Label "qemu-system-x86_64.exe"
+Stop-MatchingProcess -Name "java.exe" -PathPrefix (Join-Path $installRoot "runtime\jre") -PathContains @("\runtime\jre\") -Label "java.exe"
 Start-Sleep -Milliseconds 800
 
 # コンソールが起動していない場合も、念のため名前で強制終了します。

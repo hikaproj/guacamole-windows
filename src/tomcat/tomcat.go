@@ -8,11 +8,13 @@
 package tomcat
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,6 +23,51 @@ import (
 	"guacwin/src/config"
 	"guacwin/src/guacxml"
 )
+
+// JREHome is the folder that holds bin\java.exe (runtime\jre by default).
+func JREHome(cfg *config.Config) string {
+	return filepath.Dir(filepath.Dir(cfg.ResourcePath(cfg.Tomcat.JavaExe)))
+}
+
+// CheckJava verifies that the JRE can really run.
+//
+// java.exe on its own proves nothing: an extraction that was interrupted, or a
+// merge that skipped locked files, leaves bin\java.exe in place while
+// lib\jvm.cfg is missing. The JVM then exits at once with
+//
+//	Error: could not open `...\runtime\jre\lib\jvm.cfg'
+//
+// which is exactly what a real installation reported. Both the config file and a
+// real "-version" run are checked here, so the console names the problem instead
+// of showing a failed Tomcat.
+func CheckJava(javaExe string) error {
+	if _, err := os.Stat(javaExe); err != nil {
+		return fmt.Errorf("Java (JRE) が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", javaExe)
+	}
+	home := filepath.Dir(filepath.Dir(javaExe))
+	jvmCfg := filepath.Join(home, "lib", "jvm.cfg")
+	if _, err := os.Stat(jvmCfg); err != nil {
+		return fmt.Errorf("JRE が不完全です: %s がありません\n"+
+			"scripts\\fetch-runtime.ps1 を実行すると JRE を取得し直します", jvmCfg)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, javaExe, "-version")
+	cmd.Dir = home
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		detail := strings.TrimSpace(string(out))
+		if i := strings.IndexAny(detail, "\r\n"); i >= 0 {
+			detail = detail[:i]
+		}
+		if detail == "" {
+			detail = err.Error()
+		}
+		return fmt.Errorf("JRE を実行できません: %s\n%s\n"+
+			"scripts\\fetch-runtime.ps1 を実行すると JRE を取得し直します", javaExe, detail)
+	}
+	return nil
+}
 
 // Prepare creates CATALINA_BASE, writes server.xml for the configured ports and
 // deploys guacamole.war. It is idempotent and cheap enough to call on every
@@ -33,8 +80,12 @@ func Prepare(cfg *config.Config, logf func(string, ...any)) error {
 	if _, err := os.Stat(bootstrap); err != nil {
 		return fmt.Errorf("Tomcat が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", home)
 	}
-	if _, err := os.Stat(cfg.ResourcePath(cfg.Tomcat.JavaExe)); err != nil {
-		return fmt.Errorf("Java (JRE) が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", cfg.ResourcePath(cfg.Tomcat.JavaExe))
+	if err := CheckJava(cfg.ResourcePath(cfg.Tomcat.JavaExe)); err != nil {
+		return err
+	}
+	warSrc := cfg.ResourcePath(cfg.Tomcat.WarPath)
+	if st, err := os.Stat(warSrc); err != nil || st.Size() == 0 {
+		return fmt.Errorf("guacamole.war が見つかりません: %s\nscripts\\fetch-runtime.ps1 を実行して実行環境を取得してください", warSrc)
 	}
 
 	for _, d := range []string{base, filepath.Join(base, "logs"), filepath.Join(base, "temp"),
@@ -58,7 +109,6 @@ func Prepare(cfg *config.Config, logf func(string, ...any)) error {
 	}
 
 	// Deploy guacamole.war
-	warSrc := cfg.ResourcePath(cfg.Tomcat.WarPath)
 	warDst := filepath.Join(base, "webapps", cfg.Guac.ContextPath+".war")
 	if err := copyIfNewer(warSrc, warDst); err != nil {
 		return err
@@ -207,6 +257,7 @@ func Ready(cfg *config.Config) bool {
 	checks := []string{
 		filepath.Join(cfg.ResourcePath(cfg.Tomcat.Home), "bin", "bootstrap.jar"),
 		cfg.ResourcePath(cfg.Tomcat.JavaExe),
+		filepath.Join(JREHome(cfg), "lib", "jvm.cfg"),
 		cfg.ResourcePath(cfg.Tomcat.WarPath),
 	}
 	for _, p := range checks {

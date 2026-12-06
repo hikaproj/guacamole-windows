@@ -16,7 +16,7 @@
     <button class="btn small ghost" id="log-clear">{{icon "trash"}}<span>表示をクリア</span></button>
     <button class="btn small ghost" id="log-download">{{icon "download"}}<span>保存</span></button>
   </div>
-  <pre class="log tall" id="log" data-tail="400" data-live="1">{{range .Logs}}<span class="log-line"><span class="log-time">{{clock .Time}}</span> {{.Text}}</span>
+  <pre class="log tall" id="log" data-tail="400" data-live="1">{{range .Logs}}<span class="log-line" data-seq="{{.Seq}}"><span class="log-time">{{clock .Time}}</span> {{.Text}}</span>
 {{end}}</pre>
 </section>
 

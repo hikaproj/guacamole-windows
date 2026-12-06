@@ -21,7 +21,13 @@ const (
 )
 
 // Line is one buffered log record.
+//
+// Seq rises by one for every line the bus ever accepted and never repeats for
+// the life of the process. The console uses it to tell a line the page already
+// rendered from a new one, and to replay exactly what a dropped EventSource
+// connection missed.
 type Line struct {
+	Seq  uint64    `json:"seq"`
 	Time time.Time `json:"time"`
 	Text string    `json:"text"`
 }
@@ -30,6 +36,7 @@ type Line struct {
 type Bus struct {
 	mu   sync.Mutex
 	cap  int
+	seq  uint64
 	ring []Line
 	subs map[chan Line]struct{}
 	now  func() time.Time
@@ -66,8 +73,9 @@ func (b *Bus) Addf(format string, args ...any) {
 }
 
 func (b *Bus) append(text string) {
-	line := Line{Time: b.now(), Text: text}
 	b.mu.Lock()
+	b.seq++
+	line := Line{Seq: b.seq, Time: b.now(), Text: text}
 	if len(b.ring) == b.cap {
 		copy(b.ring, b.ring[1:])
 		b.ring[len(b.ring)-1] = line
@@ -89,15 +97,44 @@ func (b *Bus) append(text string) {
 }
 
 // Tail returns at most n of the most recent lines.
+//
+// n <= 0 means "no history at all" and returns nil. It used to mean "the whole
+// buffer", which made the console render every line twice: once from the HTML
+// the page was built with and again from the log stream it opened with tail=0.
 func (b *Bus) Tail(n int) []Line {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if n <= 0 || n > len(b.ring) {
+	if n <= 0 {
+		return nil
+	}
+	if n > len(b.ring) {
 		n = len(b.ring)
 	}
 	out := make([]Line, n)
 	copy(out, b.ring[len(b.ring)-n:])
 	return out
+}
+
+// Since returns every buffered line with a sequence number greater than seq.
+// A client that reconnects with its last seen sequence number gets exactly the
+// lines it missed, without the lines it already shows.
+func (b *Bus) Since(seq uint64) []Line {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]Line, 0, 16)
+	for _, line := range b.ring {
+		if line.Seq > seq {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// LastSeq is the sequence number of the newest buffered line (0 when empty).
+func (b *Bus) LastSeq() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.seq
 }
 
 // Len reports how many lines are buffered.

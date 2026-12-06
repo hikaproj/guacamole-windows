@@ -1,0 +1,224 @@
+//go:build windows
+
+package platform
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+const processQueryLimitedInformation = 0x1000
+
+// systemExe resolves a Windows tool through %SystemRoot%, because a service
+// started by the Service Control Manager may run with a PATH that does not list
+// System32.
+func systemExe(name string) string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	candidate := filepath.Join(root, "System32", name)
+	if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+		return candidate
+	}
+	return name
+}
+
+var (
+	procOpenProcess                = kernel32.NewProc("OpenProcess")
+	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
+	procCloseHandle                = kernel32.NewProc("CloseHandle")
+)
+
+// ProcessImagePath returns the full path of a running process. An elevated
+// process, or one of another user, cannot always be opened; the empty string
+// then means "unknown", not "not GuacWin".
+func ProcessImagePath(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	handle, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if handle == 0 {
+		return ""
+	}
+	defer procCloseHandle.Call(handle)
+	buf := make([]uint16, 2048)
+	size := uint32(len(buf))
+	ok, _, _ := procQueryFullProcessImageNameW.Call(handle, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if ok == 0 || size == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:size])
+}
+
+// listProcesses returns every process the current user may inspect, with its
+// image path when that can be read.
+func listProcesses() []ProcessInfo {
+	out, err := exec.Command(systemExe("tasklist.exe"), "/FO", "CSV", "/NH").Output()
+	if err != nil {
+		return nil
+	}
+	procs := ParseTasklistCSV(string(out))
+	for i := range procs {
+		// Only the two images GuacWin starts need their full path; opening every
+		// process on the machine would be slow and mostly pointless.
+		if GuacWinImage(procs[i].Name) {
+			procs[i].Path = ProcessImagePath(procs[i].PID)
+		}
+	}
+	return procs
+}
+
+// tcpOwners lists TCP sockets with their owning process.
+func tcpOwners() []TCPOwner {
+	out, err := exec.Command(systemExe("netstat.exe"), "-ano", "-p", "tcp").Output()
+	if err != nil {
+		return nil
+	}
+	return ParseNetstatTCP(string(out))
+}
+
+// PortOwner reports the process listening on port, preferring loopback rows.
+func PortOwner(port int) (ProcessInfo, bool) {
+	var best *TCPOwner
+	for _, owner := range tcpOwners() {
+		if owner.Port != port {
+			continue
+		}
+		if best == nil {
+			copied := owner
+			best = &copied
+			continue
+		}
+		if strings.Contains(owner.Addr, "127.0.0.1") && !strings.Contains(best.Addr, "127.0.0.1") {
+			copied := owner
+			best = &copied
+		}
+	}
+	if best == nil {
+		return ProcessInfo{}, false
+	}
+	info := ProcessInfo{PID: best.PID, Path: ProcessImagePath(best.PID)}
+	info.Name = filepath.Base(info.Path)
+	if info.Name == "" || info.Name == "." {
+		info.Name = imageName(best.PID)
+	}
+	return info, true
+}
+
+// imageName looks a process id up in the task list (used when the path is not
+// readable, for example for a service running as another account).
+func imageName(pid int) string {
+	out, err := exec.Command(systemExe("tasklist.exe"), "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH").Output()
+	if err != nil {
+		return ""
+	}
+	for _, proc := range ParseTasklistCSV(string(out)) {
+		if proc.PID == pid {
+			return proc.Name
+		}
+	}
+	return ""
+}
+
+// TerminateProcess kills pid and its children.
+func TerminateProcess(pid int) error {
+	if pid <= 0 {
+		return fmt.Errorf("無効な PID です: %d", pid)
+	}
+	if out, err := exec.Command(systemExe("taskkill.exe"), "/PID", strconv.Itoa(pid), "/T", "/F").CombinedOutput(); err != nil {
+		return fmt.Errorf("PID %d を終了できません: %v %s", pid, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// StaleGuacWinProcesses returns leftover processes of this GuacWin: QEMU and
+// java.exe started from any GuacWin runtime, plus whatever holds one of ports
+// under one of those image names. Processes that belong to another program are
+// not returned, so the caller never kills them.
+func StaleGuacWinProcesses(ports []int, runtimeDirs []string) []ProcessInfo {
+	var found []ProcessInfo
+	for _, proc := range listProcesses() {
+		if !GuacWinImage(proc.Name) {
+			continue
+		}
+		if pathUnderAny(proc.Path, runtimeDirs) || LooksLikeGuacWinProcess(proc.Name, proc.Path) {
+			found = mergeProcesses(found, proc)
+		}
+	}
+	for _, port := range ports {
+		owner, ok := PortOwner(port)
+		if !ok {
+			continue
+		}
+		if !GuacWinImage(owner.Name) {
+			continue
+		}
+		// A GuacWin image that holds one of our ports is ours even when its
+		// path could not be read (the service runs in another session).
+		if owner.Path == "" || pathUnderAny(owner.Path, runtimeDirs) || LooksLikeGuacWinProcess(owner.Name, owner.Path) {
+			found = mergeProcesses(found, owner)
+		}
+	}
+	return found
+}
+
+// pathUnderAny reports whether path sits below one of dirs.
+func pathUnderAny(path string, dirs []string) bool {
+	if path == "" {
+		return false
+	}
+	cleaned := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		prefix := strings.ToLower(strings.ReplaceAll(strings.TrimRight(dir, "\\/"), "\\", "/")) + "/"
+		if strings.HasPrefix(cleaned, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// DescribePort returns "" when GuacWin may bind port on 127.0.0.1, and
+// otherwise a sentence that names what is in the way.
+func DescribePort(port int) string {
+	if !dialSucceeds(port) {
+		if err := bindable(port); err == nil {
+			return ""
+		}
+		if message := reservedPortMessage(port); message != "" {
+			return message
+		}
+		return fmt.Sprintf("ポート %d を開けません (Windows が拒否しました)", port)
+	}
+	if owner, ok := PortOwner(port); ok {
+		return fmt.Sprintf("ポート %d は %s が使用中です", port, owner.String())
+	}
+	return fmt.Sprintf("ポート %d は別のプロセスが使用中です", port)
+}
+
+// reservedPortMessage explains an excluded port range when the port falls into
+// one (Hyper-V, WSL and Docker reserve blocks of ports at boot).
+func reservedPortMessage(port int) string {
+	out, err := exec.Command(systemExe("netsh.exe"), "int", "ipv4", "show", "excludedportrange", "protocol=tcp").Output()
+	if err != nil {
+		return ""
+	}
+	for _, r := range ParseExcludedPortRanges(string(out)) {
+		if PortInRanges(port, [][2]int{r}) {
+			return fmt.Sprintf("ポート %d は Windows の予約済み範囲 (%d-%d) に入っているため使用できません。"+
+				"Hyper-V / WSL / Docker が確保している可能性があります。"+
+				"GuacWin 設定のポートを変えるか、netsh int ipv4 set dynamicport tcp で範囲を調整してください", port, r[0], r[1])
+		}
+	}
+	return ""
+}

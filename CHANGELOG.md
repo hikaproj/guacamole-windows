@@ -3,6 +3,64 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.0.5] - 2026-12-06
+
+実機で報告された 2 つの起動失敗を根本から直しました。1 つは JRE が不完全なまま
+「取得済み」と判定されていた問題、もう 1 つは前回の QEMU が残ってポートを塞ぎ、
+待ち受け確認が別プロセスに繋がって誤判定していた問題です。管理コンソールのログが
+同じ内容で 2 回表示される問題も直しています。
+
+### 修正
+
+- JRE を中身まで検証するようにした (`runtime\jre\lib\jvm.cfg` の欠落)
+  - 実機では `Error: could not open 'C:\Program Files\GuacWin\runtime\jre\lib\jvm.cfg'`
+    で Tomcat が即終了していた。`bin\java.exe` だけを見て「取得済み」と判定して
+    いたため、欠けた JRE がそのまま残り続けていた。
+  - `scripts\fetch-runtime.ps1` は `bin\java.exe`、`lib\jvm.cfg`、
+    `java -version` の終了コード 0 まで確認し、1 つでも欠けていれば
+    JRE を取得し直すようにした。
+  - 使用中で削除できないときは `runtime\jre.incomplete-<日時>` に退避してから
+    展開し直す (元のファイルは残る)。
+  - 展開後の `java.exe` まで確認し、それでも不完全なら理由を明示して失敗する。
+  - `runtime\jre\jdk-21...\bin\java.exe` のような二重階層を検出して 1 段上げる
+    `Repair-SingleNest` を追加。Tomcat も同じように確認する。
+  - 展開したアーカイブを `runtime\cache` に残し、ネットワークなしでも再展開できる。
+  - `Merge` 時のコピー失敗を握りつぶさず、失敗したパスを報告するようにした。
+  - Go 側は Tomcat 起動前に `lib\jvm.cfg` と `guacamole.war` を確認し、
+    どちらが欠けているかをログに出す。`guacwin doctor` と
+    `scripts\verify-install.ps1` も同じ点を点検する。
+- 前回の QEMU / java.exe が残ってポートを塞ぐ問題
+  - 実機では `Could not set up host forwarding rule 'tcp:127.0.0.1:34822-:4822'`
+    で新しい QEMU が終了したのに、`127.0.0.1:34822` では古いプロセスが応答した
+    ため「guacd が応答しました」と誤判定し、Tomcat の起動まで進んでいた。
+  - 起動前に、この GuacWin の `runtime\qemu` / `runtime\jre` から起動した
+    残存プロセス (古いインストールやサービスのものを含む) を停止し、
+    ポートの解放を待つようにした。
+  - ポートの持ち主を調べ、GuacWin 以外のプロセスなら停止せずに
+    「どのポートをどのプロセスが使っているか」をログに出す。
+  - Windows の予約済みポート範囲 (Hyper-V / WSL / Docker) に入っている場合は
+    その旨と対処方法を出す。
+  - QEMU / java の終了と待ち受け確認を連動させ、プロセスが終了した時点で
+    「300 秒待機して応答なし」ではなく実際の終了理由を出す。
+  - 管理コンソールのポートが既に使用中のときは、2 つ目のスタックを起動せずに
+    「既に起動しています」と表示する。
+  - `installer\Stop-GuacWinProcesses.ps1` と `Uninstall-GuacWin.ps1` は、
+    `ExecutablePath` が取れないときに `CommandLine` で照合し、
+    最後にポートの持ち主 (34822 / 38080 / 38005 / 38180) も確認する。
+- 管理コンソールのログが 2 重に表示される問題
+  - ページはサーバー側でログの末尾を描画し、その後 `tail=0` で購読していたが、
+    `logbus.Tail(0)` が「全件」を返していたため、同じ行がもう一度流れていた。
+  - `Tail(0)` は「履歴なし」に変更し、購読はページが表示している最後の行
+    (`since`) より後だけを送るようにした。再接続時は `Last-Event-ID` で
+    取りこぼした行だけを送る。
+  - ログ行に通し番号 (`seq`) を付け、画面側でも二重表示を防ぐ。
+
+### 追加
+
+- `go test` に、残存プロセスの誤判定・ポートの持ち主の解析・JRE の不完全検出の
+  回帰テストを追加。
+- `scripts\dev-smoke-test.py` に、ログを 2 重に送らないことの確認を追加。
+
 ## [1.0.4] - 2026-12-06
 
 実行環境の自動取得が動いていないように見えた問題を直し、インストール済みの

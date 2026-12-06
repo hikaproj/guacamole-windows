@@ -27,6 +27,17 @@ func runTray(args []string) int {
 		fatal(err)
 		return 1
 	}
+	// The tray serves the same console; do not start a second stack when one is
+	// already answering.
+	if message := platform.DescribePort(cfg.ConsolePort); message != "" {
+		fmt.Fprintln(os.Stderr, "GuacWin は既に起動しています。")
+		fmt.Fprintln(os.Stderr, "  "+message)
+		fmt.Fprintln(os.Stderr, "  管理コンソール: "+cfg.ConsoleURL())
+		if cfg.OpenBrowser && !o.noBrowser {
+			_ = platform.OpenBrowser(cfg.ConsoleURL())
+		}
+		return 0
+	}
 	app, err := newRuntime(cfg)
 	if err != nil {
 		fatal(err)

@@ -48,6 +48,45 @@ func TestWriterBuffersPartialLines(t *testing.T) {
 	w.Flush()
 }
 
+func TestTailZeroMeansNoHistory(t *testing.T) {
+	b := New(10)
+	b.Add("one")
+	b.Add("two")
+	if got := b.Tail(0); len(got) != 0 {
+		t.Fatalf("Tail(0) must return nothing, got %d lines", len(got))
+	}
+	if got := b.Tail(1); len(got) != 1 || got[0].Text != "two" {
+		t.Fatalf("unexpected Tail(1): %+v", got)
+	}
+}
+
+func TestSeqRisesAndSinceReplaysTheGap(t *testing.T) {
+	b := New(4)
+	for _, s := range []string{"a", "b", "c", "d", "e"} {
+		b.Add(s)
+	}
+	tail := b.Tail(5)
+	if len(tail) != 4 {
+		t.Fatalf("len = %d", len(tail))
+	}
+	for i := 1; i < len(tail); i++ {
+		if tail[i].Seq != tail[i-1].Seq+1 {
+			t.Fatalf("sequence numbers must rise by one: %+v", tail)
+		}
+	}
+	if b.LastSeq() != tail[len(tail)-1].Seq {
+		t.Fatalf("LastSeq = %d, newest line = %d", b.LastSeq(), tail[len(tail)-1].Seq)
+	}
+	// A client that saw the line before "d" gets d and e, nothing else.
+	got := b.Since(tail[0].Seq)
+	if len(got) != 3 || got[0].Text != "c" || got[2].Text != "e" {
+		t.Fatalf("unexpected Since: %+v", got)
+	}
+	if got := b.Since(b.LastSeq()); len(got) != 0 {
+		t.Fatalf("Since(newest) must be empty, got %d lines", len(got))
+	}
+}
+
 func TestSubscribeReceivesAndCancels(t *testing.T) {
 	b := New(10)
 	ch, cancel := b.Subscribe()

@@ -14,7 +14,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -220,6 +222,17 @@ func (s *Supervisor) startAll() {
 		return
 	}
 
+	// 0. Anything this installation left behind in an earlier run would hold the
+	//    ports GuacWin needs. Clearing it first is what makes a restart work.
+	//    An external guacd (VM disabled) may legitimately own its port, so the
+	//    reclaim only runs for the appliance.
+	if s.cfg.VM.Enabled {
+		if err := s.clearStaleProcesses("guacd", []int{s.cfg.VM.GuacdPort}); err != nil {
+			s.fail(s.guacd, err)
+			return
+		}
+	}
+
 	// 1. guacd appliance
 	if err := s.startGuacd(); err != nil {
 		return
@@ -227,8 +240,14 @@ func (s *Supervisor) startAll() {
 	addr := s.cfg.GuacdAddress()
 	s.bus.Addf("[guacwin] guacd の待ち受けを確認しています (%s)", addr)
 	wait := 300 * time.Second // 初回起動では guacamole-server の導入に時間がかかる
-	if !waitTCP(addr, wait, s.guacdDone()) {
-		s.fail(s.guacd, fmt.Errorf("%s で応答がありません (%.0f 秒待機)", addr, wait.Seconds()))
+	if err := waitTCPProcess(addr, wait, s.guacdProc()); err != nil {
+		if errors.Is(err, errProcessExited) {
+			// watch() already logged the exit and stored the detail; do not
+			// repeat it, just stop the start sequence here.
+			s.noteFailed(s.guacd, err)
+			return
+		}
+		s.fail(s.guacd, err)
 		return
 	}
 	s.setState(s.guacd, Running, fmt.Sprintf("127.0.0.1:%d で待ち受け中", s.cfg.VM.GuacdPort))
@@ -240,19 +259,117 @@ func (s *Supervisor) startAll() {
 	}
 	url := s.cfg.GuacamoleURL()
 	s.bus.Addf("[guacwin] Guacamole の応答を確認しています (%s)", url)
-	if !waitHTTP(url, 240*time.Second, s.tomcatDone()) {
-		s.fail(s.tomcat, fmt.Errorf("%s で応答がありません", url))
+	if err := waitHTTPProcess(url, 240*time.Second, s.tomcatProc()); err != nil {
+		if errors.Is(err, errProcessExited) {
+			s.noteFailed(s.tomcat, err)
+			return
+		}
+		s.fail(s.tomcat, err)
 		return
 	}
 	s.setState(s.tomcat, Running, "Guacamole を配信中: "+url)
 	s.bus.Addf("[guacwin] 起動が完了しました: %s", url)
 }
 
+// clearStaleProcesses removes GuacWin processes left over from an earlier run
+// (or from a Windows service of the same installation) that still hold one of
+// ports, and reports a port that some other program keeps.
+func (s *Supervisor) clearStaleProcesses(label string, ports []int) error {
+	dirs := []string{s.cfg.RuntimeBase()}
+	if qemu := s.cfg.ResourcePath(s.cfg.VM.QemuExe); qemu != "" {
+		dirs = append(dirs, filepath.Dir(qemu))
+	}
+	// Never touch the processes this supervisor started a moment ago: the
+	// Tomcat step clears its ports while the guacd QEMU is already running.
+	own := map[int]bool{os.Getpid(): true}
+	s.mu.Lock()
+	if s.guacd.proc != nil {
+		own[s.guacd.proc.PID()] = true
+	}
+	if s.tomcat.proc != nil {
+		own[s.tomcat.proc.PID()] = true
+	}
+	s.mu.Unlock()
+
+	stale := platform.StaleGuacWinProcesses(ports, dirs)
+	stopped := 0
+	for _, proc := range stale {
+		if own[proc.PID] {
+			continue
+		}
+		s.bus.Addf("[guacwin] 前回の %s が残っています: %s。停止します", label, proc.String())
+		if err := platform.TerminateProcess(proc.PID); err != nil {
+			s.bus.Addf("[guacwin] 停止できませんでした: %v", err)
+			continue
+		}
+		stopped++
+	}
+	if stopped > 0 {
+		if err := waitPortsFree(ports, 10*time.Second); err != nil {
+			return err
+		}
+		s.bus.Addf("[guacwin] ポート %s を解放しました", joinPorts(ports))
+	}
+	for _, port := range ports {
+		if message := platform.DescribePort(port); message != "" {
+			return fmt.Errorf("%s。使用中のプロセスを終了してから再試行してください", message)
+		}
+	}
+	return nil
+}
+
+// noteFailed keeps the detail watch() recorded but mirrors the failure into
+// LastError with the component name, without a second log line.
+func (s *Supervisor) noteFailed(c *component, err error) {
+	s.mu.Lock()
+	if c.state != Failed {
+		c.state = Failed
+		c.since = time.Now()
+	}
+	s.lastErr = c.name + ": " + strings.TrimSpace(err.Error())
+	s.mu.Unlock()
+}
+
+// waitPortsFree waits until nothing listens on any of ports.
+func waitPortsFree(ports []int, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		busy := ""
+		for _, port := range ports {
+			conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 500*time.Millisecond)
+			if err == nil {
+				_ = conn.Close()
+				busy = strconv.Itoa(port)
+				break
+			}
+		}
+		if busy == "" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("ポート %s が %0.0f 秒たっても解放されません", busy, timeout.Seconds())
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// joinPorts renders port numbers for a log line.
+func joinPorts(ports []int) string {
+	out := ""
+	for i, port := range ports {
+		if i > 0 {
+			out += ", "
+		}
+		out += strconv.Itoa(port)
+	}
+	return out
+}
+
 func (s *Supervisor) startGuacd() error {
 	cfg := s.cfg
 	if !cfg.VM.Enabled {
 		addr := cfg.GuacdAddress()
-		if waitTCP(addr, 3*time.Second, nil) {
+		if waitTCP(addr, 3*time.Second) {
 			s.setState(s.guacd, Running, "外部 guacd に接続: "+addr)
 			s.bus.Addf("[guacwin] 外部 guacd (%s) を使用します", addr)
 			return nil
@@ -314,6 +431,12 @@ func (s *Supervisor) startGuacd() error {
 func (s *Supervisor) startTomcat() error {
 	cfg := s.cfg
 	s.setState(s.tomcat, Starting, "Tomcat を準備しています")
+	// A java.exe left behind by an earlier run keeps 38080 and 38005 busy; stop
+	// it before Tomcat tries to bind.
+	if err := s.clearStaleProcesses("java", []int{cfg.Tomcat.Port, cfg.Tomcat.ShutdownPort}); err != nil {
+		s.fail(s.tomcat, err)
+		return err
+	}
 	if err := tomcat.Prepare(cfg, func(f string, a ...any) { s.bus.Addf("[guacwin] "+f, a...) }); err != nil {
 		s.fail(s.tomcat, err)
 		return err
@@ -474,26 +597,84 @@ func (s *Supervisor) Status() Status {
 	return st
 }
 
-func (s *Supervisor) guacdDone() <-chan struct{} {
+func (s *Supervisor) guacdProc() *platform.Process {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.guacd.proc == nil {
-		return nil
-	}
-	return s.guacd.proc.Done()
+	return s.guacd.proc
 }
 
-func (s *Supervisor) tomcatDone() <-chan struct{} {
+func (s *Supervisor) tomcatProc() *platform.Process {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.tomcat.proc == nil {
-		return nil
-	}
-	return s.tomcat.proc.Done()
+	return s.tomcat.proc
 }
 
-// waitTCP polls addr until something listens on it.
-func waitTCP(addr string, timeout time.Duration, abort <-chan struct{}) bool {
+// errProcessExited means the supervised process died before it answered.
+var errProcessExited = errors.New("プロセスが終了しました")
+
+// waitTCPProcess waits until addr accepts a connection while the process p is
+// still alive. A connection that succeeds because some other program holds the
+// port is not enough: if p has exited, the wait fails at once with
+// errProcessExited, and the caller reports the real reason instead of waiting
+// out a five minute timeout.
+func waitTCPProcess(addr string, timeout time.Duration, p *platform.Process) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if p != nil && !p.Running() {
+			return fmt.Errorf("%w: %s", errProcessExited, exitDetail(p))
+		}
+		conn, err := net.DialTimeout("tcp", addr, 1*time.Second)
+		if err == nil {
+			_ = conn.Close()
+			// The port answered; make sure the answer came from a stack that is
+			// still ours before declaring success.
+			if p == nil || p.Running() {
+				return nil
+			}
+			return fmt.Errorf("%w: %s", errProcessExited, exitDetail(p))
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s で応答がありません (%.0f 秒待機)", addr, timeout.Seconds())
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// waitHTTPProcess is waitTCPProcess for an HTTP endpoint.
+func waitHTTPProcess(url string, timeout time.Duration, p *platform.Process) error {
+	client := &http.Client{Timeout: 5 * time.Second}
+	deadline := time.Now().Add(timeout)
+	for {
+		if p != nil && !p.Running() {
+			return fmt.Errorf("%w: %s", errProcessExited, exitDetail(p))
+		}
+		resp, err := client.Get(url)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode < 400 && (p == nil || p.Running()) {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s で応答がありません", url)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// exitDetail renders why a process ended.
+func exitDetail(p *platform.Process) string {
+	if p == nil {
+		return "プロセスがありません"
+	}
+	if err := p.Err(); err != nil {
+		return err.Error()
+	}
+	return fmt.Sprintf("終了コード %d", p.ExitCode())
+}
+
+// waitTCP polls addr until something listens on it (used for an external guacd).
+func waitTCP(addr string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
 		conn, err := net.DialTimeout("tcp", addr, 1*time.Second)
@@ -501,43 +682,10 @@ func waitTCP(addr string, timeout time.Duration, abort <-chan struct{}) bool {
 			_ = conn.Close()
 			return true
 		}
-		if abort != nil {
-			select {
-			case <-abort:
-				return false
-			default:
-			}
-		}
 		if time.Now().After(deadline) {
 			return false
 		}
 		time.Sleep(500 * time.Millisecond)
-	}
-}
-
-// waitHTTP polls url until it answers with any 2xx/3xx status.
-func waitHTTP(url string, timeout time.Duration, abort <-chan struct{}) bool {
-	client := &http.Client{Timeout: 5 * time.Second}
-	deadline := time.Now().Add(timeout)
-	for {
-		resp, err := client.Get(url)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode < 400 {
-				return true
-			}
-		}
-		if abort != nil {
-			select {
-			case <-abort:
-				return false
-			default:
-			}
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(time.Second)
 	}
 }
 

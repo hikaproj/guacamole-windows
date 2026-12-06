@@ -210,14 +210,120 @@ function Remove-Path {
 }
 
 # Copy the contents of Source into Destination, merging with what is there.
+# Returns the paths that could not be copied: a silent -ErrorAction SilentlyContinue
+# here used to leave a JRE without lib\jvm.cfg while bin\java.exe existed, which
+# the next run then accepted as "already installed".
 function Copy-Tree {
     param([string]$Source, [string]$Destination)
+    $failed = @()
     if (-not (Test-Path -LiteralPath $Destination)) {
         New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     }
     foreach ($child in @(Get-ChildItem -LiteralPath $Source -Force)) {
-        Copy-Item -LiteralPath $child.FullName -Destination $Destination -Recurse -Force -ErrorAction SilentlyContinue
+        $copied = $false
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            try {
+                Copy-Item -LiteralPath $child.FullName -Destination $Destination -Recurse -Force -ErrorAction Stop
+                $copied = $true
+                break
+            }
+            catch {
+                Start-Sleep -Milliseconds (300 * $attempt)
+            }
+        }
+        if (-not $copied) {
+            $failed += [string]$child.FullName
+            Write-Warn2 ("コピーできませんでした: " + $child.FullName)
+        }
     }
+    return $failed
+}
+
+# Move a folder out of the way when it cannot be deleted (a running java.exe or
+# a virus scanner still holds a file). The original stays for the user to inspect.
+function Remove-OrRename {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $true }
+    if (Remove-Path $Path) { return $true }
+    $aside = $Path + ".incomplete-" + (Get-Date).ToString("yyyyMMdd-HHmmss")
+    try {
+        Move-Item -LiteralPath $Path -Destination $aside -Force -ErrorAction Stop
+        Write-Warn2 ("使用中のため別名に退避しました: " + $Path + " -> " + $aside)
+        return (-not (Test-Path -LiteralPath $Path))
+    }
+    catch {
+        Write-Warn2 ("退避できませんでした: " + $Path + ": " + $_.Exception.Message)
+        return $false
+    }
+}
+
+# Lift the contents of a single nested folder one level up. An archive that was
+# copied instead of moved, or a partly finished move, can leave
+# runtime\jre\jdk-21.0.9-jre\bin\java.exe behind, which the path based checks
+# would then never find again.
+function Repair-SingleNest {
+    param(
+        [Parameter(Mandatory = $true)][string]$Target,
+        [Parameter(Mandatory = $true)][string]$Required
+    )
+    if (-not (Test-Path -LiteralPath $Target)) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $Target $Required)) { return $true }
+    $children = @(Get-ChildItem -LiteralPath $Target -Force -ErrorAction SilentlyContinue)
+    $dirs = @($children | Where-Object { $null -ne $_ -and $_.PSIsContainer })
+    if ($dirs.Count -ne 1) { return $false }
+    $inner = [string]$dirs[0].FullName
+    if (-not (Test-Path -LiteralPath (Join-Path $inner $Required))) { return $false }
+    Write-Warn2 ("二重のフォルダーを修正しています: " + $inner + " -> " + $Target)
+    foreach ($item in @(Get-ChildItem -LiteralPath $inner -Force)) {
+        $destination = Join-Path $Target $item.Name
+        if (Test-Path -LiteralPath $destination) {
+            Remove-Path $destination | Out-Null
+        }
+        try {
+            Move-Item -LiteralPath $item.FullName -Destination $destination -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Warn2 ("移動できませんでした: " + $item.FullName + ": " + $_.Exception.Message)
+        }
+    }
+    Remove-Path $inner | Out-Null
+    return (Test-Path -LiteralPath (Join-Path $Target $Required))
+}
+
+# Run `java -version` and report whether the JVM really started.
+function Test-JavaRuns {
+    param([Parameter(Mandatory = $true)][string]$JavaExe)
+    if (-not (Test-Path -LiteralPath $JavaExe)) { return $false }
+    $previous = $ErrorActionPreference
+    $code = 1
+    $output = ""
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = (& $JavaExe "-version" 2>&1 | Out-String)
+        $code = $LASTEXITCODE
+    }
+    catch {
+        return $false
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) { return $false }
+    return ($output -match "version")
+}
+
+# A JRE is usable only when bin\java.exe, lib\jvm.cfg and a working `java -version`
+# are all present. Testing java.exe alone is what let a half extracted JRE stay in
+# place: Tomcat then died with
+#   Error: could not open `...\runtime\jre\lib\jvm.cfg'
+function Test-JavaHome {
+    # $Home is a read-only automatic variable in PowerShell, so the folder is
+    # called $JreDir.
+    param([Parameter(Mandatory = $true)][string]$JreDir)
+    $javaExe = Join-Path $JreDir "bin\java.exe"
+    if (-not (Test-Path -LiteralPath $javaExe)) { return $false }
+    if (-not (Test-Path -LiteralPath (Join-Path $JreDir "lib\jvm.cfg"))) { return $false }
+    return (Test-JavaRuns -JavaExe $javaExe)
 }
 
 # Stop the QEMU and java.exe that belong to this installation. Other QEMU or
@@ -394,8 +500,11 @@ function Move-SingleChild {
         if (Test-Path -LiteralPath $Destination) {
             if (-not (Remove-Path $Destination)) {
                 Write-Warn2 "既存のフォルダーを削除できないため、上書きします: $Destination"
-                Copy-Tree $child $Destination
+                $failed = @(Copy-Tree $child $Destination)
                 Remove-Path $Source | Out-Null
+                if ($failed.Count -gt 0) {
+                    throw ("展開したファイルの一部を配置できませんでした: " + ($failed -join ", "))
+                }
                 return
             }
         }
@@ -407,8 +516,11 @@ function Move-SingleChild {
             Remove-Path $Destination | Out-Null
         }
         if (Test-Path -LiteralPath $Destination) {
-            Copy-Tree $Source $Destination
+            $failed = @(Copy-Tree $Source $Destination)
             Remove-Path $Source | Out-Null
+            if ($failed.Count -gt 0) {
+                throw ("展開したファイルの一部を配置できませんでした: " + ($failed -join ", "))
+            }
             return
         }
         Move-Item -LiteralPath $Source -Destination $Destination -Force
@@ -597,31 +709,54 @@ function Install-Tomcat {
         throw
     }
     $staging = Join-Path $script:Runtime "tomcat-staging"
+    Remove-Path $staging | Out-Null
     Expand-ZipArchive -ZipPath $zipPath -Destination $staging
     if (Test-Path -LiteralPath $script:TomcatHome) {
-        Remove-Path $script:TomcatHome | Out-Null
+        if (-not (Remove-OrRename -Path $script:TomcatHome)) {
+            throw "既存の Tomcat を置き換えられません (使用中): $($script:TomcatHome)"
+        }
     }
     Move-SingleChild -Source $staging -Destination $script:TomcatHome
-    Remove-Path $zipPath | Out-Null
+    Repair-SingleNest -Target $script:TomcatHome -Required "bin\catalina.jar" | Out-Null
+    if (-not (Test-TomcatReady)) {
+        throw "Tomcat の展開が不完全です (bin\catalina.jar がありません): $($script:TomcatHome)"
+    }
     Write-Ok "Tomcat $version を配置しました: $($script:TomcatHome)"
 }
 
 function Install-Java {
     $javaExe = Join-Path $script:JreHome "bin\java.exe"
-    if ((-not $Force) -and (Test-Path -LiteralPath $javaExe)) {
+    if ((-not $Force) -and (Test-JavaHome -JreDir $script:JreHome)) {
         Write-Ok "JRE は取得済みです: $($script:JreHome)"
         return
+    }
+    if (Test-Path -LiteralPath $script:JreHome) {
+        if (Test-Path -LiteralPath $javaExe) {
+            Write-Warn2 "JRE が不完全です (lib\jvm.cfg がないか java -version が失敗)。取得し直します: $($script:JreHome)"
+        }
+        else {
+            Write-Warn2 "JRE を展開し直します: $($script:JreHome)"
+        }
+        if (-not (Remove-OrRename -Path $script:JreHome)) {
+            throw "既存の JRE を置き換えられません (使用中): $($script:JreHome)"
+        }
     }
     $url = "https://api.adoptium.net/v3/binary/latest/$JavaVersion/ga/windows/x64/jre/hotspot/normal/eclipse"
     $zipPath = Join-Path $script:CacheDir "temurin-jre-$JavaVersion-x64.zip"
     Get-File -Url $url -Destination $zipPath | Out-Null
     $staging = Join-Path $script:Runtime "jre-staging"
+    Remove-Path $staging | Out-Null
     Expand-ZipArchive -ZipPath $zipPath -Destination $staging
-    if (Test-Path -LiteralPath $script:JreHome) {
-        Remove-Path $script:JreHome | Out-Null
-    }
     Move-SingleChild -Source $staging -Destination $script:JreHome
-    Remove-Path $zipPath | Out-Null
+    Repair-SingleNest -Target $script:JreHome -Required "bin\java.exe" | Out-Null
+    # Keep the archive in runtime\cache: repairing a broken extraction then works
+    # without network access.
+    if (-not (Test-JavaHome -JreDir $script:JreHome)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $script:JreHome "lib\jvm.cfg"))) {
+            throw "JRE の展開が不完全です (lib\jvm.cfg がありません): $($script:JreHome)`nアーカイブ: $zipPath"
+        }
+        throw "JRE を実行できません (java -version が失敗): $($script:JreHome)"
+    }
     Write-Ok "JRE を配置しました: $($script:JreHome)"
 }
 

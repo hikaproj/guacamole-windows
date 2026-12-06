@@ -489,26 +489,43 @@ func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	tail := 200
+	tail := 0
 	if v := r.URL.Query().Get("tail"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 2000 {
 			tail = n
 		}
 	}
 	send := func(l logbus.Line) bool {
-		payload, err := json.Marshal(map[string]string{
+		payload, err := json.Marshal(map[string]any{
+			"seq":  l.Seq,
 			"t":    l.Time.Format("15:04:05"),
 			"text": l.Text,
 		})
 		if err != nil {
 			return true
 		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+		// The id lets EventSource send Last-Event-ID when it reconnects, so the
+		// next connection replays only what the browser missed.
+		if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", l.Seq, payload); err != nil {
 			return false
 		}
 		return true
 	}
-	for _, l := range s.bus.Tail(tail) {
+	// No history unless asked for: the page is built with the tail it shows, and
+	// replaying the buffer here would print every line twice. A reconnecting
+	// client says which line it saw last and gets only the newer ones.
+	history := s.bus.Tail(tail)
+	if v := r.URL.Query().Get("since"); v != "" {
+		if seq, err := strconv.ParseUint(v, 10, 64); err == nil {
+			history = s.bus.Since(seq)
+		}
+	}
+	if id := strings.TrimSpace(r.Header.Get("Last-Event-ID")); id != "" {
+		if seq, err := strconv.ParseUint(id, 10, 64); err == nil {
+			history = s.bus.Since(seq)
+		}
+	}
+	for _, l := range history {
 		if !send(l) {
 			return
 		}
