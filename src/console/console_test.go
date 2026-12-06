@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"guacwin/src/config"
 	"guacwin/src/consoleclient"
+	"guacwin/src/guacxml"
 	"guacwin/src/logbus"
 	"guacwin/src/session"
 	"guacwin/src/supervisor"
@@ -183,6 +185,64 @@ func TestSessionRulesAppearOnThePages(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/connections is missing %q", want)
 		}
+	}
+}
+
+// TestSaveStandardSessionTimeout covers the settings form: the standard rule is
+// stored and written to guacamole.properties as api-session-timeout.
+func TestSaveStandardSessionTimeout(t *testing.T) {
+	srv, cfg, stop := testServer(t)
+	defer stop()
+
+	form := url.Values{}
+	form.Set("token", srv.Token())
+	form.Set("standardMinutes", "90")
+	resp, err := http.PostForm(cfg.ConsoleURL()+"session/save", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /session/save = %d", resp.StatusCode)
+	}
+
+	store, err := cfg.SessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Standard.Mode != session.ModeMinutes || store.Standard.Minutes != 90 {
+		t.Fatalf("standard = %+v", store.Standard)
+	}
+	props, err := guacxml.LoadProperties(cfg.PropertiesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := props.Value("api-session-timeout"); got != "90" {
+		t.Fatalf("api-session-timeout = %q", got)
+	}
+}
+
+// TestSaveStandardSessionTimeoutRejectsZero covers the Guacamole behaviour that
+// makes 0 minutes expire every session almost at once.
+func TestSaveStandardSessionTimeoutRejectsZero(t *testing.T) {
+	srv, cfg, stop := testServer(t)
+	defer stop()
+
+	form := url.Values{}
+	form.Set("token", srv.Token())
+	form.Set("standardMinutes", "0")
+	resp, err := http.PostForm(cfg.ConsoleURL()+"session/save", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	store, err := cfg.SessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Standard.Minutes == 0 {
+		t.Fatal("0 minutes must be refused")
 	}
 }
 
