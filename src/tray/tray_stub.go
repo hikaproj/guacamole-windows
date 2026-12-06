@@ -6,16 +6,17 @@ import "errors"
 
 // Options mirrors the Windows implementation.
 type Options struct {
-	Title     string
-	Tooltip   string
-	IconPath  string
-	OnConsole func()
-	OnGuac    func()
-	OnStart   func()
-	OnStop    func()
-	OnRestart func()
-	OnQuit    func()
-	StateFor  func() (running bool, busy bool)
+	Title       string
+	Tooltip     string
+	IconPath    string
+	OnConsole   func()
+	OnGuac      func()
+	OnStart     func()
+	OnStop      func()
+	OnRestart   func()
+	OnAutoStart func()
+	OnQuit      func()
+	StateFor    func() (running bool, busy bool)
 }
 
 // ErrUnsupported is returned on platforms without a notification area.

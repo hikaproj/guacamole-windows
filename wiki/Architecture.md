@@ -30,6 +30,21 @@ flowchart LR
     G -->|RDP 3389 / VNC 5900 / SSH 22| R
 ```
 
+## 自動起動とサービス
+
+`guacwin-autostart.exe` は Win32 API だけで作った設定アプリです。マニフェストで
+`requireAdministrator` を要求し、サービスと自動起動を 1 画面で操作します。
+管理コンソールの「設定」と通知領域のメニューからも開けます。
+
+自動起動は 4 方式です。
+
+| 方式 | 実体 |
+| --- | --- |
+| なし | 何も登録しない |
+| ログオン前 (自動) | サービス `GuacWin`、`start=auto` |
+| ログオン前 (遅延自動) | サービス `GuacWin`、`start=delayed-auto` |
+| ログオン後 | HKCU の Run キー、`guacwin-tray.exe --autostart-delay N` |
+
 ## プロセスとポート
 
 | プロセス | 実行ファイル | 待ち受け | 備考 |
@@ -40,6 +55,13 @@ flowchart LR
 | Tomcat 停止用 | (同一 JVM) | `127.0.0.1:38005` | `SHUTDOWN` コマンドのみ |
 
 ポートは `config\guacwin.json` で変更できます。重複するポート番号は保存時に拒否されます。
+
+## 仮想化のフォールバック
+
+QEMU は `accel=auto` のとき `-accel help` で WHPX の有無を調べます。しかし、
+WHPX の API があっても実際には使えない環境 (入れ子の仮想化がない VM、機能を削った
+Windows IoT / Embedded など) では起動に失敗します。GuacWin はその場合、ログに理由を
+残して `accel=tcg` で自動的に再試行します。`accel=whpx` を明示した場合も同じです。
 
 ## 起動シーケンス
 

@@ -1,0 +1,41 @@
+MIT License (繁體中文說明)
+
+GuacWin 以 MIT 授權條款發布。本軟體不提供任何擔保；只要保留著作權聲明與
+本授權聲明，即可自由使用、複製、修改與再散布。
+
+GuacWin 在執行時會下載並使用以下第三方軟體。這些軟體不屬於 GuacWin 的 MIT
+授權範圍，仍依各自的授權條款。完整授權全文、版本與下載位置請見隨附的
+THIRD-PARTY-NOTICES.md。
+
+  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
+  Apache Tomcat 9.0                           Apache License 2.0
+  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
+  QEMU                                        GPL v2
+  SDL3                                        zlib License
+  Alpine Linux 核心 / initramfs / BusyBox      GPL v2 等
+  Monaco Editor                               MIT License
+
+
+------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Hikaproj
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

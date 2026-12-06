@@ -263,5 +263,30 @@ func QueryService() (string, error) {
 	return text, err
 }
 
+// SetServiceStartMode changes how the Service Control Manager starts GuacWin.
+//
+//	mode "auto"          at boot
+//	mode "delayed-auto"  at boot, a little later (recommended on slow disks)
+//	mode "demand"        only when someone asks
+//	mode "disabled"      never
+//
+// It reports the command output so the settings app can show it, and it treats
+// an unknown mode as an error instead of passing it to sc.exe.
+func SetServiceStartMode(mode string) (string, error) {
+	switch mode {
+	case "auto", "delayed-auto", "demand", "disabled":
+	default:
+		return "", fmt.Errorf("不明な開始方法です: %q", mode)
+	}
+	if _, ok := serviceInfo(); !ok {
+		return "", fmt.Errorf("サービス %s は登録されていません", ServiceName)
+	}
+	out, err := Run("sc.exe", "config", ServiceName, "start=", mode)
+	if err != nil {
+		return string(out), fmt.Errorf("サービスの開始方法を %s に変更できません: %w", mode, err)
+	}
+	return string(out), nil
+}
+
 // ServiceSupported always reports true on Windows.
 func ServiceSupported() bool { return true }

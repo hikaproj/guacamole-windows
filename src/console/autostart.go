@@ -3,6 +3,7 @@ package console
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -163,6 +164,49 @@ func inspectAutoStartStatus(cfg *config.Config, st platform.AutoStartState) auto
 		NeedsElevation: needs && platform.AutoStartNeedsElevationFor(saved, st),
 		Privileged:     platform.IsAdmin() || platform.RunningAsSystem(),
 	}
+}
+
+// autoStartAppAvailable reports whether the settings program is installed next
+// to the launcher, so the page only offers a button that can work.
+func autoStartAppAvailable() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
+	}
+	_, err = platform.FindAutoStartApp(exe)
+	return err == nil
+}
+
+// handleOpenAutoStartApp opens guacwin-autostart.exe, the dedicated desktop
+// window for the Windows service and the automatic start. Windows shows the UAC
+// confirmation because the program asks for administrator rights in its
+// manifest; answering it is all that is needed.
+func (s *Server) handleOpenAutoStartApp(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		redirect(w, r, "/settings", "実行ファイルの場所を取得できません: "+err.Error(), true)
+		return
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
+	}
+	if err := platform.OpenAutoStartApp(exe, s.cfg.Root); err != nil {
+		if errors.Is(err, platform.ErrUACCancelled) {
+			redirect(w, r, "/settings", "UAC がキャンセルされました。設定アプリは開いていません", true)
+			return
+		}
+		redirect(w, r, "/settings", "自動起動・サービス設定を開けませんでした: "+err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] 自動起動・サービス設定アプリを開きました")
+	redirect(w, r, "/settings", "自動起動・サービス設定を開きました。UAC の確認が表示されたら「はい」を押してください", false)
 }
 
 // autoStartModeName is the Japanese label the settings page shows.

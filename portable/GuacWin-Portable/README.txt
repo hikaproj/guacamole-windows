@@ -2,7 +2,7 @@ GuacWin ポータブル版
 ================================================================
 
 WSL も Docker も使いません。レジストリを書かず、管理者権限も不要です。
-設定・ログ・VM の状態はすべてこのフォルダーの中 (.\data\) に保存されます。
+設定と VM の状態はこのフォルダーの中 (.\data\)、ログは .\logs\ に保存されます。
 
 使い方
   1. Start-GuacWin.bat を実行します (管理コンソールが開きます)
@@ -18,7 +18,8 @@ WSL も Docker も使いません。レジストリを書かず、管理者権�
   Start-GuacWin.bat  管理コンソールを起動
   Stop-GuacWin.bat   停止
   config\            設定 (guacwin.json)
-  data\              接続先・ログ・作業ファイル
+  data\              接続先・設定・作業ファイル
+  logs\              ログ
   runtime\           Tomcat / JRE / QEMU / Alpine (初回に取得)
 
 USB メモリで使う場合

@@ -153,6 +153,26 @@
 </section>
 {{end}}
 
+{{if .AutoStartAppAvailable}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "settings"}}</span>
+    <div>
+      <h2>自動起動・サービス設定アプリ</h2>
+      <p class="muted small">サービスと自動起動を、専用のデスクトップ画面でまとめて操作できます</p>
+    </div>
+  </header>
+  <p class="hint">
+    インストールした <code>guacwin-autostart.exe</code> を開きます。サービスの登録・開始・停止・解除と、自動起動のタイミングを 1 つの画面で切り替えられます。アプリは管理者権限を要求するため、Windows の UAC の確認が表示されます。「はい」を押すと開きます。
+  </p>
+  <form class="actions" method="post" action="/settings/autostart/app">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <button class="btn" type="submit">{{icon "settings"}}<span>自動起動・サービス設定アプリを開く</span></button>
+    <span class="muted small">ポータブル版には付属しません。</span>
+  </form>
+</section>
+{{end}}
+
 <section class="card">
   <header class="card-head">
     <span class="icon-box">{{icon "folder"}}</span>

@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     このフォルダー (GuacWin-Portable) をそのまま任意の場所に置いて使います。
-    設定・VM の状態・ログはすべて .\data\ の中に保存されます。
+    設定・VM の状態は .\data\、ログは .\logs\ に保存されます。
 
     動作:
       1. GuacWin-Portable.exe (guacwin.exe のコピー) があればそれを使います

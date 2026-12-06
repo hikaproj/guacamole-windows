@@ -5,7 +5,9 @@
 #
 #   dist/guacwin.exe                        cross compiled launcher
 #   dist/guacwin-tray.exe                   tray build
+#   dist/guacwin-autostart.exe              auto-start and service settings app
 #   dist/GuacWin-Setup-<ver>.exe            NSIS installer (needs makensis)
+#   dist/GuacWin-Setup-User-<ver>.exe       NSIS per-user installer (no UAC)
 #   dist/GuacWin-Installer-<ver>.zip        installer payload + scripts
 #   dist/GuacWin-Portable-<ver>.zip         portable edition
 #   dist/GuacWin-Full-Source-<ver>.zip      complete source tree
@@ -28,6 +30,7 @@ SKIP_EXE=0
 SKIP_NSIS=0
 
 SETUP="GuacWin-Setup-$VERSION.exe"
+SETUP_USER="GuacWin-Setup-User-$VERSION.exe"
 INSTALLER_ZIP="GuacWin-Installer-$VERSION.zip"
 PORTABLE_ZIP="GuacWin-Portable-$VERSION.zip"
 SOURCE_ZIP="GuacWin-Full-Source-$VERSION.zip"
@@ -54,14 +57,30 @@ if [ "$SKIP_EXE" -eq 0 ]; then
 fi
 [ -f "$DIST/guacwin.exe" ] || die "dist/guacwin.exe がありません"
 
+# The GitHub Actions workflow builds guacwin.exe and guacwin-tray.exe itself
+# and then calls this script with --skip-exe. guacwin-autostart.exe is not in
+# that list (the workflow may not be changed here), so it is built here when it
+# is missing. The result is identical: pure Go, CGO disabled, same ldflags.
+if [ ! -f "$DIST/guacwin-autostart.exe" ]; then
+    log "guacwin-autostart.exe をビルドしています"
+    GO="${GO:-go}" CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+        "${GO:-go}" build -trimpath \
+        -ldflags "-s -w -X guacwin/src/version.Version=$VERSION -X guacwin/src/version.Commit=${COMMIT:-source} -X guacwin/src/version.Build=dist" \
+        -o "$DIST/guacwin-autostart.exe" ./src/cmd/guacwin-autostart
+fi
+[ -f "$DIST/guacwin-autostart.exe" ] || die "dist/guacwin-autostart.exe がありません"
+
 log "インストーラ用のファイルを集めています"
 rm -rf "$PAYLOAD"
-mkdir -p "$PAYLOAD/assets/icons" "$PAYLOAD/scripts" "$PAYLOAD/vm" "$PAYLOAD/installer" "$PAYLOAD/wiki"
+mkdir -p "$PAYLOAD/assets/icons" "$PAYLOAD/assets/diagrams" "$PAYLOAD/assets/badges" "$PAYLOAD/scripts" "$PAYLOAD/vm" "$PAYLOAD/installer" "$PAYLOAD/wiki" "$PAYLOAD/docs/i18n"
 
-cp "$DIST/guacwin.exe" "$DIST/guacwin-tray.exe" "$PAYLOAD/"
+cp "$DIST/guacwin.exe" "$DIST/guacwin-tray.exe" "$DIST/guacwin-autostart.exe" "$PAYLOAD/"
 cp README.md LICENSE VERSION CHANGELOG.md THIRD-PARTY-NOTICES.md "$PAYLOAD/"
 cp assets/guacwin.ico "$PAYLOAD/assets/"
 cp assets/icons/*.svg "$PAYLOAD/assets/icons/"
+cp assets/diagrams/*.svg "$PAYLOAD/assets/diagrams/"
+cp assets/badges/*.svg "$PAYLOAD/assets/badges/"
+cp docs/i18n/*.md "$PAYLOAD/docs/i18n/"
 cp scripts/fetch-runtime.ps1 scripts/build-launcher.ps1 scripts/verify-install.ps1 "$PAYLOAD/scripts/"
 cp vm/guacd-init.sh vm/build-guacd-image.sh vm/start-guacd-vm.ps1 vm/stop-guacd-vm.ps1 "$PAYLOAD/vm/"
 cp installer/Uninstall-GuacWin.ps1 installer/Install-GuacWin.ps1 installer/Stop-GuacWinProcesses.ps1 installer/Install.cmd "$PAYLOAD/installer/"
@@ -92,6 +111,10 @@ if [ "$SKIP_NSIS" -eq 0 ]; then
         "$MAKENSIS" -V2 "-DPRODUCT_VERSION=$VERSION" "-DPRODUCT_FILEVERSION=$VERSION.0" installer/guacwin.nsi
         [ -f "$DIST/$SETUP" ] || die "dist/$SETUP が作られませんでした"
         log "dist/$SETUP を作成しました"
+        log "ローカルユーザー用インストーラをコンパイルしています"
+        "$MAKENSIS" -V2 "-DPRODUCT_VERSION=$VERSION" "-DPRODUCT_FILEVERSION=$VERSION.0" installer/guacwin-user.nsi
+        [ -f "$DIST/$SETUP_USER" ] || die "dist/$SETUP_USER が作られませんでした"
+        log "dist/$SETUP_USER を作成しました"
     else
         printf '[!] makensis が見つかりません。インストーラのコンパイルを省略します。\n'
     fi
@@ -104,6 +127,7 @@ import os, sys, zipfile
 root, dist, payload, version = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 installer_zip_name, portable_zip_name, source_zip_name = sys.argv[5], sys.argv[6], sys.argv[7]
 setup_name = "GuacWin-Setup-" + version + ".exe"
+setup_user_name = "GuacWin-Setup-User-" + version + ".exe"
 
 def add_tree(zf, src, prefix):
     for base, dirs, files in os.walk(src):
@@ -121,11 +145,16 @@ def report(path):
 installer_zip = os.path.join(dist, installer_zip_name)
 with zipfile.ZipFile(installer_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     add_tree(zf, payload, "")
-    for name in ("guacwin.nsi", "build-installer.ps1"):
+    for name in ("guacwin.nsi", "guacwin-user.nsi", "build-installer.ps1"):
         zf.write(os.path.join(root, "installer", name), name)
-    setup = os.path.join(dist, setup_name)
-    if os.path.exists(setup):
-        zf.write(setup, setup_name)
+    for name in ("lang/strings.nsh",):
+        zf.write(os.path.join(root, "installer", name), name)
+    for name in sorted(os.listdir(os.path.join(root, "installer", "licenses"))):
+        zf.write(os.path.join(root, "installer", "licenses", name), "licenses/" + name)
+    for name in (setup_name, setup_user_name):
+        setup = os.path.join(dist, name)
+        if os.path.exists(setup):
+            zf.write(setup, name)
 report(installer_zip)
 
 # Portable edition
@@ -190,6 +219,7 @@ rm -rf "$PAYLOAD"
 # Compatibility copies for .github/workflows/build.yml (artifact collection
 # only). Releases use the versioned names above.
 if [ -f "$DIST/$SETUP" ]; then cp -f "$DIST/$SETUP" "$DIST/GuacWin-Setup.exe"; fi
+if [ -f "$DIST/$SETUP_USER" ]; then cp -f "$DIST/$SETUP_USER" "$DIST/GuacWin-Setup-User.exe"; fi
 for pair in "$INSTALLER_ZIP:GuacWin-Installer.zip" "$PORTABLE_ZIP:GuacWin-Portable.zip" "$SOURCE_ZIP:GuacWin-Full-Source.zip" "$APPLIANCE_ZIP:GuacWin-Guacd-Appliance.zip"; do
     from="${pair%%:*}"; to="${pair##*:}"
     if [ -f "$DIST/$from" ]; then cp -f "$DIST/$from" "$DIST/$to"; fi

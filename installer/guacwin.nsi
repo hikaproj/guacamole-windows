@@ -1,10 +1,10 @@
-﻿; ---------------------------------------------------------------------------
-; GuacWin NSIS installer
+; ---------------------------------------------------------------------------
+; GuacWin NSIS installer (machine wide, administrator)
 ;
-; Build (payload is staged first by scripts/make-dist.sh or
+; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.0.7" "-DPRODUCT_FILEVERSION=1.0.7.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.0" "-DPRODUCT_FILEVERSION=1.1.0.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
 ;
@@ -12,6 +12,10 @@
 ;   older version  -> stop the old copy, overwrite it in place (upgrade)
 ;   same or newer  -> stop it, remove it (uninstall), then install again
 ; %ProgramData%\GuacWin (settings, user-mapping.xml, runtime state) is kept.
+;
+; Installer languages: Japanese, English, Simplified Chinese, Traditional
+; Chinese, Korean, Spanish, French and German. The user picks one in the first
+; dialog (MUI_LANGDLL) and every page, including the license, follows it.
 ; ---------------------------------------------------------------------------
 
 Unicode true
@@ -21,18 +25,16 @@ SetCompressor /SOLID lzma
 ; GuacWin is a machine wide 64-bit application, so every write goes to the
 ; 64-bit view (SetRegView is called inside .onInit, WriteInstallRegistry and
 ; the uninstall section; the directive is not valid at file scope).
-; The build script passes -DPRODUCT_VERSION / -DPRODUCT_FILEVERSION. These
-; defaults keep a plain "makensis installer\guacwin.nsi" working.
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.0.7"
+  !define PRODUCT_VERSION "1.1.0"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.0.7.0"
+  !define PRODUCT_FILEVERSION "1.1.0.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
 !define PRODUCT_FULL_NAME   "GuacWin - Apache Guacamole for Windows"
-!define PRODUCT_PUBLISHER   "GuacWin Project"
+!define PRODUCT_PUBLISHER   "Hikaproj"
 !define PRODUCT_WEB_SITE    "https://github.com/hikaproj/guacamole-windows"
 !define PRODUCT_DIR_REGKEY  "Software\Microsoft\Windows\CurrentVersion\App Paths\guacwin.exe"
 !define PRODUCT_UNINST_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin"
@@ -40,11 +42,13 @@ SetCompressor /SOLID lzma
 !define MUI_ICON            "..\assets\guacwin.ico"
 !define MUI_UNICON          "..\assets\guacwin.ico"
 !define MUI_ABORTWARNING
+!define MUI_LANGDLL_ALLLANGUAGES
+
 !define MUI_FINISHPAGE_RUN          "$INSTDIR\guacwin.exe"
-!define MUI_FINISHPAGE_RUN_TEXT     "GuacWin の管理コンソールを起動する"
+!define MUI_FINISHPAGE_RUN_TEXT     "$(FINISH_RUN_TEXT)"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
 !define MUI_FINISHPAGE_SHOWREADME   "$INSTDIR\README.md"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "README を開く"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(FINISH_README_TEXT)"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 
 !include "MUI2.nsh"
@@ -53,13 +57,14 @@ SetCompressor /SOLID lzma
 !include "WordFunc.nsh"
 !include "x64.nsh"
 !include "nsDialogs.nsh"
+!include "lang\strings.nsh"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 OutFile "..\dist\GuacWin-Setup-${PRODUCT_VERSION}.exe"
 InstallDir "$PROGRAMFILES64\${PRODUCT_NAME}"
 ShowInstDetails show
 ShowUnInstDetails show
-BrandingText "${PRODUCT_NAME} - Windows native Apache Guacamole runner"
+BrandingText "${PRODUCT_NAME} - ${PRODUCT_PUBLISHER}"
 RequestExecutionLevel admin
 
 Var SkipRuntime
@@ -75,20 +80,35 @@ Var NoteRunButton
 Var NoteLogButton
 Var PowerShellExe
 Var DataDir
+Var OldServiceRunning
+
+; Auto-start page state
+Var AutoMode
+Var AutoDelay
+Var AutoStartService
+Var RadioKeep
+Var RadioNone
+Var RadioService
+Var RadioServiceDelayed
+Var RadioLogon
+Var DelayCombo
+Var ServiceCheck
+Var AutoNoteLabel
 
 VIProductVersion "${PRODUCT_FILEVERSION}"
 VIAddVersionKey /LANG=0 "ProductName"     "${PRODUCT_NAME}"
 VIAddVersionKey /LANG=0 "CompanyName"     "${PRODUCT_PUBLISHER}"
 VIAddVersionKey /LANG=0 "FileDescription" "GuacWin installer (Apache Guacamole for Windows)"
 VIAddVersionKey /LANG=0 "FileVersion"     "${PRODUCT_FILEVERSION}"
-VIAddVersionKey /LANG=0 "LegalCopyright"  "Apache License 2.0"
+VIAddVersionKey /LANG=0 "LegalCopyright"  "Copyright (c) 2026 Hikaproj"
 VIAddVersionKey /LANG=0 "OriginalFilename" "GuacWin-Setup-${PRODUCT_VERSION}.exe"
 
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
+!insertmacro MUI_PAGE_LICENSE $(LICENSE_FILE)
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+Page custom AutoStartPageShow AutoStartPageLeave
 Page custom RuntimeNoteShow RuntimeNoteLeave
 !insertmacro MUI_PAGE_FINISH
 
@@ -97,10 +117,12 @@ Page custom RuntimeNoteShow RuntimeNoteLeave
 
 !insertmacro MUI_LANGUAGE "Japanese"
 !insertmacro MUI_LANGUAGE "English"
-
-; ---------------------------------------------------------------------------
-; Helpers
-; ---------------------------------------------------------------------------
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "TradChinese"
+!insertmacro MUI_LANGUAGE "Korean"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "German"
 
 ; ---------------------------------------------------------------------------
 ; PowerShell path
@@ -351,6 +373,8 @@ Function CleanupPreviousInstall
   Pop $0
   nsExec::Exec 'taskkill /IM guacwin-tray.exe /F'
   Pop $0
+  nsExec::Exec 'taskkill /IM guacwin-autostart.exe /F'
+  Pop $0
   nsExec::Exec 'sc stop GuacWin'
   Pop $0
   nsExec::Exec 'sc delete GuacWin'
@@ -380,6 +404,7 @@ Function CleanupPreviousInstall
   SetRegView 64
   DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
   DeleteRegKey HKCU "${PRODUCT_DIR_REGKEY}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GuacWin"
 
   ; runtime\ (and its download cache) is kept on purpose.
   DetailPrint "以前のファイルを削除しています: $R0"
@@ -392,6 +417,7 @@ Function CleanupPreviousInstall
   RMDir /r "$R0\logs"
   Delete "$R0\guacwin.exe"
   Delete "$R0\guacwin-tray.exe"
+  Delete "$R0\guacwin-autostart.exe"
   Delete "$R0\README.md"
   Delete "$R0\LICENSE"
   Delete "$R0\VERSION"
@@ -421,7 +447,7 @@ FunctionEnd
 ; ---------------------------------------------------------------------------
 ; Sections
 ; ---------------------------------------------------------------------------
-Section "GuacWin 本体 (必須)" SEC_MAIN
+Section "$(SEC_MAIN_NAME)" SEC_MAIN
   SectionIn RO
 
   ; An upgrade stops the old copy; a same-or-newer installation is removed
@@ -444,6 +470,7 @@ Section "GuacWin 本体 (必須)" SEC_MAIN
 
   File "..\dist\payload\guacwin.exe"
   File "..\dist\payload\guacwin-tray.exe"
+  File "..\dist\payload\guacwin-autostart.exe"
   File "..\dist\payload\README.md"
   File "..\dist\payload\LICENSE"
   File "..\dist\payload\VERSION"
@@ -455,6 +482,15 @@ Section "GuacWin 本体 (必須)" SEC_MAIN
 
   SetOutPath "$INSTDIR\assets\icons"
   File /r "..\dist\payload\assets\icons\*.*"
+
+  SetOutPath "$INSTDIR\assets\diagrams"
+  File /r "..\dist\payload\assets\diagrams\*.*"
+
+  SetOutPath "$INSTDIR\assets\badges"
+  File /r "..\dist\payload\assets\badges\*.*"
+
+  SetOutPath "$INSTDIR\docs\i18n"
+  File /r "..\dist\payload\docs\i18n\*.*"
 
   SetOutPath "$INSTDIR\scripts"
   File "..\dist\payload\scripts\fetch-runtime.ps1"
@@ -492,7 +528,7 @@ SectionEnd
 ; Runtime download runs before the Finish page so a fresh installation is ready
 ; to launch. The writable state goes to %ProgramData%\GuacWin because Program
 ; Files is read-only for a normal user.
-Section "実行環境を取得 (Tomcat / JRE / QEMU / guacd)" SEC_RUNTIME
+Section "$(SEC_RUNTIME_NAME)" SEC_RUNTIME
   ${If} $SkipRuntime == "1"
     DetailPrint "/SKIP_RUNTIME が指定されたため実行環境の取得を省略します"
     Goto runtime_done
@@ -522,7 +558,7 @@ Section "実行環境を取得 (Tomcat / JRE / QEMU / guacd)" SEC_RUNTIME
   runtime_done:
 SectionEnd
 
-Section "スタートメニューのショートカット" SEC_SHORTCUTS
+Section "$(SEC_SHORTCUTS_NAME)" SEC_SHORTCUTS
   ; Older versions created these for the installing user only; remove the
   ; duplicates so the start menu shows one set of entries.
   SetShellVarContext current
@@ -533,30 +569,33 @@ Section "スタートメニューのショートカット" SEC_SHORTCUTS
 
   SetShellVarContext all
   CreateDirectory "$SMPROGRAMS\GuacWin"
-  CreateShortCut "$SMPROGRAMS\GuacWin\GuacWin 管理コンソール.lnk" "$INSTDIR\guacwin.exe" "console" "$INSTDIR\assets\guacwin.ico" 0
-  CreateShortCut "$SMPROGRAMS\GuacWin\GuacWin トレイ.lnk" "$INSTDIR\guacwin-tray.exe" "" "$INSTDIR\assets\guacwin.ico" 0
-  CreateShortCut "$SMPROGRAMS\GuacWin\Guacamole を開く.lnk" "$INSTDIR\guacwin.exe" "open" "$INSTDIR\assets\guacwin.ico" 0
-  CreateShortCut "$SMPROGRAMS\GuacWin\README.lnk" "$INSTDIR\README.md"
-  CreateShortCut "$SMPROGRAMS\GuacWin\アンインストール.lnk" "$INSTDIR\installer\Uninstall-GuacWin.exe"
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_CONSOLE).lnk" "$INSTDIR\guacwin.exe" "console" "$INSTDIR\assets\guacwin.ico" 0
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_TRAY).lnk" "$INSTDIR\guacwin-tray.exe" "" "$INSTDIR\assets\guacwin.ico" 0
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_AUTOSTART).lnk" "$INSTDIR\guacwin-autostart.exe" "" "$INSTDIR\assets\guacwin.ico" 0
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_OPEN).lnk" "$INSTDIR\guacwin.exe" "open" "$INSTDIR\assets\guacwin.ico" 0
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_README).lnk" "$INSTDIR\README.md"
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_UNINSTALL).lnk" "$INSTDIR\installer\Uninstall-GuacWin.exe"
 SectionEnd
 
-Section "デスクトップにショートカット" SEC_DESKTOP
+Section "$(SEC_DESKTOP_NAME)" SEC_DESKTOP
   SetShellVarContext all
   CreateShortCut "$DESKTOP\GuacWin.lnk" "$INSTDIR\guacwin.exe" "console" "$INSTDIR\assets\guacwin.ico" 0
 SectionEnd
 
-Section "Windows ファイアウォール規則を追加 (LAN 公開時)" SEC_FIREWALL
+Section "$(SEC_FIREWALL_NAME)" SEC_FIREWALL
   DetailPrint "Windows ファイアウォールの規則を追加しています"
   nsExec::Exec 'netsh advfirewall firewall delete rule name="GuacWin (Guacamole HTTP)"'
   Pop $0
   nsExec::Exec 'netsh advfirewall firewall add rule name="GuacWin (Guacamole HTTP)" dir=in action=allow protocol=TCP localport=38080 profile=private'
   Pop $0
   ${If} $0 != 0
-    DetailPrint "ファイアウォール規則の追加に失敗しました (終了コード $0)"
+    ; A stopped firewall service or a locked down image must not stop the
+    ; installation: the LAN rule is optional.
+    DetailPrint "ファイアウォール規則の追加に失敗しました (終了コード $0)。LAN 公開を使う場合だけ必要です。"
   ${EndIf}
 SectionEnd
 
-Section "Windows サービスとして登録" SEC_SERVICE
+Section /o "$(SEC_SERVICE_NAME)" SEC_SERVICE
   DetailPrint "Windows サービス GuacWin を登録しています"
   ; guacwin.exe service install stops and removes an existing registration
   ; first, so this also works when the service is already there or running.
@@ -567,9 +606,31 @@ Section "Windows サービスとして登録" SEC_SERVICE
   ${EndIf}
 SectionEnd
 
-Section "ログオン時に自動起動" SEC_STARTUP
-  SetShellVarContext all
-  CreateShortCut "$SMSTARTUP\GuacWin.lnk" "$INSTDIR\guacwin-tray.exe" "" "$INSTDIR\assets\guacwin.ico" 0
+; Applies the command line form of the auto-start choice for a silent install.
+; The interactive install applies it on the autostart page instead.
+Section "-ApplySilentAutoStart"
+  ${IfNot} ${Silent}
+    Goto silent_done
+  ${EndIf}
+  ${If} $AutoMode == ""
+  ${AndIf} $AutoStartService != "1"
+    Goto silent_done
+  ${EndIf}
+  ${If} $AutoMode != ""
+  ${AndIf} $AutoMode != "keep"
+    nsExec::ExecToLog '"$INSTDIR\guacwin.exe" autostart apply --mode $AutoMode --delay $AutoDelay --save --scope all'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "自動起動の設定を適用できませんでした (終了コード $0)。"
+    ${EndIf}
+  ${EndIf}
+  ${If} $AutoStartService == "1"
+    nsExec::ExecToLog '"$INSTDIR\guacwin.exe" service install'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\sc.exe" start GuacWin'
+    Pop $0
+  ${EndIf}
+  silent_done:
 SectionEnd
 
 Section "Uninstall"
@@ -589,6 +650,8 @@ Section "Uninstall"
   nsExec::Exec 'taskkill /IM guacwin.exe /F'
   Pop $0
   nsExec::Exec 'taskkill /IM guacwin-tray.exe /F'
+  Pop $0
+  nsExec::Exec 'taskkill /IM guacwin-autostart.exe /F'
   Pop $0
   nsExec::Exec 'sc stop GuacWin'
   Pop $0
@@ -617,7 +680,8 @@ Section "Uninstall"
   Delete "$SMSTARTUP\GuacWin.lnk"
 
   ; -------------------------------------------------------------------------
-  ; 4. Registry: 64-bit view, the 32-bit view older versions used, and HKCU
+  ; 4. Registry: 64-bit view, the 32-bit view older versions used, HKCU and
+  ;    the logon entry the settings or a portable run may have written
   ; -------------------------------------------------------------------------
   SetRegView 64
   DeleteRegKey HKLM "${PRODUCT_UNINST_KEY}"
@@ -628,6 +692,7 @@ Section "Uninstall"
   SetRegView 64
   DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
   DeleteRegKey HKCU "${PRODUCT_DIR_REGKEY}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GuacWin"
 
   ; -------------------------------------------------------------------------
   ; 5. Files
@@ -638,11 +703,13 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\scripts"
   RMDir /r "$INSTDIR\vm"
   RMDir /r "$INSTDIR\wiki"
+  RMDir /r "$INSTDIR\docs"
   RMDir /r "$INSTDIR\config"
   RMDir /r "$INSTDIR\data"
   RMDir /r "$INSTDIR\logs"
   Delete "$INSTDIR\guacwin.exe"
   Delete "$INSTDIR\guacwin-tray.exe"
+  Delete "$INSTDIR\guacwin-autostart.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\VERSION"
@@ -689,7 +756,7 @@ Section "Uninstall"
       ; A silent uninstall keeps the settings unless /REMOVE_DATA is given.
       Goto un_data_done
     ${EndIf}
-    MessageBox MB_YESNO|MB_ICONQUESTION "設定とダウンロード済みの実行環境 (%ProgramData%\GuacWin) も削除しますか?$\r$\n削除しない場合は設定が残るため、再インストール時に再利用できます。" IDYES un_data_remove IDNO un_data_done
+    MessageBox MB_YESNO|MB_ICONQUESTION "$(UN_DATA_PROMPT)" IDYES un_data_remove IDNO un_data_done
   ${EndIf}
   Goto un_data_done
   un_data_remove:
@@ -701,14 +768,142 @@ SectionEnd
 ; Section descriptions
 ; ---------------------------------------------------------------------------
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "GuacWin の実行ファイル、アイコン、ドキュメントを Program Files に配置します。既存のバージョンがある場合は、そのバージョンを比べて上書き、またはアンインストールしてから入れ直します。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_RUNTIME} "Tomcat、JRE、QEMU、guacamole.war、guacd アプライアンスをインストール先の runtime フォルダーへ取得します。約 250 MB をダウンロードします。オフラインでインストールする場合は /SKIP_RUNTIME を付けて実行してください。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "すべてのユーザーのスタートメニューに GuacWin のショートカットを作成します。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "すべてのユーザーのデスクトップに GuacWin のショートカットを作成します。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FIREWALL} "Tomcat のポート 38080 をプライベートネットワークに開放します。LAN の他の端末から Guacamole を使う場合のみ必要です。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Windows のサービスとして登録し、ログオンしていなくても動作するようにします。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "ログオン時に通知領域へ常駐します。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "$(SEC_MAIN_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_RUNTIME} "$(SEC_RUNTIME_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "$(SEC_SHORTCUTS_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "$(SEC_DESKTOP_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FIREWALL} "$(SEC_FIREWALL_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "$(SEC_SERVICE_DESC)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---------------------------------------------------------------------------
+; Automatic start and service page
+;
+; The page shows what Windows currently has and lets the person choose the
+; timing in one place. The choice is applied when the page is left, after the
+; files are installed, by calling the same command the management console uses
+; ("guacwin autostart apply"). That keeps the installer, the console and
+; guacwin-autostart.exe on one implementation.
+; ---------------------------------------------------------------------------
+Function AutoStartPageShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "$(AUTO_PAGE_TITLE)" "$(AUTO_PAGE_SUBTITLE)"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateGroupBox} 0 0 100% 74u "$(AUTO_GROUP)"
+  Pop $0
+
+  ${NSD_CreateRadioButton} 8u 12u 92% 11u "$(AUTO_MODE_KEEP)"
+  Pop $RadioKeep
+  ${NSD_SetState} $RadioKeep ${BST_CHECKED}
+
+  ${NSD_CreateRadioButton} 8u 26u 92% 11u "$(AUTO_MODE_NONE)"
+  Pop $RadioNone
+  ${NSD_CreateRadioButton} 8u 40u 92% 11u "$(AUTO_MODE_SERVICE)"
+  Pop $RadioService
+  ${NSD_CreateRadioButton} 8u 54u 92% 11u "$(AUTO_MODE_SERVICE_DELAYED)"
+  Pop $RadioServiceDelayed
+  ${NSD_CreateRadioButton} 8u 68u 92% 11u "$(AUTO_MODE_LOGON)"
+  Pop $RadioLogon
+
+  ${NSD_CreateLabel} 8u 80u 30% 11u "$(AUTO_DELAY_LABEL)"
+  Pop $0
+  ${NSD_CreateComboBox} 40u 78u 22u 60u ""
+  Pop $DelayCombo
+  ${NSD_CB_AddString} $DelayCombo "0"
+  ${NSD_CB_AddString} $DelayCombo "15"
+  ${NSD_CB_AddString} $DelayCombo "30"
+  ${NSD_CB_AddString} $DelayCombo "60"
+  ${NSD_CB_AddString} $DelayCombo "120"
+  ${NSD_CB_SelectString} $DelayCombo "30"
+  ${NSD_CreateLabel} 68u 80u 32% 20u "$(AUTO_DELAY_HINT)"
+  Pop $0
+
+  ${NSD_CreateCheckBox} 0 96u 100% 11u "$(AUTO_START_SERVICE)"
+  Pop $ServiceCheck
+  ${NSD_SetState} $ServiceCheck ${BST_UNCHECKED}
+
+  ${NSD_CreateLabel} 0 112u 100% 46u "$(AUTO_HINT_ADMIN)"
+  Pop $AutoNoteLabel
+
+  nsDialogs::Show
+FunctionEnd
+
+Function AutoStartPageLeave
+  StrCpy $AutoMode "keep"
+  StrCpy $AutoDelay "30"
+  StrCpy $AutoStartService "0"
+
+  ${NSD_GetState} $RadioNone $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $AutoMode "none"
+  ${EndIf}
+  ${NSD_GetState} $RadioService $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $AutoMode "before_logon"
+  ${EndIf}
+  ${NSD_GetState} $RadioServiceDelayed $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $AutoMode "before_logon_delayed"
+  ${EndIf}
+  ${NSD_GetState} $RadioLogon $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $AutoMode "after_logon"
+  ${EndIf}
+  ${NSD_GetState} $ServiceCheck $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $AutoStartService "1"
+  ${EndIf}
+
+  ${If} $AutoMode == "after_logon"
+    ${NSD_GetText} $DelayCombo $AutoDelay
+    StrCpy $0 $AutoDelay
+    IntOp $0 $0 + 0
+    ${If} ${Errors}
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(AUTO_BAD_DELAY)"
+      Abort
+    ${EndIf}
+    ${If} $0 < 0
+    ${OrIf} $0 > 86400
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(AUTO_BAD_DELAY)"
+      Abort
+    ${EndIf}
+    StrCpy $AutoDelay $0
+  ${EndIf}
+
+  ${If} $AutoMode != "keep"
+    DetailPrint "自動起動を「$AutoMode」に設定しています"
+    nsExec::ExecToLog '"$INSTDIR\guacwin.exe" autostart apply --mode $AutoMode --delay $AutoDelay --save --scope all'
+    Pop $0
+    ${If} $0 != 0
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(AUTO_APPLY_FAILED)"
+    ${EndIf}
+  ${Else}
+    ; An upgrade stopped a running service with the old files. Put it back so
+    ; Guacamole is available again without a manual start.
+    ${If} $OldServiceRunning == "1"
+      DetailPrint "実行中だった Windows サービス GuacWin を開始し直します"
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" start GuacWin'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+
+  ${If} $AutoStartService == "1"
+    DetailPrint "Windows サービス GuacWin を登録して開始しています"
+    nsExec::ExecToLog '"$INSTDIR\guacwin.exe" service install'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" start GuacWin'
+    Pop $0
+  ${EndIf}
+FunctionEnd
 
 ; ---------------------------------------------------------------------------
 ; Runtime note page (only shown when the automatic download did not finish)
@@ -795,6 +990,10 @@ Function .onInit
   StrCpy $SkipRuntime "0"
   StrCpy $CleanRuntime "0"
   StrCpy $RuntimeFailed "0"
+  StrCpy $AutoMode ""
+  StrCpy $AutoDelay "30"
+  StrCpy $AutoStartService "0"
+
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/SKIP_RUNTIME" $R1
@@ -806,6 +1005,46 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $CleanRuntime "1"
   ${EndIf}
+
+  ; Silent install: /AUTOSTART=none|service|service-delayed|logon|keep
+  ;                 /AUTOSTART_DELAY=seconds  /START_SERVICE
+  ClearErrors
+  ${GetOptions} $R0 "/AUTOSTART=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "none"
+      StrCpy $AutoMode "none"
+    ${ElseIf} $R1 == "service"
+      StrCpy $AutoMode "before_logon"
+    ${ElseIf} $R1 == "service-delayed"
+      StrCpy $AutoMode "before_logon_delayed"
+    ${ElseIf} $R1 == "logon"
+      StrCpy $AutoMode "after_logon"
+    ${ElseIf} $R1 == "keep"
+      StrCpy $AutoMode "keep"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/AUTOSTART_DELAY=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $AutoDelay "$R1"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/START_SERVICE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $AutoStartService "1"
+  ${EndIf}
+
+  ; Was the service running before the installation? An upgrade stops it, and
+  ; the auto-start page starts it again when the choice stays unchanged.
+  StrCpy $OldServiceRunning "0"
+  nsExec::Exec 'cmd /c sc query GuacWin 2>nul | findstr /C:"RUNNING"'
+  Pop $0
+  ${If} $0 == 0
+    StrCpy $OldServiceRunning "1"
+  ${EndIf}
+
+  ; Language selection: every page, the license included, follows the answer.
+  !insertmacro MUI_LANGDLL_DISPLAY
 
   ; Install over the folder of an existing version instead of refusing or
   ; creating a second copy. No dialog: an upgrade is a normal operation.

@@ -1,0 +1,42 @@
+MIT License (日本語での説明)
+
+GuacWin は MIT ライセンスで提供されます。無保証で提供され、著作権表示と
+この許可通知を保つ限り、自由に使用・複製・変更・再配布できます。
+
+GuacWin は次のサードパーティ製ソフトウェアを取得し、実行時に使用します。
+これらは GuacWin の MIT ライセンスの対象ではなく、それぞれのライセンスに
+従います。詳細とライセンス全文の所在は THIRD-PARTY-NOTICES.md に記載して
+います。
+
+  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
+  Apache Tomcat 9.0                           Apache License 2.0
+  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
+  QEMU                                        GPL v2
+  SDL3                                        zlib License
+  Alpine Linux カーネル / initramfs / BusyBox   GPL v2 ほか
+  Monaco Editor                               MIT License
+
+
+------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Hikaproj
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

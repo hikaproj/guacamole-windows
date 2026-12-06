@@ -9,3 +9,14 @@ import "time"
 func RunElevated(exe string, args []string, timeout time.Duration) (int, error) {
 	return -1, ErrElevationUnsupported
 }
+
+// OpenElevated is unavailable outside Windows.
+func OpenElevated(exe string, args ...string) error {
+	return ErrElevationUnsupported
+}
+
+// StartDetached is unavailable outside Windows; development builds can use the
+// regular browser opener instead.
+func StartDetached(exe string, args ...string) error {
+	return ErrElevationUnsupported
+}

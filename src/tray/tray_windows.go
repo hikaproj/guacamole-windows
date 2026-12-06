@@ -7,30 +7,39 @@
 // goes wrong while creating the icon, Run returns an error and the caller keeps
 // the management console running headless, so a tray failure never takes the
 // product down.
+//
+// The icon survives an Explorer restart (the shell broadcasts "TaskbarCreated",
+// after which the icon is registered again) and every handle it creates is
+// released before Run returns.
 package tray
 
 import (
 	"errors"
 	"fmt"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 const (
 	wmDestroy      = 0x0002
+	wmClose        = 0x0010
 	wmCommand      = 0x0111
 	wmRButtonUp    = 0x0205
 	wmLButtonDbl   = 0x0203
+	wmContextMenu  = 0x007B
 	wmNull         = 0x0000
 	wmApp          = 0x8000
 	trayCallback   = wmApp + 1
 	imageIcon      = 1
 	lrLoadFromFile = 0x0010
+	lrDefaultSize  = 0x0040
 	mfString       = 0x0000
 	mfSeparator    = 0x0800
 	mfGrayed       = 0x0001
 	tpmRightButton = 0x0002
 	tpmBottomAlign = 0x0020
+	tpmLeftAlign   = 0x0000
 	idiApplication = 32512
 	nimAdd         = 0
 	nimModify      = 1
@@ -38,6 +47,9 @@ const (
 	nifMessage     = 0x1
 	nifIcon        = 0x2
 	nifTip         = 0x4
+	swShowNormal   = 1
+	iconSmall      = 0
+	iconBig        = 1
 )
 
 // Menu identifiers. The first one must stay 1 so it can be reported back from
@@ -48,7 +60,8 @@ const (
 	idStart       = 3
 	idStop        = 4
 	idRestart     = 5
-	idQuit        = 6
+	idAutoStart   = 6
+	idQuit        = 7
 )
 
 var (
@@ -56,24 +69,27 @@ var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 
-	procRegisterClassEx  = user32.NewProc("RegisterClassExW")
-	procCreateWindowEx   = user32.NewProc("CreateWindowExW")
-	procDefWindowProc    = user32.NewProc("DefWindowProcW")
-	procGetMessage       = user32.NewProc("GetMessageW")
-	procTranslateMessage = user32.NewProc("TranslateMessage")
-	procDispatchMessage  = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage  = user32.NewProc("PostQuitMessage")
-	procDestroyWindow    = user32.NewProc("DestroyWindow")
-	procCreatePopupMenu  = user32.NewProc("CreatePopupMenu")
-	procAppendMenu       = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu   = user32.NewProc("TrackPopupMenu")
-	procSetForeground    = user32.NewProc("SetForegroundWindow")
-	procGetCursorPos     = user32.NewProc("GetCursorPos")
-	procPostMessage      = user32.NewProc("PostMessageW")
-	procLoadImage        = user32.NewProc("LoadImageW")
-	procLoadIcon         = user32.NewProc("LoadIconW")
-	procGetModuleHandle  = kernel32.NewProc("GetModuleHandleW")
-	procShellNotifyIcon  = shell32.NewProc("Shell_NotifyIconW")
+	procRegisterClassEx   = user32.NewProc("RegisterClassExW")
+	procCreateWindowEx    = user32.NewProc("CreateWindowExW")
+	procDefWindowProc     = user32.NewProc("DefWindowProcW")
+	procGetMessage        = user32.NewProc("GetMessageW")
+	procTranslateMessage  = user32.NewProc("TranslateMessage")
+	procDispatchMessage   = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage   = user32.NewProc("PostQuitMessage")
+	procDestroyWindow     = user32.NewProc("DestroyWindow")
+	procCreatePopupMenu   = user32.NewProc("CreatePopupMenu")
+	procDestroyMenu       = user32.NewProc("DestroyMenu")
+	procAppendMenu        = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu    = user32.NewProc("TrackPopupMenu")
+	procSetForeground     = user32.NewProc("SetForegroundWindow")
+	procGetCursorPos      = user32.NewProc("GetCursorPos")
+	procPostMessage       = user32.NewProc("PostMessageW")
+	procLoadImage         = user32.NewProc("LoadImageW")
+	procLoadIcon          = user32.NewProc("LoadIconW")
+	procDestroyIcon       = user32.NewProc("DestroyIcon")
+	procRegisterWindowMsg = user32.NewProc("RegisterWindowMessageW")
+	procGetModuleHandle   = kernel32.NewProc("GetModuleHandleW")
+	procShellNotifyIcon   = shell32.NewProc("Shell_NotifyIconW")
 )
 
 type wndClassEx struct {
@@ -132,18 +148,22 @@ type Options struct {
 	OnStart   func()
 	OnStop    func()
 	OnRestart func()
-	OnQuit    func()
+	// OnAutoStart opens the auto-start and service settings program.
+	OnAutoStart func()
+	OnQuit      func()
 	// StateFor returns whether the stack is running, used to enable or grey
 	// out the start/stop entries when the menu opens.
 	StateFor func() (running bool, busy bool)
 }
 
 var (
-	current   Options
-	hwnd      syscall.Handle
-	nid       notifyIconData
-	menu      syscall.Handle
-	className = "GuacWinTrayWindow"
+	current    Options
+	hwnd       syscall.Handle
+	nid        notifyIconData
+	icon       syscall.Handle
+	ownsIcon   bool
+	taskbarMsg uint32
+	className  = "GuacWinTrayWindow"
 )
 
 // Run creates the notification icon and pumps messages until the user quits.
@@ -159,13 +179,21 @@ func Run(opts Options) error {
 	hInstance, _, _ := procGetModuleHandle.Call(0)
 	cls, _ := syscall.UTF16PtrFromString(className)
 
+	icon = loadIcon(current.IconPath)
+	if icon != 0 && current.IconPath != "" {
+		ownsIcon = true
+	}
+
 	wc := wndClassEx{
 		Size:      uint32(unsafe.Sizeof(wndClassEx{})),
 		WndProc:   syscall.NewCallback(wndProc),
 		Instance:  syscall.Handle(hInstance),
 		ClassName: cls,
+		Icon:      icon,
+		IconSm:    icon,
 	}
 	if atom, _, err := procRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
+		releaseIcon()
 		return fmt.Errorf("ウィンドウクラスを登録できません: %v", err)
 	}
 
@@ -177,11 +205,15 @@ func Run(opts Options) error {
 		0, hInstance, 0,
 	)
 	if hwndRaw == 0 {
+		releaseIcon()
 		return fmt.Errorf("メッセージウィンドウを作成できません: %v", err)
 	}
 	hwnd = syscall.Handle(hwndRaw)
 
-	icon := loadIcon(current.IconPath)
+	taskbar, _ := syscall.UTF16PtrFromString("TaskbarCreated")
+	registered, _, _ := procRegisterWindowMsg.Call(uintptr(unsafe.Pointer(taskbar)))
+	taskbarMsg = uint32(registered)
+
 	nid = notifyIconData{
 		HWnd:             hwnd,
 		UID:              1,
@@ -192,12 +224,15 @@ func Run(opts Options) error {
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
 	copy(nid.SzTip[:], syscall.StringToUTF16(current.Tooltip+"\x00"))
 
-	if ok, _, err := procShellNotifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&nid))); ok == 0 {
+	if err := addIcon(); err != nil {
 		procDestroyWindow.Call(uintptr(hwnd))
-		return fmt.Errorf("通知領域にアイコンを登録できません: %v", err)
+		releaseIcon()
+		return err
 	}
 	defer func() {
 		procShellNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+		procDestroyWindow.Call(uintptr(hwnd))
+		releaseIcon()
 	}()
 
 	var m msg
@@ -212,11 +247,35 @@ func Run(opts Options) error {
 	return nil
 }
 
+// addIcon registers the icon with the shell. Explorer may not be ready yet right
+// after a logon, so a refused registration is retried for a few seconds.
+func addIcon() error {
+	var lastErr error
+	for attempt := 0; attempt < 20; attempt++ {
+		ok, _, callErr := procShellNotifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+		if ok != 0 {
+			return nil
+		}
+		lastErr = callErr
+		time.Sleep(250 * time.Millisecond)
+	}
+	return fmt.Errorf("通知領域にアイコンを登録できません: %v", lastErr)
+}
+
+// reAddIcon runs when Explorer restarts and forgets every notification icon.
+func reAddIcon() {
+	if hwnd == 0 {
+		return
+	}
+	procShellNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+	_ = addIcon()
+}
+
 func loadIcon(path string) syscall.Handle {
 	if path != "" {
 		p, err := syscall.UTF16PtrFromString(path)
 		if err == nil {
-			h, _, _ := procLoadImage.Call(0, uintptr(unsafe.Pointer(p)), imageIcon, 16, 16, lrLoadFromFile)
+			h, _, _ := procLoadImage.Call(0, uintptr(unsafe.Pointer(p)), imageIcon, 0, 0, lrLoadFromFile|lrDefaultSize)
 			if h != 0 {
 				return syscall.Handle(h)
 			}
@@ -226,11 +285,23 @@ func loadIcon(path string) syscall.Handle {
 	return syscall.Handle(h)
 }
 
+func releaseIcon() {
+	if icon != 0 && ownsIcon {
+		procDestroyIcon.Call(uintptr(icon))
+	}
+	icon = 0
+	ownsIcon = false
+}
+
 func wndProc(h syscall.Handle, message uint32, wParam, lParam uintptr) uintptr {
+	if taskbarMsg != 0 && message == taskbarMsg {
+		reAddIcon()
+		return 0
+	}
 	switch message {
 	case trayCallback:
 		switch uint32(lParam) & 0xffff {
-		case wmRButtonUp:
+		case wmRButtonUp, wmContextMenu:
 			showMenu()
 		case wmLButtonDbl:
 			call(current.OnConsole)
@@ -248,10 +319,15 @@ func wndProc(h syscall.Handle, message uint32, wParam, lParam uintptr) uintptr {
 			call(current.OnStop)
 		case idRestart:
 			call(current.OnRestart)
+		case idAutoStart:
+			call(current.OnAutoStart)
 		case idQuit:
 			call(current.OnQuit)
 			procPostQuitMessage.Call(0)
 		}
+		return 0
+	case wmClose:
+		procPostQuitMessage.Call(0)
 		return 0
 	case wmDestroy:
 		procPostQuitMessage.Call(0)
@@ -262,16 +338,15 @@ func wndProc(h syscall.Handle, message uint32, wParam, lParam uintptr) uintptr {
 }
 
 func showMenu() {
+	// A fresh menu for every opening keeps the enabled states current and never
+	// leaves a stale item behind.
+	m, _, _ := procCreatePopupMenu.Call()
+	menu := syscall.Handle(m)
 	if menu == 0 {
-		m, _, _ := procCreatePopupMenu.Call()
-		menu = syscall.Handle(m)
+		return
 	}
-	// Rebuild each time so the enabled/disabled state is current.
-	for {
-		if ok, _, _ := user32.NewProc("DeleteMenu").Call(uintptr(menu), 0, 0x400); ok == 0 {
-			break
-		}
-	}
+	defer procDestroyMenu.Call(uintptr(menu))
+
 	appendItem := func(id uintptr, label string, enabled bool) {
 		flags := uintptr(mfString)
 		if !enabled {
@@ -280,9 +355,13 @@ func showMenu() {
 		text, _ := syscall.UTF16PtrFromString(label)
 		procAppendMenu.Call(uintptr(menu), flags, id, uintptr(unsafe.Pointer(text)))
 	}
+	separator := func() {
+		procAppendMenu.Call(uintptr(menu), mfSeparator, 0, 0)
+	}
+
 	appendItem(idOpenConsole, "管理コンソールを開く", true)
 	appendItem(idOpenGuac, "Guacamole を開く", true)
-	procAppendMenu.Call(uintptr(menu), mfSeparator, 0, 0)
+	separator()
 	running, busy := false, false
 	if current.StateFor != nil {
 		running, busy = current.StateFor()
@@ -290,13 +369,18 @@ func showMenu() {
 	appendItem(idStart, "起動", !running && !busy)
 	appendItem(idStop, "停止", running && !busy)
 	appendItem(idRestart, "再起動", !busy)
-	procAppendMenu.Call(uintptr(menu), mfSeparator, 0, 0)
-	appendItem(idQuit, "終了", true)
+	separator()
+	appendItem(idAutoStart, "自動起動・サービス設定...", true)
+	separator()
+	appendItem(idQuit, "終了 (Guacamole も停止)", true)
 
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	// Without SetForegroundWindow the menu stays open after the user clicks
+	// elsewhere, which is the classic notification area bug.
 	procSetForeground.Call(uintptr(hwnd))
-	procTrackPopupMenu.Call(uintptr(menu), tpmRightButton|tpmBottomAlign, uintptr(pt.X), uintptr(pt.Y), 0, uintptr(hwnd), 0)
+	procTrackPopupMenu.Call(uintptr(menu), tpmRightButton|tpmBottomAlign|tpmLeftAlign,
+		uintptr(pt.X), uintptr(pt.Y), 0, uintptr(hwnd), 0)
 	procPostMessage.Call(uintptr(hwnd), wmNull, 0, 0)
 }
 

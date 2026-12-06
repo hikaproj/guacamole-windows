@@ -9,9 +9,9 @@
 
 WSL、Docker、Hyper-V の機能追加は不要です。
 
-## 方法 1: NSIS インストーラ (GuacWin-Setup-1.0.7.exe)
+## 方法 1: 管理者用インストーラ (GuacWin-Setup-1.1.0.exe)
 
-1. `GuacWin-Setup-1.0.7.exe` を実行します。
+1. `GuacWin-Setup-1.1.0.exe` を実行します。
    SmartScreen の警告が出た場合は「詳細情報」から「実行」を選びます
    (署名がないため。ビルド元が不明な場合は実行しないでください)。
 2. コンポーネントを選びます。
@@ -24,9 +24,24 @@ WSL、Docker、Hyper-V の機能追加は不要です。
    | デスクトップにショートカット | 任意 | |
    | Windows ファイアウォール規則 | 任意 | TCP 38080 をプライベートネットワークに開放 |
    | Windows サービスとして登録 | 任意 | ログオンしていなくても動作 |
-   | ログオン時に自動起動 | 任意 | 通知領域へ常駐 |
 
-3. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:38180/` が開きます
+   インストーラの最初の画面で言語 (日本語 / English / 简体中文 / 繁體中文 / 한국어 /
+   Español / Français / Deutsch) を選びます。ライセンスページも選んだ言語になります。
+
+3. 「自動起動と Windows サービス」ページで起動のタイミングを選びます。
+
+   | 選択肢 | 内容 |
+   | --- | --- |
+   | 現在の設定を変更しない | 既存の登録をそのまま使います |
+   | 自動起動しない | サービスもスタートアップも登録しません |
+   | ログオン前 (サービス / 自動) | Windows サービスを `start=auto` で登録 |
+   | ログオン前 (サービス / 遅延自動) | Windows サービスを `start=delayed-auto` で登録 |
+   | ログオン後 | HKCU の Run キーに登録。遅延は 0 / 15 / 30 / 60 / 120 秒または任意 |
+
+   「インストール後に Windows サービスを登録して開始する」も選べます。詳しくは
+   [Auto-Start and Service](Auto-Start-and-Service) を参照してください。
+
+4. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:38180/` が開きます
    (既定ではチェックされていません。管理者権限のままブラウザーを開かないためです)。
 
 配置先は `C:\Program Files\GuacWin`、データは `C:\ProgramData\GuacWin` です。
@@ -46,12 +61,29 @@ WSL、Docker、Hyper-V の機能追加は不要です。
 `%ProgramData%\GuacWin` の設定と `runtime` は残り、実行環境は足りない分だけ補います。
 
 インストーラは完了前に `runtime\` へ実行環境 (約 250 MB) を自動で取得します。
-オフラインで入れたい場合は `GuacWin-Setup-1.0.7.exe /SKIP_RUNTIME` で省略できます。
+オフラインで入れたい場合は `GuacWin-Setup-1.1.0.exe /SKIP_RUNTIME` で省略できます。
+サイレントインストールでは `/AUTOSTART=none|service|service-delayed|logon|keep`、
+`/AUTOSTART_DELAY=秒`、`/START_SERVICE` も使えます。
 `/CLEAN_RUNTIME` を付けると、ダウンロード済みの `runtime` も削除して取り直します。
 取得の経過は `%ProgramData%\GuacWin\logs\fetch-runtime.log` に残ります。
 取得に失敗してもインストーラはエラーで止まらず、インストールを完了して、
 ログのパスと「実行環境の取得を再実行」ボタン、実行するコマンドを画面に表示します。
 自動で最後まで終わった場合はこの画面は出ません。
+
+## 方法 1-B: ローカルユーザー用インストーラ (GuacWin-Setup-User-1.1.0.exe)
+
+管理者権限も UAC も使わず、現在のユーザーだけにインストールします。
+
+1. `GuacWin-Setup-User-1.1.0.exe` を実行します。
+2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
+3. 自動起動は「変更しない / 自動起動しない / ログオン後」から選びます (HKCU の Run キー)。
+4. レジストリは `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin` だけを
+   使います。Windows サービスとファイアウォール規則は登録しません。
+5. アンインストールはスタートメニューの「GuacWin をアンインストール」から。HKCU の登録と
+   プログラムフォルダーを削除し、データを残すか確認します。
+
+`.userinstall` マーカーにより、データは必ず `%LOCALAPPDATA%\GuacWin` に置かれます。
+ProgramData へのアクセス権エラーは起きません。
 
 ## 方法 2: PowerShell インストーラ
 

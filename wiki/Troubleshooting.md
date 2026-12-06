@@ -13,6 +13,18 @@ GuacWin 1.0.7 環境チェック
   ...
 ```
 
+## 自動起動・サービス
+
+| 症状 | 確認すること |
+| --- | --- |
+| UAC で「いいえ」を押した | 何も変更されません。`guacwin-autostart.exe` をもう一度開いて「はい」 |
+| サービスが開始しない | `sc.exe query GuacWin` の STATE と、イベントビューアーの Windows ログ |
+| ログオン後にトレイが出ない | HKCU の `Software\Microsoft\Windows\CurrentVersion\Run` の `GuacWin` |
+| 設定と OS が一致しない | 管理コンソールの「設定」で「管理者権限で適用」、または `guacwin-autostart.exe` で「適用して保存」 |
+| ローカルユーザー版で ProgramData のエラー | データは `%LOCALAPPDATA%\GuacWin` です。`.userinstall` があるか確認 |
+| WHPX で QEMU が終了する | 自動で TCG に切り替わります。ログの「accel=tcg に切り替えて再試行します」を確認 |
+| `Expand-Archive` が見つからない | PowerShell 3.0 でも動きます。`System.IO.Compression.ZipFile` と `Shell.Application` に自動で切り替わります |
+
 ## 症状別
 
 ### 「実行環境が未取得です」と表示される

@@ -16,9 +16,9 @@ import (
 // autoStartUsage is printed for "guacwin autostart" without a command.
 const autoStartUsage = `使い方:
   guacwin autostart status [--json]          自動起動の OS 側の状態を表示します
-  guacwin autostart apply --mode <mode> [--delay <秒>] [--scope machine|user|all]
+  guacwin autostart apply --mode <mode> [--delay <秒>] [--scope machine|user|all] [--save]
                           [--root DIR] [--result FILE]
-                                             自動起動の OS 登録を適用します
+                                             自動起動の OS 登録を適用します (--save で設定ファイルにも保存)
   guacwin autostart apply ...                --scope machine は管理者権限で実行します
                                              (管理コンソールが UAC で起動する処理です)
 
@@ -39,6 +39,9 @@ type autoStartApplyOptions struct {
 	root   string
 	result string
 	scope  string
+	// save writes the applied choice into guacwin.json as well. The installer
+	// and the settings app use it so the settings page and Windows agree.
+	save bool
 }
 
 func parseAutoStartApplyArgs(args []string) (autoStartApplyOptions, error) {
@@ -57,6 +60,8 @@ func parseAutoStartApplyArgs(args []string) (autoStartApplyOptions, error) {
 		}
 		var err error
 		switch name {
+		case "--save":
+			o.save = true
 		case "--mode":
 			o.mode, err = next()
 		case "--delay":
@@ -196,8 +201,31 @@ func runAutoStartApply(args []string) int {
 		}
 		return 1
 	}
+	if o.save {
+		if err := saveAutoStartChoice(root, o.mode, o.delay, filepath.Dir(exe)); err != nil {
+			fmt.Fprintln(os.Stderr, "自動起動は OS に反映しましたが、設定ファイルを保存できませんでした: "+err.Error())
+			return 1
+		}
+	}
 	fmt.Printf("自動起動を「%s」に設定しました。\n", autoStartModeLabel(o.mode))
 	return 0
+}
+
+// saveAutoStartChoice writes the mode that was just applied into guacwin.json,
+// so the management console and the settings app show the same state Windows
+// now has.
+func saveAutoStartChoice(root, mode string, delay int, exeDir string) error {
+	cfg, err := config.LoadForExe(root, exeDir)
+	if err != nil {
+		return err
+	}
+	cfg.AutoStartMode = mode
+	cfg.AutoStartDelaySeconds = delay
+	cfg.AutoStart = mode != config.AutoStartNone
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	return cfg.Save()
 }
 
 func runAutoStartStatus(args []string) int {
@@ -271,6 +299,38 @@ func runAutoStartStatus(args []string) int {
 		fmt.Println("ログオン前の設定には管理者権限 (UAC) が必要です。")
 	}
 	return 0
+}
+
+// autoStartAppPath finds guacwin-autostart.exe next to the running program.
+// The installer puts it beside guacwin.exe; the portable edition and the CI
+// artifact folder do the same.
+func autoStartAppPath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
+	}
+	return platform.FindAutoStartApp(exe)
+}
+
+// openAutoStartApp starts the settings window. The program asks for
+// administrator rights in its own manifest, so Windows shows the usual UAC
+// confirmation and the window then manages the service directly.
+func openAutoStartApp(cfg *config.Config) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
+	}
+	root := ""
+	if cfg != nil {
+		root = cfg.Root
+	}
+	return platform.OpenAutoStartApp(exe, root)
 }
 
 func autoStartModeLabel(mode string) string {

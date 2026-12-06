@@ -21,6 +21,7 @@ const (
 	errorCancelled = 1223
 	waitTimeout    = 0x00000102
 	infiniteWait   = 0xFFFFFFFF
+	swShowNormal   = 1
 )
 
 // shellExecuteInfo mirrors SHELLEXECUTEINFOW from shellapi.h. The field order
@@ -48,6 +49,81 @@ var (
 	procWaitForSingleObj = kernel32.NewProc("WaitForSingleObject")
 	procGetExitCode      = kernel32.NewProc("GetExitCodeProcess")
 )
+
+// OpenElevated starts exe through the "runas" verb and returns as soon as
+// Windows has launched it. It is used for programs the user should see and use:
+// the auto-start and service settings app, which asks for administrator rights
+// in its own manifest, so answering the UAC prompt is all that is needed.
+//
+// When the user dismisses the UAC prompt ErrUACCancelled is returned and nothing
+// is started.
+func OpenElevated(exe string, args ...string) error {
+	verb, err := syscall.UTF16PtrFromString("runas")
+	if err != nil {
+		return err
+	}
+	file, err := syscall.UTF16PtrFromString(exe)
+	if err != nil {
+		return err
+	}
+	var params *uint16
+	if len(args) > 0 {
+		params, err = syscall.UTF16PtrFromString(QuoteWindowsArgs(args))
+		if err != nil {
+			return err
+		}
+	}
+	info := shellExecuteInfo{
+		fMask:        seeMaskFlagNoUI,
+		lpVerb:       verb,
+		lpFile:       file,
+		lpParameters: params,
+		nShow:        swShowNormal,
+	}
+	info.cbSize = uint32(unsafe.Sizeof(info))
+	ret, _, callErr := procShellExecuteEx.Call(uintptr(unsafe.Pointer(&info)))
+	if ret == 0 {
+		if errno, ok := callErr.(syscall.Errno); ok && errno == errorCancelled {
+			return ErrUACCancelled
+		}
+		return fmt.Errorf("管理者権限で起動できません: %v", callErr)
+	}
+	return nil
+}
+
+// StartDetached starts exe as the current user and returns at once. The child
+// keeps running after GuacWin exits, which is what opening the management
+// console from the tray or the settings app needs.
+func StartDetached(exe string, args ...string) error {
+	verb, err := syscall.UTF16PtrFromString("open")
+	if err != nil {
+		return err
+	}
+	file, err := syscall.UTF16PtrFromString(exe)
+	if err != nil {
+		return err
+	}
+	var params *uint16
+	if len(args) > 0 {
+		params, err = syscall.UTF16PtrFromString(QuoteWindowsArgs(args))
+		if err != nil {
+			return err
+		}
+	}
+	info := shellExecuteInfo{
+		fMask:        seeMaskFlagNoUI,
+		lpVerb:       verb,
+		lpFile:       file,
+		lpParameters: params,
+		nShow:        swShowNormal,
+	}
+	info.cbSize = uint32(unsafe.Sizeof(info))
+	ret, _, callErr := procShellExecuteEx.Call(uintptr(unsafe.Pointer(&info)))
+	if ret == 0 {
+		return fmt.Errorf("起動できません: %v", callErr)
+	}
+	return nil
+}
 
 // RunElevated starts exe with the arguments through the "runas" verb, which is
 // what shows the UAC prompt, and waits until the helper exits. The helper's

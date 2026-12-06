@@ -7,3 +7,4 @@
 *.png binary
 *.exe binary
 *.gz binary
+*.syso binary

@@ -1,0 +1,721 @@
+; ---------------------------------------------------------------------------
+; GuacWin NSIS installer (per user, no administrator rights)
+;
+; Build (the payload is staged first by scripts/make-dist.sh or
+; installer/build-installer.ps1):
+;
+;   makensis "-DPRODUCT_VERSION=1.1.0" "-DPRODUCT_FILEVERSION=1.1.0.0" installer/guacwin-user.nsi
+;
+; Output: dist/GuacWin-Setup-User-<version>.exe
+;
+; This edition never asks for UAC:
+;   program files  %LOCALAPPDATA%\Programs\GuacWin
+;   settings/data  %LOCALAPPDATA%\GuacWin   (marker .userinstall)
+;   registry       HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin
+;   autostart      HKCU\...\Run (logon entry only)
+;
+; The Windows service and the firewall rule need administrator rights, so this
+; edition does not offer them; the management console and the settings page say
+; so when the service is not available.
+; ---------------------------------------------------------------------------
+
+Unicode true
+SetCompressor /SOLID lzma
+
+!ifndef PRODUCT_VERSION
+  !define PRODUCT_VERSION "1.1.0"
+!endif
+!ifndef PRODUCT_FILEVERSION
+  !define PRODUCT_FILEVERSION "1.1.0.0"
+!endif
+
+!define PRODUCT_NAME        "GuacWin"
+!define PRODUCT_FULL_NAME   "GuacWin - Apache Guacamole for Windows"
+!define PRODUCT_PUBLISHER   "Hikaproj"
+!define PRODUCT_WEB_SITE    "https://github.com/hikaproj/guacamole-windows"
+!define PRODUCT_UNINST_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\GuacWin"
+!define PRODUCT_RUN_KEY     "Software\Microsoft\Windows\CurrentVersion\Run"
+
+!define MUI_ICON            "..\assets\guacwin.ico"
+!define MUI_UNICON          "..\assets\guacwin.ico"
+!define MUI_ABORTWARNING
+!define MUI_LANGDLL_ALLLANGUAGES
+
+!define MUI_FINISHPAGE_RUN          "$INSTDIR\guacwin.exe"
+!define MUI_FINISHPAGE_RUN_TEXT     "$(FINISH_RUN_TEXT)"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_FINISHPAGE_SHOWREADME   "$INSTDIR\README.md"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(FINISH_README_TEXT)"
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "WordFunc.nsh"
+!include "nsDialogs.nsh"
+!include "lang\strings.nsh"
+
+Name "${PRODUCT_NAME} ${PRODUCT_VERSION} (user)"
+OutFile "..\dist\GuacWin-Setup-User-${PRODUCT_VERSION}.exe"
+InstallDir "$LOCALAPPDATA\Programs\${PRODUCT_NAME}"
+ShowInstDetails show
+ShowUnInstDetails show
+BrandingText "${PRODUCT_NAME} - ${PRODUCT_PUBLISHER}"
+RequestExecutionLevel user
+
+Var SkipRuntime
+Var CleanRuntime
+Var RuntimeFailed
+Var OldRoot
+Var PrevVersion
+Var PrevMode
+Var RemoveData
+Var NoteLabel
+Var NoteStatus
+Var NoteRunButton
+Var NoteLogButton
+Var PowerShellExe
+Var AutoMode
+Var AutoDelay
+Var RadioKeep
+Var RadioNone
+Var RadioLogon
+Var DelayCombo
+
+VIProductVersion "${PRODUCT_FILEVERSION}"
+VIAddVersionKey /LANG=0 "ProductName"     "${PRODUCT_NAME}"
+VIAddVersionKey /LANG=0 "CompanyName"     "${PRODUCT_PUBLISHER}"
+VIAddVersionKey /LANG=0 "FileDescription" "GuacWin user installer (Apache Guacamole for Windows)"
+VIAddVersionKey /LANG=0 "FileVersion"     "${PRODUCT_FILEVERSION}"
+VIAddVersionKey /LANG=0 "LegalCopyright"  "Copyright (c) 2026 Hikaproj"
+VIAddVersionKey /LANG=0 "OriginalFilename" "GuacWin-Setup-User-${PRODUCT_VERSION}.exe"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE $(LICENSE_FILE)
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+Page custom AutoStartPageShow AutoStartPageLeave
+Page custom RuntimeNoteShow RuntimeNoteLeave
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "Japanese"
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "TradChinese"
+!insertmacro MUI_LANGUAGE "Korean"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "German"
+
+; PowerShell: the user edition runs the 64-bit PowerShell when possible so the
+; runtime download sees the real Program Files and registry. No elevation is
+; involved; Sysnative is only a path under WOW64.
+!macro ResolvePowerShellBody
+  StrCpy $PowerShellExe "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    StrCpy $PowerShellExe "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+  ${IfNot} ${FileExists} "$PowerShellExe"
+    StrCpy $PowerShellExe "powershell.exe"
+  ${EndIf}
+!macroend
+
+Function ResolvePowerShell
+  !insertmacro ResolvePowerShellBody
+  DetailPrint "PowerShell: $PowerShellExe"
+FunctionEnd
+
+Function un.ResolvePowerShell
+  !insertmacro ResolvePowerShellBody
+FunctionEnd
+
+; Strip the trailing CR/LF of a VERSION file read with FileRead.
+Function TrimVersion
+  trim_loop:
+    StrCpy $R1 $R0 1 -1
+    ${If} $R1 == "$\r"
+    ${OrIf} $R1 == "$\n"
+    ${OrIf} $R1 == " "
+      StrCpy $R0 $R0 -1
+      Goto trim_loop
+    ${EndIf}
+FunctionEnd
+
+; Does $R0 look like a user installation folder? Result in $R1 (1/0).
+Function TestGuacWinRoot
+  StrCpy $R1 "0"
+  ${If} $R0 == ""
+    Return
+  ${EndIf}
+  ${If} ${FileExists} "$R0\guacwin.exe"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\guacwin-tray.exe"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\.userinstall"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\scripts\fetch-runtime.ps1"
+    StrCpy $R1 "1"
+  ${ElseIf} ${FileExists} "$R0\runtime\*.*"
+    StrCpy $R1 "1"
+  ${EndIf}
+FunctionEnd
+
+; A user installation is only ever recorded in HKCU. A machine wide copy in
+; Program Files is left alone: this edition lives beside it, in the profile.
+Function GetPreviousInstall
+  StrCpy $OldRoot ""
+  StrCpy $PrevVersion ""
+  StrCpy $PrevMode "none"
+
+  ReadRegStr $0 HKCU "${PRODUCT_UNINST_KEY}" "InstallLocation"
+  ReadRegStr $1 HKCU "${PRODUCT_UNINST_KEY}" "DisplayVersion"
+  ${If} $0 != ""
+    StrCpy $OldRoot "$0"
+    StrCpy $PrevVersion "$1"
+  ${EndIf}
+
+  ${If} $OldRoot == ""
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\Programs\GuacWin\guacwin.exe"
+    StrCpy $OldRoot "$LOCALAPPDATA\Programs\GuacWin"
+  ${EndIf}
+
+  ${If} $OldRoot != ""
+    StrLen $0 "$OldRoot"
+    ${If} $0 < 4
+      StrCpy $OldRoot ""
+    ${EndIf}
+  ${EndIf}
+  ${If} $OldRoot != ""
+    StrCpy $R0 "$OldRoot"
+    Call TestGuacWinRoot
+    ${If} $R1 != "1"
+      StrCpy $OldRoot ""
+    ${EndIf}
+  ${EndIf}
+
+  ${If} $OldRoot != ""
+  ${AndIf} $PrevVersion == ""
+  ${AndIf} ${FileExists} "$OldRoot\VERSION"
+    FileOpen $9 "$OldRoot\VERSION" r
+    FileRead $9 $0
+    FileClose $9
+    StrCpy $R0 "$0"
+    Call TrimVersion
+    StrCpy $PrevVersion "$R0"
+  ${EndIf}
+
+  ${If} $OldRoot != ""
+    ${If} $INSTDIR == "$LOCALAPPDATA\Programs\GuacWin"
+      StrCpy $INSTDIR "$OldRoot"
+    ${EndIf}
+    ${If} $PrevVersion == ""
+      StrCpy $PrevMode "upgrade"
+    ${Else}
+      ${VersionCompare} "$PrevVersion" "${PRODUCT_VERSION}" $0
+      ${If} $0 == "2"
+        StrCpy $PrevMode "upgrade"
+      ${Else}
+        StrCpy $PrevMode "reinstall"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; Stop the console, the tray, QEMU and the JRE of an earlier copy so their
+; files can be replaced. The user edition has no service.
+Function StopExistingProcesses
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\Stop-GuacWinProcesses.ps1" "..\dist\payload\installer\Stop-GuacWinProcesses.ps1"
+  ${If} $OldRoot != ""
+  ${AndIf} $OldRoot != $INSTDIR
+    nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$OldRoot"'
+    Pop $0
+  ${EndIf}
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$INSTDIR"'
+  Pop $0
+  Sleep 600
+FunctionEnd
+
+; Remove an older or equal user installation, keeping runtime\ and the data
+; folder. Root comes in $R0.
+Function CleanupPreviousInstall
+  StrCpy $R0 "$INSTDIR"
+  ${If} $OldRoot != ""
+    StrCpy $R0 "$OldRoot"
+  ${EndIf}
+  Call TestGuacWinRoot
+  ${If} $R1 != "1"
+    DetailPrint "既存の GuacWin フォルダーではないため、削除せずに上書きします: $R0"
+    Return
+  ${EndIf}
+
+  DetailPrint "既存の GuacWin をアンインストールしています: $R0"
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\Stop-GuacWinProcesses.ps1" "..\dist\payload\installer\Stop-GuacWinProcesses.ps1"
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$R0"'
+  Pop $0
+  nsExec::Exec 'taskkill /IM guacwin.exe /F'
+  Pop $0
+  nsExec::Exec 'taskkill /IM guacwin-tray.exe /F'
+  Pop $0
+  Sleep 1000
+
+  SetShellVarContext current
+  Delete "$SMPROGRAMS\GuacWin\*.lnk"
+  RMDir "$SMPROGRAMS\GuacWin"
+  Delete "$DESKTOP\GuacWin.lnk"
+  Delete "$STARTMENU\GuacWin.lnk"
+
+  DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
+  DeleteRegValue HKCU "${PRODUCT_RUN_KEY}" "GuacWin"
+
+  RMDir /r "$R0\assets"
+  RMDir /r "$R0\scripts"
+  RMDir /r "$R0\vm"
+  RMDir /r "$R0\wiki"
+  RMDir /r "$R0\config"
+  RMDir /r "$R0\data"
+  RMDir /r "$R0\logs"
+  Delete "$R0\guacwin.exe"
+  Delete "$R0\guacwin-tray.exe"
+  Delete "$R0\README.md"
+  Delete "$R0\LICENSE"
+  Delete "$R0\VERSION"
+  Delete "$R0\CHANGELOG.md"
+  Delete "$R0\THIRD-PARTY-NOTICES.md"
+  Delete "$R0\.userinstall"
+  Delete "$R0\installer\Uninstall-GuacWin.exe"
+  Delete "$R0\installer\Stop-GuacWinProcesses.ps1"
+  Delete "$R0\installer\Uninstall-GuacWin.ps1"
+  RMDir "$R0\installer"
+  DetailPrint "既存のインストールを整理しました (runtime と設定は残しています)"
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Sections
+; ---------------------------------------------------------------------------
+Section "$(SEC_MAIN_NAME)" SEC_MAIN
+  SectionIn RO
+
+  ${If} $PrevMode == "reinstall"
+    Call CleanupPreviousInstall
+  ${Else}
+    Call StopExistingProcesses
+  ${EndIf}
+
+  ${If} $CleanRuntime == "1"
+    DetailPrint "runtime を削除して取得し直します"
+    RMDir /r "$INSTDIR\runtime"
+  ${EndIf}
+
+  SetOutPath "$INSTDIR"
+  SetOverwrite on
+
+  File "..\dist\payload\guacwin.exe"
+  File "..\dist\payload\guacwin-tray.exe"
+  File "..\dist\payload\README.md"
+  File "..\dist\payload\LICENSE"
+  File "..\dist\payload\VERSION"
+  File "..\dist\payload\CHANGELOG.md"
+  File "..\dist\payload\THIRD-PARTY-NOTICES.md"
+
+  SetOutPath "$INSTDIR\assets"
+  File "..\dist\payload\assets\guacwin.ico"
+
+  SetOutPath "$INSTDIR\assets\icons"
+  File /r "..\dist\payload\assets\icons\*.*"
+
+  SetOutPath "$INSTDIR\assets\diagrams"
+  File /r "..\dist\payload\assets\diagrams\*.*"
+
+  SetOutPath "$INSTDIR\assets\badges"
+  File /r "..\dist\payload\assets\badges\*.*"
+
+  SetOutPath "$INSTDIR\docs\i18n"
+  File /r "..\dist\payload\docs\i18n\*.*"
+
+  SetOutPath "$INSTDIR\scripts"
+  File "..\dist\payload\scripts\fetch-runtime.ps1"
+  File "..\dist\payload\scripts\build-launcher.ps1"
+  File "..\dist\payload\scripts\verify-install.ps1"
+
+  SetOutPath "$INSTDIR\vm"
+  File "..\dist\payload\vm\guacd-init.sh"
+  File "..\dist\payload\vm\build-guacd-image.sh"
+  File "..\dist\payload\vm\start-guacd-vm.ps1"
+  File "..\dist\payload\vm\stop-guacd-vm.ps1"
+
+  SetOutPath "$INSTDIR\installer"
+  File "..\dist\payload\installer\Stop-GuacWinProcesses.ps1"
+
+  SetOutPath "$INSTDIR\wiki"
+  File /r "..\dist\payload\wiki\*.*"
+
+  ; Add/Remove Programs entry of this account only.
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayName"     "${PRODUCT_FULL_NAME}"
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayVersion"  "${PRODUCT_VERSION}"
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "Publisher"       "${PRODUCT_PUBLISHER}"
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "URLInfoAbout"    "${PRODUCT_WEB_SITE}"
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayIcon"     "$INSTDIR\assets\guacwin.ico"
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "UninstallString"      "$\"$INSTDIR\installer\Uninstall-GuacWin.exe$\""
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "QuietUninstallString" "$\"$INSTDIR\installer\Uninstall-GuacWin.exe$\" /S"
+  WriteRegDWORD HKCU "${PRODUCT_UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${PRODUCT_UNINST_KEY}" "NoRepair" 1
+
+  ; Marker read by guacwin.exe and fetch-runtime.ps1: this copy keeps its
+  ; writable state in %LOCALAPPDATA%\GuacWin and never touches ProgramData.
+  FileOpen $0 "$INSTDIR\.userinstall" w
+  FileWrite $0 "GuacWin ${PRODUCT_VERSION} (user)$\r$\n"
+  FileClose $0
+
+  WriteUninstaller "$INSTDIR\installer\Uninstall-GuacWin.exe"
+SectionEnd
+
+Section "$(SEC_RUNTIME_NAME)" SEC_RUNTIME
+  ${If} $SkipRuntime == "1"
+    DetailPrint "/SKIP_RUNTIME が指定されたため実行環境の取得を省略します"
+    Goto runtime_done
+  ${EndIf}
+
+  DetailPrint "実行環境をダウンロードしています (約 250 MB、数分かかります)"
+  DetailPrint "Tomcat / JRE / QEMU / guacd アプライアンスを取得します"
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\fetch-runtime.ps1" -Root "$INSTDIR"'
+  Pop $0
+  ${If} $0 != 0
+    StrCpy $RuntimeFailed "1"
+    DetailPrint "実行環境の取得が完了しませんでした (終了コード $0)。"
+    DetailPrint "ログ: $LOCALAPPDATA\GuacWin\logs\fetch-runtime.log"
+  ${Else}
+    DetailPrint "実行環境の取得が完了しました。"
+  ${EndIf}
+
+  runtime_done:
+SectionEnd
+
+Section "$(SEC_SHORTCUTS_NAME)" SEC_SHORTCUTS
+  SetShellVarContext current
+  CreateDirectory "$SMPROGRAMS\GuacWin"
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_CONSOLE).lnk" "$INSTDIR\guacwin.exe" "console" "$INSTDIR\assets\guacwin.ico" 0
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_TRAY).lnk" "$INSTDIR\guacwin-tray.exe" "" "$INSTDIR\assets\guacwin.ico" 0
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_OPEN).lnk" "$INSTDIR\guacwin.exe" "open" "$INSTDIR\assets\guacwin.ico" 0
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_README).lnk" "$INSTDIR\README.md"
+  CreateShortCut "$SMPROGRAMS\GuacWin\$(SHORTCUT_UNINSTALL).lnk" "$INSTDIR\installer\Uninstall-GuacWin.exe"
+SectionEnd
+
+Section "$(SEC_DESKTOP_NAME)" SEC_DESKTOP
+  SetShellVarContext current
+  CreateShortCut "$DESKTOP\GuacWin.lnk" "$INSTDIR\guacwin.exe" "console" "$INSTDIR\assets\guacwin.ico" 0
+SectionEnd
+
+; Silent install: /AUTOSTART=none|logon|keep /AUTOSTART_DELAY=seconds
+Section "-ApplySilentAutoStart"
+  ${IfNot} ${Silent}
+    Goto silent_done
+  ${EndIf}
+  ${If} $AutoMode == ""
+  ${OrIf} $AutoMode == "keep"
+    Goto silent_done
+  ${EndIf}
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" autostart apply --mode $AutoMode --delay $AutoDelay --save --scope user'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "自動起動の設定を適用できませんでした (終了コード $0)。"
+  ${EndIf}
+  silent_done:
+SectionEnd
+
+Section "Uninstall"
+  Call un.ResolvePowerShell
+
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\Stop-GuacWinProcesses.ps1" "..\dist\payload\installer\Stop-GuacWinProcesses.ps1"
+  DetailPrint "GuacWin のプロセスを停止しています"
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Stop-GuacWinProcesses.ps1" -Root "$INSTDIR"'
+  Pop $0
+  nsExec::Exec 'taskkill /IM guacwin.exe /F'
+  Pop $0
+  nsExec::Exec 'taskkill /IM guacwin-tray.exe /F'
+  Pop $0
+  Sleep 1000
+
+  SetShellVarContext current
+  Delete "$SMPROGRAMS\GuacWin\*.lnk"
+  RMDir "$SMPROGRAMS\GuacWin"
+  Delete "$DESKTOP\GuacWin.lnk"
+  Delete "$STARTMENU\GuacWin.lnk"
+
+  DeleteRegKey HKCU "${PRODUCT_UNINST_KEY}"
+  DeleteRegValue HKCU "${PRODUCT_RUN_KEY}" "GuacWin"
+
+  DetailPrint "インストール先のファイルを削除しています: $INSTDIR"
+  RMDir /r "$INSTDIR\runtime"
+  RMDir /r "$INSTDIR\assets"
+  RMDir /r "$INSTDIR\scripts"
+  RMDir /r "$INSTDIR\vm"
+  RMDir /r "$INSTDIR\wiki"
+  RMDir /r "$INSTDIR\docs"
+  RMDir /r "$INSTDIR\config"
+  RMDir /r "$INSTDIR\data"
+  RMDir /r "$INSTDIR\logs"
+  Delete "$INSTDIR\guacwin.exe"
+  Delete "$INSTDIR\guacwin-tray.exe"
+  Delete "$INSTDIR\guacwin-autostart.exe"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\VERSION"
+  Delete "$INSTDIR\CHANGELOG.md"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
+  Delete "$INSTDIR\.userinstall"
+  Delete "$INSTDIR\installer\Uninstall-GuacWin.exe"
+  Delete "$INSTDIR\installer\Stop-GuacWinProcesses.ps1"
+  RMDir "$INSTDIR\installer"
+
+  ${If} ${FileExists} "$INSTDIR\runtime\*.*"
+    Sleep 1500
+    RMDir /r "$INSTDIR\runtime"
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\installer\*.*"
+    Sleep 1000
+    RMDir /r "$INSTDIR\installer"
+  ${EndIf}
+  RMDir "$INSTDIR"
+  ; Programs\GuacWin may be the last folder in Programs; only remove it when
+  ; it is empty (RMDir does exactly that).
+  RMDir "$LOCALAPPDATA\Programs"
+
+  ; Data folder of this user.
+  StrCpy $RemoveData "0"
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/REMOVE_DATA" $R1
+  ${IfNot} ${Errors}
+    StrCpy $RemoveData "1"
+  ${EndIf}
+  ${If} $RemoveData == "1"
+    RMDir /r "$LOCALAPPDATA\GuacWin"
+    Goto un_data_done
+  ${EndIf}
+  ${If} ${FileExists} "$LOCALAPPDATA\GuacWin\*.*"
+    ${If} ${Silent}
+      Goto un_data_done
+    ${EndIf}
+    MessageBox MB_YESNO|MB_ICONQUESTION "$(UN_DATA_PROMPT_USER)" IDYES un_data_remove IDNO un_data_done
+  ${EndIf}
+  Goto un_data_done
+  un_data_remove:
+    RMDir /r "$LOCALAPPDATA\GuacWin"
+  un_data_done:
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "$(SEC_MAIN_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_RUNTIME} "$(SEC_RUNTIME_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "$(SEC_SHORTCUTS_DESC)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "$(SEC_DESKTOP_DESC)"
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---------------------------------------------------------------------------
+; Automatic start page: only what this edition can do without UAC.
+; ---------------------------------------------------------------------------
+Function AutoStartPageShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "$(AUTO_PAGE_TITLE)" "$(AUTO_PAGE_SUBTITLE)"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateGroupBox} 0 0 100% 52u "$(AUTO_GROUP)"
+  Pop $0
+
+  ${NSD_CreateRadioButton} 8u 12u 92% 11u "$(AUTO_MODE_KEEP)"
+  Pop $RadioKeep
+  ${NSD_SetState} $RadioKeep ${BST_CHECKED}
+
+  ${NSD_CreateRadioButton} 8u 26u 92% 11u "$(AUTO_MODE_NONE)"
+  Pop $RadioNone
+  ${NSD_CreateRadioButton} 8u 40u 92% 11u "$(AUTO_MODE_LOGON)"
+  Pop $RadioLogon
+
+  ${NSD_CreateLabel} 8u 58u 30% 11u "$(AUTO_DELAY_LABEL)"
+  Pop $0
+  ${NSD_CreateComboBox} 40u 56u 22u 60u ""
+  Pop $DelayCombo
+  ${NSD_CB_AddString} $DelayCombo "0"
+  ${NSD_CB_AddString} $DelayCombo "15"
+  ${NSD_CB_AddString} $DelayCombo "30"
+  ${NSD_CB_AddString} $DelayCombo "60"
+  ${NSD_CB_AddString} $DelayCombo "120"
+  ${NSD_CB_SelectString} $DelayCombo "30"
+  ${NSD_CreateLabel} 68u 58u 32% 20u "$(AUTO_DELAY_HINT)"
+  Pop $0
+
+  ${NSD_CreateLabel} 0 78u 100% 60u "$(AUTO_HINT_USER)"
+  Pop $0
+
+  nsDialogs::Show
+FunctionEnd
+
+Function AutoStartPageLeave
+  StrCpy $AutoMode "keep"
+  StrCpy $AutoDelay "30"
+
+  ${NSD_GetState} $RadioNone $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $AutoMode "none"
+  ${EndIf}
+  ${NSD_GetState} $RadioLogon $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $AutoMode "after_logon"
+  ${EndIf}
+
+  ${If} $AutoMode == "after_logon"
+    ${NSD_GetText} $DelayCombo $AutoDelay
+    StrCpy $0 $AutoDelay
+    IntOp $0 $0 + 0
+    ${If} ${Errors}
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(AUTO_BAD_DELAY)"
+      Abort
+    ${EndIf}
+    ${If} $0 < 0
+    ${OrIf} $0 > 86400
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(AUTO_BAD_DELAY)"
+      Abort
+    ${EndIf}
+    StrCpy $AutoDelay $0
+  ${EndIf}
+
+  ${If} $AutoMode != "keep"
+    DetailPrint "自動起動を「$AutoMode」に設定しています"
+    nsExec::ExecToLog '"$INSTDIR\guacwin.exe" autostart apply --mode $AutoMode --delay $AutoDelay --save --scope user'
+    Pop $0
+    ${If} $0 != 0
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(AUTO_APPLY_FAILED)"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Runtime note page (only when the automatic download did not finish)
+; ---------------------------------------------------------------------------
+Function RuntimeNoteShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+  ${If} $RuntimeFailed != "1"
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "実行環境の取得" "あとから実行環境を取得できます"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 34u "実行環境 (Tomcat / JRE / QEMU / guacd) のダウンロードが完了しませんでした。GuacWin 自体はインストール済みです。インターネットに接続した状態で「実行環境の取得を再実行」を押してください。"
+  Pop $NoteLabel
+
+  ${NSD_CreateText} 0 38u 100% 12u "powershell -ExecutionPolicy Bypass -File $\"$INSTDIR\scripts\fetch-runtime.ps1$\" -Root $\"$INSTDIR$\""
+  Pop $NoteLabel
+
+  ${NSD_CreateLabel} 0 54u 100% 10u "ログ: $LOCALAPPDATA\GuacWin\logs\fetch-runtime.log"
+  Pop $NoteLabel
+
+  ${NSD_CreateButton} 0 68u 62u 14u "実行環境の取得を再実行"
+  Pop $NoteRunButton
+  ${NSD_OnClick} $NoteRunButton RuntimeNoteRetry
+
+  ${NSD_CreateButton} 66u 68u 40u 14u "ログを開く"
+  Pop $NoteLogButton
+  ${NSD_OnClick} $NoteLogButton RuntimeNoteOpenLog
+
+  ${NSD_CreateLabel} 0 88u 100% 24u ""
+  Pop $NoteStatus
+
+  nsDialogs::Show
+FunctionEnd
+
+Function RuntimeNoteLeave
+FunctionEnd
+
+Function RuntimeNoteRetry
+  EnableWindow $NoteRunButton 0
+  GetDlgItem $9 $HWNDPARENT 1
+  EnableWindow $9 0
+  ${NSD_SetText} $NoteStatus "実行環境を取得しています。数分かかることがあります..."
+  nsExec::ExecToLog '"$PowerShellExe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\fetch-runtime.ps1" -Root "$INSTDIR"'
+  Pop $0
+  ${If} $0 == 0
+    ${NSD_SetText} $NoteStatus "完了しました。「次へ」でインストールを終了できます。"
+  ${Else}
+    ${NSD_SetText} $NoteStatus "まだ完了しませんでした (終了コード $0)。$LOCALAPPDATA\GuacWin\logs\fetch-runtime.log を確認してください。"
+  ${EndIf}
+  EnableWindow $NoteRunButton 1
+  EnableWindow $9 1
+FunctionEnd
+
+Function RuntimeNoteOpenLog
+  ${If} ${FileExists} "$LOCALAPPDATA\GuacWin\logs\fetch-runtime.log"
+    ExecShell "open" "notepad.exe" "$LOCALAPPDATA\GuacWin\logs\fetch-runtime.log"
+  ${Else}
+    MessageBox MB_OK|MB_ICONINFORMATION "ログはまだありません。実行環境の取得を実行すると作成されます。"
+  ${EndIf}
+FunctionEnd
+
+Function .onInit
+  Call ResolvePowerShell
+
+  StrCpy $SkipRuntime "0"
+  StrCpy $CleanRuntime "0"
+  StrCpy $RuntimeFailed "0"
+  StrCpy $AutoMode ""
+  StrCpy $AutoDelay "30"
+
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/SKIP_RUNTIME" $R1
+  ${IfNot} ${Errors}
+    StrCpy $SkipRuntime "1"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/CLEAN_RUNTIME" $R1
+  ${IfNot} ${Errors}
+    StrCpy $CleanRuntime "1"
+  ${EndIf}
+
+  ClearErrors
+  ${GetOptions} $R0 "/AUTOSTART=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "none"
+      StrCpy $AutoMode "none"
+    ${ElseIf} $R1 == "logon"
+      StrCpy $AutoMode "after_logon"
+    ${ElseIf} $R1 == "keep"
+      StrCpy $AutoMode "keep"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/AUTOSTART_DELAY=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $AutoDelay "$R1"
+  ${EndIf}
+
+  !insertmacro MUI_LANGDLL_DISPLAY
+
+  Call GetPreviousInstall
+FunctionEnd

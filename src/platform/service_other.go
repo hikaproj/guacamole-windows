@@ -28,5 +28,8 @@ func StopServiceByName() (string, error) { return "", ErrServicesUnsupported }
 // QueryService is unavailable outside Windows.
 func QueryService() (string, error) { return "", ErrServicesUnsupported }
 
+// SetServiceStartMode is unavailable outside Windows.
+func SetServiceStartMode(mode string) (string, error) { return "", ErrServicesUnsupported }
+
 // ServiceSupported reports false outside Windows.
 func ServiceSupported() bool { return false }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build GuacWin for Windows from Linux or macOS (cross compilation).
 #
-#   ./scripts/build-launcher.sh              # builds dist/guacwin.exe + guacwin-tray.exe
+#   ./scripts/build-launcher.sh              # builds dist/guacwin.exe, guacwin-tray.exe, guacwin-autostart.exe
 #   VERSION=1.0.1 ./scripts/build-launcher.sh
 #
 # Requires Go 1.21 or newer. No cgo, no MinGW: the launcher only uses the
@@ -27,6 +27,7 @@ LDFLAGS="-s -w -X guacwin/src/version.Version=$VERSION -X guacwin/src/version.Co
 
 "$GO" build -trimpath -ldflags "$LDFLAGS" -o "$DIST/guacwin.exe" ./src/cmd/guacwin
 "$GO" build -trimpath -ldflags "$LDFLAGS" -o "$DIST/guacwin-tray.exe" ./src/cmd/guacwin-tray
+"$GO" build -trimpath -ldflags "$LDFLAGS" -o "$DIST/guacwin-autostart.exe" ./src/cmd/guacwin-autostart
 
 ls -l "$DIST"/guacwin*.exe
-echo "完了: $DIST/guacwin.exe と $DIST/guacwin-tray.exe"
+echo "完了: $DIST/guacwin.exe, guacwin-tray.exe, guacwin-autostart.exe"

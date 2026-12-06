@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="24" viewBox="0 0 108 24" role="img" aria-label="license: MIT">
+  <title>license: MIT</title>
+  <rect width="108" height="24" rx="4" fill="#35526b"/>
+  <rect x="70" width="38" height="24" rx="4" fill="#6b4f9e"/>
+  <rect x="70" width="6" height="24" fill="#6b4f9e"/>
+  <text x="35.0" y="16.5" text-anchor="middle" font-family="Segoe UI, Meiryo UI, sans-serif" font-size="11" fill="#ffffff">license</text>
+  <text x="89.0" y="16.5" text-anchor="middle" font-family="Segoe UI, Meiryo UI, sans-serif" font-size="11" font-weight="600" fill="#ffffff">MIT</text>
+</svg>

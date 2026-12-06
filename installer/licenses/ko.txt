@@ -1,0 +1,41 @@
+MIT License (한국어 설명)
+
+GuacWin은 MIT 라이선스로 배포됩니다. 보증 없이 제공되며, 저작권 표시와 이
+허가 문구를 유지하는 한 자유롭게 사용, 복제, 수정, 재배포할 수 있습니다.
+
+GuacWin은 실행할 때 다음 서드파티 소프트웨어를 내려받아 사용합니다. 이들은
+GuacWin의 MIT 라이선스 대상이 아니며 각자의 라이선스를 따릅니다. 전체 라이선스
+본문, 버전과 내려받기 위치는 함께 포함된 THIRD-PARTY-NOTICES.md에 있습니다.
+
+  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
+  Apache Tomcat 9.0                           Apache License 2.0
+  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
+  QEMU                                        GPL v2
+  SDL3                                        zlib License
+  Alpine Linux 커널 / initramfs / BusyBox      GPL v2 외
+  Monaco Editor                               MIT License
+
+
+------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Hikaproj
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

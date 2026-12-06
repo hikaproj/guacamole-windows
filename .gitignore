@@ -25,3 +25,6 @@ portable/GuacWin-Portable/guacwin-tray.exe
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Logs written next to the executable (portable edition)
+logs/

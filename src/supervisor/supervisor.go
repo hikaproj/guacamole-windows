@@ -239,21 +239,6 @@ func (s *Supervisor) startAll() {
 	if err := s.startGuacd(); err != nil {
 		return
 	}
-	addr := s.cfg.GuacdAddress()
-	s.bus.Addf("[guacwin] guacd の待ち受けを確認しています (%s)", addr)
-	wait := 300 * time.Second // 初回起動では guacamole-server の導入に時間がかかる
-	if err := waitTCPProcess(addr, wait, s.guacdProc()); err != nil {
-		if errors.Is(err, errProcessExited) {
-			// watch() already logged the exit and stored the detail; do not
-			// repeat it, just stop the start sequence here.
-			s.noteFailed(s.guacd, err)
-			return
-		}
-		s.fail(s.guacd, err)
-		return
-	}
-	s.setState(s.guacd, Running, fmt.Sprintf("127.0.0.1:%d で待ち受け中", s.cfg.VM.GuacdPort))
-	s.bus.Addf("[guacwin] guacd が応答しました")
 
 	// 2. Tomcat
 	if err := s.startTomcat(); err != nil {
@@ -400,10 +385,56 @@ func (s *Supervisor) startGuacd() error {
 	}
 	s.bus.Addf("[guacwin] %s", version)
 
-	accel := cfg.VM.Accel
-	if accel == "auto" {
-		accel = vm.DetectAccel(qemu)
+	detected := ""
+	if cfg.VM.Accel == "auto" {
+		detected = vm.DetectAccel(qemu)
 	}
+	plan := vm.AccelPlan(cfg.VM.Accel, detected)
+	addr := cfg.GuacdAddress()
+	s.bus.Addf("[guacwin] guacd の待ち受けを確認しています (%s)", addr)
+
+	var lastErr error
+	for i, accel := range plan {
+		if err := s.launchQemu(qemu, accel); err != nil {
+			return err
+		}
+		// QEMU binds the forwarded host port as it starts, so an answer is
+		// quick. The full wait is kept for the last attempt, where the guest
+		// may still be installing guacamole-server on its first boot.
+		timeout := 300 * time.Second
+		if i+1 < len(plan) {
+			timeout = 90 * time.Second
+		}
+		err := waitTCPProcess(addr, timeout, s.guacdProc())
+		if err == nil {
+			s.setState(s.guacd, Running, fmt.Sprintf("127.0.0.1:%d で待ち受け中", cfg.VM.GuacdPort))
+			s.bus.Addf("[guacwin] guacd が応答しました (accel=%s)", accel)
+			return nil
+		}
+		lastErr = err
+		if i+1 < len(plan) && errors.Is(err, errProcessExited) {
+			// Some embedded Windows images and virtual machines have the WHPX
+			// API but cannot use it. Retrying with TCG keeps Guacamole working
+			// instead of stopping at "QEMU が終了しました".
+			s.bus.Addf("[guacwin] accel=%s で QEMU を起動できませんでした。accel=tcg に切り替えて再試行します", accel)
+			s.resetForRetry(s.guacd)
+			continue
+		}
+		break
+	}
+	if errors.Is(lastErr, errProcessExited) {
+		// watch() already logged the exit and stored the detail; do not repeat
+		// it, just stop the start sequence here.
+		s.noteFailed(s.guacd, lastErr)
+		return lastErr
+	}
+	s.fail(s.guacd, lastErr)
+	return lastErr
+}
+
+// launchQemu starts the appliance once with one accelerator.
+func (s *Supervisor) launchQemu(qemu, accel string) error {
+	cfg := s.cfg
 	s.mu.Lock()
 	s.accel = accel
 	s.mu.Unlock()
@@ -428,6 +459,19 @@ func (s *Supervisor) startGuacd() error {
 	s.bus.Addf("[guacwin] QEMU PID %d", p.PID())
 	go s.watch(s.guacd, p, w)
 	return nil
+}
+
+// resetForRetry clears the failed state a previous attempt left behind so the
+// next accelerator starts from a clean "starting" state.
+func (s *Supervisor) resetForRetry(c *component) {
+	s.mu.Lock()
+	c.state = Starting
+	c.detail = "別のアクセラレータで再試行しています"
+	c.pid = 0
+	c.proc = nil
+	c.since = time.Now()
+	s.lastErr = ""
+	s.mu.Unlock()
 }
 
 func (s *Supervisor) startTomcat() error {

@@ -1,45 +1,34 @@
+<p align="center"><img src="assets/guacwin.ico" width="72" height="72" alt="GuacWin"></p>
+
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
+
+<p>
+  <img src="assets/badges/version.svg" alt="version 1.1.0">
+  <img src="assets/badges/license.svg" alt="license MIT">
+  <img src="assets/badges/platform.svg" alt="platform Windows x64">
+  <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
+  <img src="assets/badges/dependencies.svg" alt="dependencies none">
+</p>
+
+**日本語** | [English](docs/i18n/README.en.md) | [简体中文](docs/i18n/README.zh-CN.md) | [繁體中文](docs/i18n/README.zh-TW.md) | [한국어](docs/i18n/README.ko.md) | [Español](docs/i18n/README.es.md) | [Français](docs/i18n/README.fr.md) | [Deutsch](docs/i18n/README.de.md)
 
 Windows 上で [Apache Guacamole](https://guacamole.apache.org/) をそのまま動かすためのランチャーです。
 **WSL も Docker も使いません。** 公式の `guacamole.war` を Windows ネイティブの Tomcat で配信し、
 公式 `guacd` は QEMU の小さな Alpine Linux アプライアンスの中で透過的に動かします。
 
-- 公式配布物のみを使用 (Guacamole 1.6.0 / Tomcat 9 / Temurin JRE 21 / Alpine 3.25 / QEMU)
-- 管理者権限・レジストリ不要のポータブル版と、スタートメニュー・アンインストーラ付きのインストーラ版
+- 公式配布物のみを使用 (Guacamole 1.6.0 / Tomcat 9 / Temurin JRE 21 / Alpine 3.25 / QEMU / SDL3)
+- **3 つの入り方**: 管理者用インストーラ、管理者権限不要のローカルユーザー用インストーラ、ポータブル版
+- **専用のデスクトップアプリ** `guacwin-autostart.exe` で、Windows サービスと自動起動を 1 画面で操作
 - ブラウザで使う管理コンソール (127.0.0.1:38180) で起動・停止・接続編集・ログ閲覧
+- 8 言語のインストーラ (日本語 / English / 简体中文 / 繁體中文 / 한국어 / Español / Français / Deutsch)
 - UI・ドキュメント・コード中に絵文字を一切使わない (アイコンは自作 SVG と `.ico`)
+- 制作元 / Publisher はすべて **Hikaproj**、ライセンスは **MIT**
 
-> このリポジトリについて
->
-> 本リポジトリは https://github.com/apache/guacamole-server のフォークです。
-> フォーク元のソースコードは含まず、Windows ネイティブで動かすためのランナー GuacWin の一式のみを置いています。
-> フォーク元の履歴はこのリポジトリの履歴に残っています。
-
-> このリポジトリについて
->
 > GuacWin は Apache Guacamole を Windows ネイティブで動かすための非公式ランナーです。
 > 本家 `apache/guacamole-server` のソースコードを改変したものではなく、公式の配布物をそのまま利用します。
-> 本家は https://github.com/apache/guacamole-server を参照してください。
+> Apache Software Foundation とは関係なく、承認や後援を受けていません。
 
-```
- ブラウザ
-   |
-   |  http://127.0.0.1:38080/guacamole/
-   v
-+---------------------------- Windows ----------------------------+
-|  guacwin.exe (管理コンソール :38180)                            |
-|    |                                                            |
-|    +-- java.exe  Tomcat 9  +  guacamole.war                     |
-|    |        |  guacd プロトコル (TCP 127.0.0.1:34822)           |
-|    |        v                                                   |
-|    +-- qemu-system-x86_64.exe  -->  Alpine Linux (RAM ディスク) |
-|             guest: guacd 1.6.0  :4822                           |
-|             hostfwd tcp:127.0.0.1:34822-:4822                   |
-+-----------------------------------------------------------------+
-                    |  RDP / VNC / SSH
-                    v
-              リモートデスクトップ
-```
+![GuacWin の構成](assets/diagrams/architecture.svg)
 
 Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
@@ -49,240 +38,233 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | 項目 | 内容 |
 | --- | --- |
-| WSL / Docker | 不要。Hyper-V の有効化も必須ではありません (WHPX があれば使い、無ければ TCG) |
-| 公式ソフトウェア | Guacamole 1.6.0、guacd 1.6.0 (Alpine の公式パッケージ)、Tomcat 9、Temurin JRE 21、Alpine 3.25、QEMU |
-| 管理コンソール | 状態表示、起動・停止・再起動 (状態に応じてボタンが自動で切り替わる)、複数アカウントと接続 (RDP/VNC/SSH/Telnet/Kubernetes) の編集、Guacamole 設定、Monaco XML エディタ、ライブログ、GuacWin 設定、自動起動の詳細設定と UAC 昇格による適用 |
-| ポータブル | `data\` にすべて保存。USB メモリで持ち運べる。レジストリを書かない |
-| インストーラ | Program Files へ配置し、実行環境 (約 250 MB) をその場で取得。任意のインストール先、スタートメニュー、アンインストーラ、任意でファイアウォール規則と Windows サービス |
-| 通知領域 | `guacwin-tray.exe` (Win32 API 直叩き、追加ランタイム不要) と PowerShell 版の両方 |
+| WSL / Docker | 不要。Hyper-V の有効化も必須ではありません (WHPX があれば使い、起動できなければ TCG へ自動で切り替え) |
+| 公式ソフトウェア | Guacamole 1.6.0、guacd 1.6.0 (Alpine の公式パッケージ)、Tomcat 9、Temurin JRE 21、Alpine 3.25、QEMU、SDL3 |
+| 管理コンソール | 状態表示、起動・停止・再起動、複数アカウントと接続 (RDP/VNC/SSH/Telnet/Kubernetes) の編集、Guacamole 設定、Monaco XML エディタ、ライブログ、GuacWin 設定、自動起動の詳細設定 |
+| 自動起動 | 専用 GUI (`guacwin-autostart.exe`)、管理コンソールのボタン、通知領域のメニュー、インストーラの専用ページの 4 か所から同じ設定を操作 |
+| 通知領域 | `guacwin-tray.exe` (Win32 API 直叩き、追加ランタイム不要)。Explorer 再起動後もアイコンを登録し直します |
+| 組み込み Windows | `wmic` を使いません。プロセスは Win32 API、PowerShell は `Get-CimInstance` / `Get-Process`。zip 展開は 3 段階フォールバック |
 | 絵文字 | 0 個。すべて 24x24 の自作 SVG アイコンと生成した `.ico` |
-| 依存関係 | Go の標準ライブラリのみ (cgo なし)。ビルドは `go build` だけ |
+| 依存関係 | Go の標準ライブラリのみ (cgo なし、外部 DLL なし)。ビルドは `go build` だけ |
+| 制作元 | すべての実行ファイルとインストーラの `CompanyName` / `Publisher` = `Hikaproj` |
+| ライセンス | GuacWin 本体は MIT License (`Copyright (c) 2026 Hikaproj`)。同梱・取得するサードパーティは各自的ライセンス ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)) |
+
+---
+
+## 3 つの入り方
+
+| | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
+| --- | --- | --- | --- |
+| ファイル | `GuacWin-Setup-1.1.0.exe` | `GuacWin-Setup-User-1.1.0.exe` | `GuacWin-Portable-1.1.0.zip` |
+| UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
+| インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
+| 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
+| レジストリ | HKLM (アンインストール情報) | HKCU のみ | 書きません |
+| 自動起動 | ログオン前 (サービス 自動 / 遅延)、ログオン後 | ログオン後 (HKCU の Run) | ログオン後 (設定画面から) |
+| Windows サービス | 登録できる | 使わない | 使わない |
+| ファイアウォール規則 | 任意で追加 (LAN 公開時) | 追加しない | 追加しない |
+| アンインストール | スタートメニュー / アプリと機能 | スタートメニュー / アプリと機能 (HKCU) | フォルダーを削除するだけ |
+| 向いている用途 | 1 台を共用、ログオン前から Guacamole を動かす | 自分のアカウントだけで使う、管理者に頼めない | USB メモリで持ち運ぶ、試す |
+
+### 何がインストールされるか
+
+```
+GuacWin\
+  guacwin.exe                管理コンソール / ランチャー (コマンドライン)
+  guacwin-tray.exe           通知領域のアイコン
+  guacwin-autostart.exe      自動起動・サービス設定 (管理者用のみ。UAC あり)
+  assets\                    アイコン (SVG / .ico)
+  scripts\                   fetch-runtime.ps1 / verify-install.ps1 / build-launcher.ps1
+  vm\                        guacd アプライアンスのビルドと起動スクリプト
+  wiki\                      オフラインで読めるドキュメント
+  runtime\                   実行環境 (初回に取得)
+    tomcat\  jre\  qemu\  vm\  cache\
+```
+
+設定・接続・ログは `runtime\` とは別の場所 (ProgramData / LOCALAPPDATA / 展開先の `data\`) に置きます。
+`runtime\` は壊れたら取り直せるキャッシュ、データは残すもの、という分け方です。
 
 ---
 
 ## 必要なもの
 
-- Windows 10 ビルド 1809 以降 / Windows 11 (64 bit)
+- Windows 10 ビルド 1809 以降 / Windows 11 / Windows Server 2019 以降 / Windows IoT・Embedded・LTSC (64 bit)
 - 空きディスク 約 700 MB (実行環境 約 250 MB + ログ・一時ファイル)
 - メモリ 4 GB 以上を推奨 (guacd VM 512 MB + Tomcat 768 MB)
-- インターネット接続 (初回の実行環境取得と、guacd を netinstall 版で使う場合)
+- インターネット接続 (初回の実行環境取得。オフライン運用は `runtime\cache\downloads` か `-Offline` を使用)
 - ビルドする場合のみ Go 1.21 以降
 
 Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.0.7)
+## 配布ファイル (v1.1.0)
 
-すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても
-取り違えません。
+すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.0.7.exe` | NSIS インストーラ (これ 1 つでインストールできます) |
-| `GuacWin-Installer-1.0.7.zip` | インストーラと PowerShell 版インストーラの一式 |
-| `GuacWin-Portable-1.0.7.zip` | レジストリを使わないポータブル版 |
-| `GuacWin-Guacd-Appliance-1.0.7.zip` | guacd 同梱の initramfs とカーネル (オフライン用) |
-| `GuacWin-Full-Source-1.0.7.zip` | ソースコード一式 |
-
-## クイックスタート (インストーラ版)
-
-1. `GuacWin-Setup-1.0.7.exe` を実行します (管理者権限)。
-   `installer\Install.cmd` から PowerShell 版インストーラを使うこともできます。
-   インストール先は任意のフォルダーを選べます (空白を含むパスも可)。
-   既に GuacWin が入っている場合は、バージョンを比べて自動で選びます。
-   古いバージョンならサービスとプロセスを停止して上書きアップデート、
-   同じか新しいバージョンならアンインストールしてから入れ直します
-   (`%ProgramData%\GuacWin` の設定と `runtime` は残ります)。ダイアログは出ません。
-   インストーラはその場で `runtime\` に Tomcat / JRE / QEMU / `guacamole.war` /
-   guacd アプライアンスを取得します (約 250 MB、数分)。完了時点で追加の
-   PowerShell 操作は不要です。オフラインで入れたい場合は
-   `GuacWin-Setup-1.0.7.exe /SKIP_RUNTIME` で取得を省略できます。
-   ダウンロード済みの実行環境も削除して取り直したい場合は `/CLEAN_RUNTIME` を付けます。
-   取得の経過と結果は `%ProgramData%\GuacWin\logs\fetch-runtime.log` に残ります。
-   取得できなかった場合もエラーで止まらず、ログのパスと「実行環境の取得を再実行」
-   ボタン、実行するコマンドを画面に表示します。
-2. セットアップ完了時に「管理コンソールを起動する」を選ぶと
-   `http://127.0.0.1:38180/` が開きます。
-3. 「起動」を押し、状態が「稼働中」になったら「Guacamole を開く」を押します。
-4. 初回のユーザー名は `guacadmin`、パスワードは
-   `%ProgramData%\GuacWin\data\guacamole\user-mapping.xml` に生成されます
-   (コンソールのログにも表示されます)。「接続」画面で変更してください。
-
-## クイックスタート (ポータブル版)
-
-1. `GuacWin-Portable-1.0.7.zip` を任意のフォルダーに展開します (例: `D:\Tools\GuacWin-Portable`)。
-2. `Start-GuacWin.bat` を実行します。
-3. 初回は `scripts\fetch-runtime.ps1 -Root "<展開先>"` で実行環境を取得します
-   (すでに `GuacWin-Guacd-Appliance-1.0.7.zip` を展開した場合は `-SkipAppliance` で短縮できます)。
-4. 以降は `Start-GuacWin.bat` / `Stop-GuacWin.bat` だけで運用できます。
-
-レジストリもスタートメニューも変更しません。フォルダーを削除すれば元に戻ります。
-
-## アンインストール
-
-「設定 > アプリ > インストールされているアプリ」(Windows 10 は「アプリと機能」) から
-`GuacWin` を選んで削除します。インストーラ版は次のどれでも削除できます。
-
-- 「アプリと機能」の `GuacWin` (内部的には `installer\Uninstall-GuacWin.exe` を起動します)
-- スタートメニューの「GuacWin > アンインストール」
-- コマンド: `"C:\Program Files\GuacWin\installer\Uninstall-GuacWin.exe" /S`
-
-`Uninstall-GuacWin.ps1` は v1.0.0 / 1.0.1 / 1.0.2 / 1.0.3 / 1.0.5 / 1.0.6 / 1.0.7 のすべてに対応しています。
-古いバージョンが「アプリと機能」から消せない場合は、`GuacWin-Setup-1.0.7.exe` を
-一度実行するか、次のコマンドで削除できます。
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force
-```
-
-設定と実行環境 (`%ProgramData%\GuacWin`) は既定で残ります。完全に削除するには
-`-RemoveData` を付けるか、アンインストール時の確認で「はい」を選んでください。
-NSIS 版のアンインストーラを `/S` で実行した場合も設定は残ります。
-完全に削除するときは `/S /REMOVE_DATA` を指定します。
-QEMU と Java は、そのインストールの `runtime` から起動しているものだけを停止します。
+| `GuacWin-Setup-1.1.0.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.0.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.0.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.0.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.0.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.0.zip` | 完全なソースツリー |
 
 ---
 
-## 使い方
+## クイックスタート
 
-### 管理コンソール
+### 1. 管理者用インストーラ
+
+1. `GuacWin-Setup-1.1.0.exe` を実行し、UAC の確認で「はい」を押します。
+2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
+3. 「自動起動と Windows サービス」ページで、起動のタイミングを選びます。
+   - 現在の設定を変更しない
+   - 自動起動しない
+   - ログオン前 (Windows サービス / 自動開始)
+   - ログオン前 (Windows サービス / 遅延自動開始)
+   - ログオン後 (スタートアップに登録、遅延 0 / 15 / 30 / 60 / 120 秒または任意)
+4. 必要なら「インストール後に Windows サービスを登録して開始する」を選びます。
+5. 実行環境 (約 250 MB) の取得が終わると完了です。「GuacWin の管理コンソールを起動する」で開きます。
+
+インストール中に選んだ内容は `guacwin.json` にも保存され、あとから管理コンソールや
+`guacwin-autostart.exe` で変更できます。既存の版がある場合は、古い版ならそのまま上書き、
+同じか新しい版なら一度アンインストールしてから入れ直します (設定と `runtime\` は残ります)。
+
+### 2. ローカルユーザー用インストーラ (UAC なし)
+
+1. `GuacWin-Setup-User-1.1.0.exe` を実行します。管理者のパスワードも UAC も不要です。
+2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
+3. 自動起動は「ログオン後」だけ選べます (HKCU の Run キー)。Windows サービスは登録しません。
+4. アンインストールはスタートメニューの「GuacWin をアンインストール」から。HKCU の登録と
+   `%LOCALAPPDATA%\Programs\GuacWin` を削除し、データを残すかどうかを確認します。
+
+### 3. ポータブル版
+
+1. `GuacWin-Portable-1.1.0.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
+3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
+4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
+
+---
+
+## 自動起動と Windows サービス
+
+### `guacwin-autostart.exe` (専用 GUI)
+
+管理者用インストーラに含まれる小さなデスクトップアプリです。起動すると Windows の UAC の確認が
+表示され (マニフェストで `requireAdministrator`)、次の画面が開きます。
+
+- **現在の状態**: サービスの登録 (未登録 / 登録済み)、状態 (実行中 / 停止中)、開始方法 (自動 / 自動 (遅延) / 手動 / 無効)、OS の自動起動、設定との一致、設定ファイルと実行ファイルの場所、管理者権限
+- **自動起動のタイミング**: 自動起動しない / ログオン前 (サービス 自動) / ログオン前 (サービス 遅延自動) / ログオン後 (遅延 0 / 15 / 30 / 60 / 120 秒または任意)
+- **ボタン**: 適用して保存、サービス登録、サービス開始、サービス停止、サービス解除、管理コンソールを開く、閉じる
+
+どの状態から押してもエラーにならず、結果はログ欄に表示されます。たとえば「サービス登録」は
+登録済みでも安全にやり直し、「サービス停止」は停止済みなら「既に停止しています」と表示します。
+
+開き方は 3 通りあります。
+
+- スタートメニューの「自動起動・サービス設定」
+- 管理コンソールの「設定」画面にある「自動起動・サービス設定アプリを開く」ボタン
+- 通知領域の GuacWin アイコンを右クリック → 「自動起動・サービス設定...」
+
+`--root` と `--config` を受け付けます (`--config` は `guacwin.json` かインストール先フォルダー)。
+
+### 自動起動の 4 つのモード
+
+| モード | 仕組み | 管理者権限 | 向いている場面 |
+| --- | --- | --- | --- |
+| 自動起動しない | 何も登録しません | 不要 | 手動で起動したい |
+| ログオン前 (サービス 自動) | Windows サービス `GuacWin` を `start=auto` で登録 | 必要 | 再起動後すぐ Guacamole を使いたい |
+| ログオン前 (サービス 遅延自動) | 同じサービスを `start=delayed-auto` で登録 | 必要 | 起動の遅いディスクで負荷を分散したい |
+| ログオン後 (スタートアップ) | HKCU の Run キーに `guacwin-tray.exe --autostart-delay N` を登録 | 不要 | 自分のログオン後にだけ動かしたい |
+
+切り替えるときは、以前のサービス・Run キー・スタートアップのショートカット・
+スケジュールタスクを自動で片付けます。管理コンソールから切り替える場合、ユーザー側
+(HKCU) はその場で、コンピューター側 (サービスなど) だけを UAC で適用します。
+
+### インストーラの専用ページ
+
+管理者用インストーラは「自動起動と Windows サービス」ページでタイミングとサービス開始を
+選べます。選んだ内容はインストール直後に `guacwin autostart apply --save` で適用されるので、
+設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
+
+```
+GuacWin-Setup-1.1.0.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.0.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+```
+
+`/AUTOSTART` は `none` / `service` / `service-delayed` / `logon` / `keep`、
+`/AUTOSTART_DELAY` は秒数、`/SKIP_RUNTIME` は実行環境の取得を省略、`/CLEAN_RUNTIME` は
+実行環境を取り直す、`/REMOVE_DATA` はアンインストール時にデータも削除します。
+
+---
+
+## 管理コンソール
+
+既定では <http://127.0.0.1:38180/> で待ち受けます。すべての画面が同じナビゲーションに
+入っており、状態は 2 秒ごとに更新されます。
 
 | 画面 | できること |
 | --- | --- |
-| ダッシュボード | 全体の状態、guacd / Tomcat の状態と PID、起動・停止・再起動、最新ログ |
-| 接続 | ログインユーザーとパスワード、RDP / VNC / SSH / Telnet の接続先の追加・編集・削除 |
-| 設定 | ポート番号、待ち受けアドレス (LAN 公開)、VM のメモリ・CPU・アクセラレータ、ヒープ、自動起動 (UAC の確認を経てその場で適用) |
-| ログ | guacd のシリアルコンソールと Tomcat の標準出力のライブ表示、絞り込み、保存 |
-| このソフトウェア | バージョン、構成コンポーネント、セキュリティの前提 |
+| ダッシュボード | 全体の状態、guacd と Tomcat の状態、起動・停止・再起動、最近のログ、Guacamole を開く |
+| 接続 | 複数アカウントと接続の追加・編集・削除。RDP / VNC / SSH / Telnet / Kubernetes の項目がプロトコルに合わせて切り替わる |
+| Guacamole 設定 | `guacamole.properties` の標準項目を日本語の説明付きで編集 |
+| XML エディタ | `user-mapping.xml` を Monaco Editor で編集 (構文強調、整形、保存前検証、`.bak` 作成) |
+| ログ | guacd と Tomcat のライブログ (Server-Sent Events) |
+| 設定 | ポート、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、パス、自動起動・サービス設定アプリを開くボタン |
+| このアプリについて | バージョン、ビルド、制作元 (Hikaproj)、ライセンス (MIT)、構成コンポーネント |
 
-### コマンドライン
-
-```
-guacwin                      管理コンソールを起動 (既定)
-guacwin tray                 通知領域に常駐
-guacwin start [--wait]       スタックを起動して前面で待機
-guacwin stop                 停止
-guacwin restart              再起動
-guacwin status [--json]      状態の表示
-guacwin open                 Guacamole をブラウザで開く
-guacwin setup                設定ファイルと CATALINA_BASE の作成
-guacwin vm prepare [--force] guacd アプライアンスの取得・作成
-guacwin doctor               環境の点検
-guacwin firewall add|remove  Windows ファイアウォール規則の操作 (管理者)
-guacwin service install|uninstall|start|stop|status
-guacwin autostart status     自動起動の OS 側の状態を表示
-guacwin autostart apply      自動起動の OS 登録を適用 (管理者権限)
-guacwin version              バージョン表示
-```
-
-共通オプション: `--root DIR` / `--port N` / `--no-browser` / `--no-autostart` / `--json`
-
-### 接続の追加
-
-「接続」画面でプロトコルを選ぶと、そのプロトコルの設定フォームに切り替わります。
-ホスト名・ポート・認証・画面・ファイル転送・印刷・音声・パフォーマンス・
-ゲートウェイ・RemoteApp・録画など、Guacamole 1.6.0 の全パラメータを
-日本語の説明付きで編集できます。接続ごとの独自パラメータは
-「その他のパラメータ」に `名前=値` で残せます。
-
-対応プロトコル: RDP / VNC / SSH / Telnet / Kubernetes。
-
-### Guacamole 設定 (guacamole.properties)
-
-「Guacamole 設定」画面で、`guacd-hostname` `guacd-port` `guacd-ssl`
-`api-session-timeout` `api-max-request-size` `allowed-languages`
-`case-sensitivity` `enable-environment-properties` `extension-priority`
-`log-level` `skip-if-unavailable` を編集できます。コメント行と未知のプロパティは
-保存してもそのまま残ります。
-
-### XML エディタ
-
-「XML エディタ」画面では、同梱の Monaco Editor (オフライン、CDN 不要) で
-`user-mapping.xml` を直接編集できます。XML の構文強調、行番号、整形、
-保存前の妥当性検査に対応し、保存時は以前の内容を `user-mapping.xml.bak` に残します。
+ポートを変えた場合は、保存後に「再起動」で反映されます。管理コンソールは Host ヘッダーと
+フォームトークンで保護され、`127.0.0.1` / `localhost` / `::1` 以外からのアクセスを拒否します。
 
 ---
 
-## セキュリティ
+## コマンドライン
 
-- 管理コンソールは `127.0.0.1` でのみ待ち受け、Host ヘッダー検証とリクエストトークンで保護します。
-- guacd はホストの `127.0.0.1:34822` にのみポートフォワードされます。LAN から直接は届きません。
-- Tomcat の待ち受けは既定で `127.0.0.1` です。LAN 公開は設定画面で明示的に切り替えます。
-- `user-mapping.xml` は `data\guacamole\` に作成され、現在のユーザーだけが読めます。
-- パスワードは平文のほか SHA-256 ハッシュでも保存できます。
-- 管理コンソールの CSP は `default-src 'self'` で、外部リソースを読み込みません。Monaco Editor は同梱ファイルだけを使います。
+```
+guacwin [console] [options]   管理コンソールを起動します (既定)
+guacwin tray                  通知領域のアイコンとして常駐します
+guacwin start [--wait]        スタックを起動します
+guacwin stop                  スタックを停止します
+guacwin restart               再起動します
+guacwin status [--json]       状態を表示します
+guacwin open                  Guacamole をブラウザで開きます
+guacwin setup                 設定ファイルと CATALINA_BASE を作成します
+guacwin vm prepare [--force]  guacd アプライアンスを取得・作成します
+guacwin doctor                環境を点検します
+guacwin firewall add|remove   Windows ファイアウォール規則を操作します
+guacwin service <command>     Windows サービスを操作します (install / uninstall / start / stop / status)
+guacwin autostart <command>   自動起動の OS 登録を確認・適用します (status / apply)
+guacwin-autostart.exe         自動起動・サービス設定の GUI (UAC あり)
+```
 
-詳細は [wiki/Security.md](wiki/Security.md) を参照してください。
+共通オプション: `--root DIR` / `--port N` / `--no-browser` / `--no-autostart` / `--json`。
+
+`guacwin autostart apply --mode before_logon --delay 30 --save --scope all` のように、
+インストーラや GUI と同じ処理をコマンドからも実行できます (`--scope user` なら UAC 不要)。
 
 ---
 
-## ディレクトリ構成
+## 組み込み Windows / 機能を削減した環境
 
-```
-guacamole-windows-native\
-  guacwin.exe                ランチャー兼管理コンソール (Go 製)
-  guacwin-tray.exe           通知領域版
-  assets\                    アイコン (SVG と ico) と生成スクリプト
-  src\                       Go のソース
-    app\ console\ supervisor\ tomcat\ vm\ config\ guacxml\ logbus\ platform\ tray\
-  vm\                        guacd アプライアンスのビルドと起動スクリプト
-  scripts\                   実行環境の取得、ビルド、点検、開発用テスト
-  installer\                 NSIS と PowerShell のインストーラ
-  portable\                  GuacWin-Portable の雛形
-  wiki\                      GitHub Wiki 用ドキュメント
-  runtime\                   実行環境 (初回に取得。配布物には含まない)
-  data\                      設定・接続・ログ (初回起動時に作成)
-  config\guacwin.json        設定ファイル
-```
+Windows IoT Enterprise、Windows Embedded、LTSC、Windows Server Core のような環境でも
+止まらないように、次の対策を入れてあります。
 
-`--root` を指定しない場合、`guacwin.exe` と同じフォルダーに `data\` があり書き込み可能なら
-そこを (ポータブル)、そうでなければ `%ProgramData%\GuacWin` を使います。
-
----
-
-## ビルド
-
-### Windows でビルド
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
-```
-
-`dist\guacwin.exe` と `dist\guacwin-tray.exe` ができます (Go 1.21 以降が必要)。
-
-### Linux / macOS でクロスビルド
-
-```bash
-./scripts/build-launcher.sh          # CGO 不要。GOOS=windows でビルド
-go test ./...                        # 単体テスト
-python3 scripts/dev-smoke-test.py --binary /path/to/guacwin-linux   # 管理コンソールの動作確認
-```
-
-### インストーラの作成
-
-```powershell
-powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
-```
-
-`dist\GuacWin-Setup-<version>.exe`、`dist\GuacWin-Installer-<version>.zip`、
-`dist\GuacWin-Portable-<version>.zip`、`dist\GuacWin-Full-Source-<version>.zip` を
-作成します (NSIS が必要)。
-`runtime\vm\` にアプライアンスがビルド済みの場合は
-`dist\GuacWin-Guacd-Appliance-<version>.zip` (guacd 同梱の initramfs とカーネル) も
-作成します。
-
-### guacd アプライアンス
-
-通常は `guacwin vm prepare` が Alpine の公式 netboot を取り寄せて initramfs を組み立てます。
-オフライン版 (guacd を同梱し、起動時にダウンロードしない) は Linux で次を実行します。
-
-```bash
-./vm/build-guacd-image.sh --offline
-```
-
-できた `runtime/vm/` の 2 ファイルは `dist/GuacWin-Guacd-Appliance-<version>.zip` としてまとめられ、
-Windows 側の同じ場所に展開すれば起動時のダウンロードが無くなります。
+1. **`wmic` を使いません。** Go 側は `CreateToolhelp32Snapshot` と `QueryFullProcessImageNameW`、
+   PowerShell 側は `Get-CimInstance` (無ければ `Get-Process`) でプロセスを調べます。
+2. **PowerShell の古い環境**: `fetch-runtime.ps1` は PowerShell 3.0 以上で動きます。
+   `Expand-Archive` が無い・壊れている場合は `System.IO.Compression.ZipFile`、
+   さらに `Shell.Application` の順に試します。TLS 1.2 (と使えれば 1.3) を明示し、
+   プロキシ (`-Proxy`) とオフラインキャッシュ (`runtime\cache\downloads`、`-Offline`) に対応します。
+3. **WHPX が使えない場合**: `accel=whpx` で QEMU が起動できなければ、自動で `accel=tcg` に
+   切り替えて再試行します。ログに「accel=tcg に切り替えて再試行します」と残ります。
+4. **ファイアウォールサービスが停止している場合**や、規則の追加に失敗してもインストールは続行します
+   (LAN 公開を使う場合だけ必要です)。
+5. **日本語・空白を含むパス**: すべてのコマンドラインを `CommandLineToArgvW` の規則で
+   引用符処理し、`C:\Program Files` や `C:\ユーザー\...` でも動くことを単体テストで確認しています。
+6. **外部 DLL に依存しません。** 3 つの exe はすべて `CGO_ENABLED=0` の純 Go です。
 
 ---
 
@@ -290,39 +272,98 @@ Windows 側の同じ場所に展開すれば起動時のダウンロードが無
 
 | 症状 | 確認すること |
 | --- | --- |
-| 「実行環境が未取得です」 | `scripts\fetch-runtime.ps1` を実行したか。`guacwin doctor` で不足を確認 |
-| guacd が起動しない | `guacwin doctor` で QEMU・カーネル・initramfs を確認。`runtime\qemu\` に `SDL3.dll` と `bios-256k.bin` があるか (fetch-runtime が自動で補います) |
-| 起動が遅い (1〜2 分) | netinstall 版は初回に Alpine のリポジトリから guacamole-server を取得します。オフライン版なら数秒です |
-| Tomcat が起動しない | ポート 38080 の競合、`runtime\jre\bin\java.exe` と `runtime\jre\lib\jvm.cfg` の有無、ヒープサイズ |
-| `could not open ...\runtime\jre\lib\jvm.cfg` | JRE の展開が不完全です。`scripts\fetch-runtime.ps1` を実行すると中身を確認して取得し直します (v1.0.5) |
-| `Could not set up host forwarding rule` | 前回の QEMU や java がポートを塞いでいます。v1.0.5 は起動前に自動で停止し、ポートの持ち主をログに出します |
-| `MIME タイプが "text/css" ではなく "application/octet-stream"` | Tomcat の `conf\web.xml` に MIME マッピングがありません。v1.0.6 は起動時に `text/css` などを自動で追加します |
-| ログイン後に画面が止まる (`DOMException: String contains an invalid character`) | 接続名に日本語が入っています。v1.0.6 は「接続」画面でアカウントごとに警告し、半角名へ 1 クリックで修正できます |
-| ログオン前の自動起動にできない | 設定の「設定を保存」で UAC の確認が出ます。「はい」を押すと適用されます。キャンセルした場合は「設定との一致」が「不一致」になるので、「管理者権限で適用」からやり直せます (v1.0.7) |
-| 画面が真っ白 | ブラウザの開発者ツールで WebSocket を確認。プロキシが WebSocket を遮断していないか |
-| RDP で証明書エラー | 接続の追加パラメータに `ignore-cert=true` |
-| 他の PC から使えない | 設定で待ち受けを `0.0.0.0` にし、ファイアウォール規則を追加 |
+| 管理コンソールが開かない | `guacwin status` で状態を確認。ポート 38180 が他のプログラムに使われていないか |
+| 「実行環境が未取得です」 | `scripts\fetch-runtime.ps1` を実行するか、インストーラの「実行環境の取得を再実行」 |
+| QEMU がすぐ終了する | `runtime\qemu` に `SDL3.dll`、`bios-256k.bin`、`linuxboot_dma.bin` があるか。`guacwin doctor` が点検します |
+| WHPX で起動しない | 自動で TCG に切り替わります。ログで確認してください。`guacwin doctor` は検出したアクセラレータを表示します |
+| ログイン後に画面が止まる | 接続名に日本語を使っていないか (Guacamole 1.6.0 の制約)。接続画面が半角名の候補を提示します |
+| サービスが開始しない | `guacwin-autostart.exe` で状態を確認。`sc query GuacWin` の STATE と開始方法 |
+| アンインストールでデータを残した | 再インストールすると `runtime\` と設定を再利用します。完全に消すには `/REMOVE_DATA` |
+| 画面の文字が小さい | 3 つの exe は Per-Monitor V2 の DPI 対応です。Windows の表示設定に従います |
 
-詳しくは [wiki/Troubleshooting.md](wiki/Troubleshooting.md)。
+ログは `%ProgramData%\GuacWin\logs` (管理者用)、`%LOCALAPPDATA%\GuacWin\logs`
+(ローカルユーザー用)、展開先の `data\logs` (ポータブル) にあります。
+
+---
+
+## セキュリティ
+
+- 管理コンソールは `127.0.0.1` でのみ待ち受け、Host ヘッダーとフォームトークンで保護します。
+- guacd は `127.0.0.1` にのみポートフォワードされます。LAN から直接 guacd に接続することはできません。
+- Guacamole の待ち受けアドレスは既定で `127.0.0.1` です。LAN 公開は設定画面で明示的に切り替えます。
+- `user-mapping.xml` はデータフォルダー内に作成され、権限は現在のユーザーのみです。
+- リモート先のパスワードは、必要に応じて SHA-256 ハッシュで保存できます。
+- ダウンロードする実行環境は公式配布元のみです。`guacamole.war` は SHA-512 を検証します。
+
+---
+
+## ディレクトリ構成 (ソース)
+
+```
+src\
+  app\        コマンドラインと各モードの組み立て (console / tray / service / autostart)
+  cmd\        guacwin / guacwin-tray / guacwin-autostart の main
+  config\     guacwin.json の読み書き、ルート解決 (.installed / .userinstall)
+  console\    管理コンソール (HTTP、テンプレート、静的ファイル、Monaco)
+  gui\        自動起動・サービス設定の Win32 GUI
+  guacxml\    guacamole.properties と user-mapping.xml
+  platform\   Win32 API (プロセス、サービス、自動起動、UAC、ポート)
+  supervisor\ guacd と Tomcat の起動・停止・監視 (アクセラレータのフォールバック)
+  tomcat\     Tomcat と JRE の準備、MIME 設定
+  tray\       通知領域
+  vm\         guacd アプライアンスの取得・組み立て
+installer\    NSIS (管理者用 / ユーザー用)、言語、ライセンス
+build\winres\ 実行ファイルのリソース定義 (バージョン情報、マニフェスト、アイコン)
+assets\       アイコン、バッジ、構成図
+docs\i18n\    ほかの言語の README
+scripts\      ビルド、取得、点検、スモークテスト
+wiki\         GitHub Wiki の元
+```
+
+---
+
+## ビルドとテスト
+
+```bash
+# 3 つの exe (Windows/amd64、CGO 無効)
+./scripts/build-launcher.sh
+
+# 実行ファイルのリソース (バージョン情報・マニフェスト・アイコン) を作り直す
+go install github.com/tc-hib/go-winres@latest
+./scripts/make-winres.sh
+
+# 配布物 (両方のインストーラ、zip 一式)
+./scripts/make-dist.sh
+
+# 点検
+go vet ./...
+go test ./... -count=1
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+python3 scripts/check-emoji.py
+python3 scripts/check-powershell.py
+python3 scripts/dev-smoke-test.py --binary ./dist/guacwin-linux
+```
+
+`dev-smoke-test.py` は Linux 版のバイナリで管理コンソールの画面と API を一通り動かします
+(QEMU と Tomcat は起動しません)。ポータブル版の動作は `data\`、`runtime\`、`logs\` を
+展開先に作ること、`doctor` がポータブルのパスで動くことを同じテストで確認します。
 
 ---
 
 ## ライセンス
 
-GuacWin 本体は Apache License 2.0 です。同梱・取得するソフトウェアのライセンスは
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) を参照してください。
-Apache Guacamole、Apache Tomcat は The Apache Software Foundation のプロジェクトです。
-本ソフトウェアは Apache Software Foundation とは関係のない非公式のランナーです。
+GuacWin 本体は **MIT License** (`Copyright (c) 2026 Hikaproj`) です。全文は [LICENSE](LICENSE)。
+
+実行時に利用するサードパーティ (Apache Guacamole / Apache Tomcat / Eclipse Temurin /
+QEMU / SDL3 / Alpine Linux / Monaco Editor) は、それぞれのライセンスに従います。
+バージョン、ライセンス、取得元、ソースコードの入手先は
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にまとめています。
+
+---
 
 ## ドキュメント
 
-GitHub Wiki: https://github.com/hikaproj/guacamole-windows/wiki
-
-- [wiki/Home.md](wiki/Home.md) - 全体像
-- [wiki/Architecture.md](wiki/Architecture.md) - アーキテクチャ
-- [wiki/Installation-Guide.md](wiki/Installation-Guide.md) - インストール
-- [wiki/Portable-Edition.md](wiki/Portable-Edition.md) - ポータブル版
-- [wiki/Configuration-and-Connections.md](wiki/Configuration-and-Connections.md) - 設定と接続
-- [wiki/Building-from-Source.md](wiki/Building-from-Source.md) - ビルド
-- [wiki/Troubleshooting.md](wiki/Troubleshooting.md) - 困ったとき
-- [wiki/Security.md](wiki/Security.md) - セキュリティ
+- [English](docs/i18n/README.en.md) / [简体中文](docs/i18n/README.zh-CN.md) / [繁體中文](docs/i18n/README.zh-TW.md) / [한국어](docs/i18n/README.ko.md) / [Español](docs/i18n/README.es.md) / [Français](docs/i18n/README.fr.md) / [Deutsch](docs/i18n/README.de.md)
+- [Wiki](https://github.com/hikaproj/guacamole-windows/wiki): インストール、構成、設定と接続、ポータブル版、セキュリティ、トラブルシューティング、ソースからのビルド
+- [CHANGELOG.md](CHANGELOG.md)
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

@@ -31,7 +31,14 @@ $runtime = Join-Path $Root "runtime"
 # An installed copy keeps its writable state in %ProgramData%\GuacWin; a
 # portable folder keeps everything next to the executable.
 $stateRoot = $Root
-if (Test-Path (Join-Path $Root ".installed")) {
+if (Test-Path (Join-Path $Root ".userinstall")) {
+    # Per-user edition: everything writable is inside the profile.
+    $localAppData = [Environment]::GetFolderPath("LocalApplicationData")
+    if ($localAppData -ne "") {
+        $stateRoot = Join-Path $localAppData "GuacWin"
+    }
+}
+elseif (Test-Path (Join-Path $Root ".installed")) {
     $programData = [Environment]::GetFolderPath("CommonApplicationData")
     if ($programData -ne "") {
         $stateRoot = Join-Path $programData "GuacWin"
@@ -89,6 +96,8 @@ Write-Host "  ------------------------------------------------------------" -For
 
 Report (Test-Path (Join-Path $Root "guacwin.exe")) "guacwin.exe" (Join-Path $Root "guacwin.exe")
 Report (Test-Path (Join-Path $Root "guacwin-tray.exe")) "guacwin-tray.exe" (Join-Path $Root "guacwin-tray.exe")
+Report (Test-Path (Join-Path $Root "guacwin-autostart.exe")) "guacwin-autostart.exe (自動起動・サービス設定)" (Join-Path $Root "guacwin-autostart.exe")
+Report (Test-Path (Join-Path $Root "LICENSE")) "LICENSE (MIT)" (Join-Path $Root "LICENSE")
 
 $consolePort = 38180
 $tomcatPort = 38080

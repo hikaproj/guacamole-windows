@@ -31,6 +31,17 @@ GuacWin-Portable\
     README.txt
 ```
 
+## 作られるフォルダー
+
+展開先に次の 3 つを作って完結します。管理者権限もレジストリも不要です。
+
+```
+GuacWin-Portable\
+  data\    接続先、guacamole.properties、user-mapping.xml
+  runtime\ Tomcat / JRE / QEMU / Alpine (初回に取得)
+  logs\    ログ
+```
+
 ## 使い方
 
 1. 任意のフォルダー (例: `D:\Tools\GuacWin-Portable` や USB メモリ) に展開します。

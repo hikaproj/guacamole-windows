@@ -13,11 +13,17 @@
       <dt>ビルド</dt><dd>{{.Commit}}</dd>
       <dt>プラットフォーム</dt><dd>Windows (amd64)</dd>
       <dt>管理コンソール</dt><dd>{{.Status.ConsoleURL}}</dd>
-      <dt>ライセンス</dt><dd>Apache License 2.0</dd>
+      <dt>制作元</dt><dd>Hikaproj</dd>
+      <dt>ライセンス</dt><dd>MIT License (Copyright (c) 2026 Hikaproj)</dd>
     </dl>
     <p class="hint">
       GuacWin は WSL も Docker も使いません。QEMU の小さな Alpine ゲストで公式 guacd を、
       Windows 上で公式 Tomcat を動かし、両者を 127.0.0.1 のポートフォワードでつなぎます。
+    </p>
+    <p class="hint">
+      本体は MIT License で提供されます。同梱・実行時に利用するサードパーティは、
+      それぞれのライセンスに従います。詳細はインストール先の THIRD-PARTY-NOTICES.md を
+      参照してください。
     </p>
   </article>
 
@@ -36,8 +42,10 @@
         <tr><td>guacd (guacamole-server, Alpine)</td><td>1.6.0</td><td>Apache-2.0</td></tr>
         <tr><td>Apache Tomcat</td><td>9.0.x</td><td>Apache-2.0</td></tr>
         <tr><td>Eclipse Temurin JRE</td><td>21</td><td>GPL-2.0 + Classpath</td></tr>
-        <tr><td>Alpine Linux</td><td>3.25</td><td>MIT</td></tr>
+        <tr><td>Alpine Linux</td><td>3.25</td><td>GPL-2.0 ほか</td></tr>
         <tr><td>QEMU</td><td>10.x</td><td>GPL-2.0</td></tr>
+        <tr><td>SDL3</td><td>3.4.22</td><td>zlib</td></tr>
+        <tr><td>Monaco Editor</td><td>0.52.2</td><td>MIT</td></tr>
       </tbody>
     </table>
   </article>

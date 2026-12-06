@@ -157,6 +157,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/accounts/delete", s.handleDeleteAccount)
 	s.mux.HandleFunc("/settings/save", s.handleSaveSettings)
 	s.mux.HandleFunc("/settings/autostart/apply", s.handleApplyAutoStart)
+	s.mux.HandleFunc("/settings/autostart/app", s.handleOpenAutoStartApp)
 	s.mux.HandleFunc("/properties/save", s.handleSaveProperties)
 	s.mux.HandleFunc("/api/user-mapping-xml", s.handleUserMappingXML)
 	s.mux.HandleFunc("/logs", s.handleLogsPage)
@@ -264,6 +265,9 @@ type pageData struct {
 	AutoStartNeedsApply     bool
 	AutoStartNeedsElevation bool
 	AutoStartPrivileged     bool
+	// AutoStartAppAvailable reports that guacwin-autostart.exe sits next to the
+	// launcher, so the settings page can offer to open it.
+	AutoStartAppAvailable bool
 }
 
 // fieldView feeds templates/fields.html: one protocol's parameter groups with
@@ -387,6 +391,7 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		AutoStartNeedsApply:     autoStatus.NeedsApply,
 		AutoStartNeedsElevation: autoStatus.NeedsElevation,
 		AutoStartPrivileged:     autoStatus.Privileged,
+		AutoStartAppAvailable:   autoStartAppAvailable(),
 	}
 }
 

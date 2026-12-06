@@ -1,5 +1,4 @@
-﻿#Requires -Version 5.1
-<#
+﻿<#
 .SYNOPSIS
     GuacWin の実行環境 (Apache Guacamole / Tomcat / JRE / QEMU / Alpine) を取得します。
 
@@ -58,12 +57,27 @@ param(
     [string]$TomcatVersion = "",
     [string]$JavaVersion = "21",
     [string]$QemuUrl = "",
-    [string]$LogPath = ""
+    [string]$LogPath = "",
+    [string]$Proxy = "",
+    [switch]$Offline
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# TLS 1.2 and, when the .NET Framework knows it, TLS 1.3. Some embedded
+# Windows images only enable SSL 3.0 by default, which every download
+# server refuses.
+$script:TlsProtocols = [Net.SecurityProtocolType]::Tls12
+if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains "Tls13") {
+    $script:TlsProtocols = $script:TlsProtocols -bor [Net.SecurityProtocolType]::Tls13
+}
+[Net.ServicePointManager]::SecurityProtocol = $script:TlsProtocols
+[Net.ServicePointManager]::Expect100Continue = $false
+if ($Proxy -ne "") {
+    $script:WebProxy = New-Object System.Net.WebProxy($Proxy, $true)
+    $script:WebProxy.UseDefaultCredentials = $true
+    [System.Net.WebRequest]::DefaultWebProxy = $script:WebProxy
+}
 
 $LASTEXITCODE = 0
 $script:Failures = 0
@@ -175,6 +189,16 @@ function Resolve-Root {
 function Get-StateRoot {
     param([string]$RootPath)
     $stateRoot = $RootPath
+    $localAppData = [Environment]::GetFolderPath("LocalApplicationData")
+    $userInstall = Test-Path -LiteralPath (Join-Path $RootPath ".userinstall")
+    if ($userInstall) {
+        # Per-user edition: every writable file belongs in the profile, and
+        # nothing below ProgramData is ever touched.
+        if ($localAppData -ne "" -and $null -ne $localAppData) {
+            return (Join-Path $localAppData "GuacWin")
+        }
+        return $RootPath
+    }
     $programFiles = [Environment]::GetFolderPath("ProgramFiles")
     $installed = Test-Path -LiteralPath (Join-Path $RootPath ".installed")
     if ($installed -or ($programFiles -ne "" -and $RootPath.StartsWith($programFiles, [System.StringComparison]::OrdinalIgnoreCase))) {
@@ -381,6 +405,82 @@ function Stop-OwnedProcesses {
     }
 }
 
+# Windows PowerShell 3.0 has no Expand-Archive and some embedded images ship a
+# broken System.IO.Compression assembly. These helpers avoid both, use the
+# system proxy (or -Proxy) and keep every download in an offline cache.
+function Test-CommandAvailable {
+    param([string]$Name)
+    return ($null -ne (Get-Command $Name -ErrorAction SilentlyContinue))
+}
+
+function Get-WebClient {
+    $client = New-Object System.Net.WebClient
+    $client.Headers.Add("User-Agent", "GuacWin")
+    if ($Proxy -ne "") {
+        $client.Proxy = New-Object System.Net.WebProxy($Proxy, $true)
+        $client.Proxy.UseDefaultCredentials = $true
+    }
+    else {
+        try { $client.Proxy = [System.Net.WebRequest]::GetSystemWebProxy() } catch { }
+    }
+    try { $client.Proxy.Credentials = [System.Net.CredentialCache]::DefaultCredentials } catch { }
+    return $client
+}
+
+function Get-WebText {
+    param([string]$Uri, [int]$TimeoutSec = 120)
+    if (Test-CommandAvailable "Invoke-WebRequest") {
+        $params = @{ Uri = $Uri; UseBasicParsing = $true; TimeoutSec = $TimeoutSec }
+        if ($Proxy -ne "") {
+            $params["Proxy"] = $Proxy
+            $params["ProxyUseDefaultCredentials"] = $true
+        }
+        $response = Invoke-WebRequest @params
+        return (ConvertTo-Text $response.Content)
+    }
+    $client = Get-WebClient
+    try { return $client.DownloadString($Uri) }
+    finally { $client.Dispose() }
+}
+
+function Save-WebFile {
+    param([string]$Uri, [string]$Path, [int]$TimeoutSec = 1800)
+    if (Test-CommandAvailable "Invoke-WebRequest") {
+        $params = @{ Uri = $Uri; OutFile = $Path; UseBasicParsing = $true; TimeoutSec = $TimeoutSec }
+        if ($Proxy -ne "") {
+            $params["Proxy"] = $Proxy
+            $params["ProxyUseDefaultCredentials"] = $true
+        }
+        Invoke-WebRequest @params
+        return
+    }
+    $client = Get-WebClient
+    try { $client.DownloadFile($Uri, $Path) }
+    finally { $client.Dispose() }
+}
+
+function Get-Sha512OfFile {
+    param([string]$Path)
+    if (Test-CommandAvailable "Get-FileHash") {
+        return (Get-FileHash -Path $Path -Algorithm SHA512).Hash.ToLower()
+    }
+    $sha = [System.Security.Cryptography.SHA512]::Create()
+    $stream = [System.IO.File]::OpenRead($Path)
+    try { $hash = $sha.ComputeHash($stream) }
+    finally { $stream.Dispose(); $sha.Dispose() }
+    return (($hash | ForEach-Object { $_.ToString("x2") }) -join "")
+}
+
+# Cache name: a short hash of the URL plus the file name, so two releases with
+# the same file name never overwrite each other.
+function Get-CachePath {
+    param([string]$Uri)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Uri)
+    $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+    $prefix = (($hash[0..3] | ForEach-Object { $_.ToString("x2") }) -join "")
+    return (Join-Path (Join-Path $script:CacheDir "downloads") ($prefix + "-" + (Split-Path -Leaf $Uri)))
+}
+
 function Get-File {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
@@ -392,6 +492,11 @@ function Get-File {
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
+    $downloadCache = Join-Path $script:CacheDir "downloads"
+    if (-not (Test-Path -LiteralPath $downloadCache)) {
+        New-Item -ItemType Directory -Path $downloadCache -Force | Out-Null
+    }
+    $cacheFile = Get-CachePath $Url
 
     if ((Test-Path -LiteralPath $Destination) -and (-not $Force)) {
         $size = -1
@@ -417,6 +522,23 @@ function Get-File {
         throw "既存のファイルを置き換えられません (使用中): $Destination"
     }
 
+    # Offline cache: a file fetched earlier can be reused when the machine has
+    # no internet access (or the download server is unreachable). -Offline
+    # makes the cache the only source.
+    if ((-not $Force) -and (Test-Path -LiteralPath $cacheFile)) {
+        $cacheSize = (Get-Item -LiteralPath $cacheFile).Length
+        if ($AllowSmall -or $cacheSize -gt 1048576) {
+            Copy-Item -LiteralPath $cacheFile -Destination $Destination -Force
+            Write-Ok "キャッシュから配置: $(Split-Path -Leaf $Destination) ($([math]::Round($cacheSize / 1MB, 1)) MB)"
+            Write-Log ("キャッシュ: " + $cacheFile + " -> " + $Destination)
+            return $true
+        }
+        Remove-Path $cacheFile | Out-Null
+    }
+    if ($Offline) {
+        throw "オフライン指定ですが、キャッシュにファイルがありません: $Url (キャッシュ: $cacheFile)"
+    }
+
     $temp = "$Destination.part"
     Remove-Path $temp | Out-Null
     Write-Host "    ダウンロード: $Url"
@@ -427,7 +549,7 @@ function Get-File {
         $attempt++
         try {
             $ProgressPreference = "SilentlyContinue"
-            Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -TimeoutSec 1800
+            Save-WebFile -Uri $Url -Path $temp -TimeoutSec 1800
             break
         }
         catch {
@@ -452,11 +574,9 @@ function Get-File {
 
     if ($Sha512Url -ne "") {
         try {
-            $response = Invoke-WebRequest -Uri $Sha512Url -UseBasicParsing -TimeoutSec 120
-            $expected = ConvertTo-Text $response.Content
-            $expected = $expected.Trim()
+            $expected = (Get-WebText -Uri $Sha512Url -TimeoutSec 120).Trim()
             $expected = ($expected -split "\s+")[0].ToLower()
-            $actual = (Get-FileHash -Path $temp -Algorithm SHA512).Hash.ToLower()
+            $actual = Get-Sha512OfFile -Path $temp
             if ($expected -ne $actual) {
                 Remove-Path $temp | Out-Null
                 throw "SHA-512 が一致しません: $Url"
@@ -471,6 +591,12 @@ function Get-File {
     }
 
     Move-Item -LiteralPath $temp -Destination $Destination -Force
+    try {
+        Copy-Item -LiteralPath $Destination -Destination $cacheFile -Force
+    }
+    catch {
+        Write-Log ("キャッシュに保存できませんでした: " + $_.Exception.Message)
+    }
     Write-Ok "取得: $(Split-Path -Leaf $Destination) ($([math]::Round($size / 1MB, 1)) MB)"
     return $true
 }
@@ -486,7 +612,57 @@ function Expand-ZipArchive {
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     Write-Host "    展開: $(Split-Path -Leaf $ZipPath)"
     Write-Log ("展開: " + (Split-Path -Leaf $ZipPath) + " -> " + $Destination)
-    Expand-Archive -LiteralPath $ZipPath -DestinationPath $Destination -Force
+
+    $errors = @()
+
+    # 1. Expand-Archive (PowerShell 5.0 and newer)
+    if (Test-CommandAvailable "Expand-Archive") {
+        try {
+            Expand-Archive -LiteralPath $ZipPath -DestinationPath $Destination -Force -ErrorAction Stop
+            return
+        }
+        catch {
+            $errors += ("Expand-Archive: " + $_.Exception.Message)
+        }
+    }
+
+    # 2. System.IO.Compression.ZipFile (.NET 4.5 and newer). This is the path
+    #    used on PowerShell 3.0/4.0, where Expand-Archive does not exist.
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $Destination)
+        return
+    }
+    catch {
+        $errors += ("ZipFile: " + $_.Exception.Message)
+    }
+
+    # 3. Explorer's own zip folder, which exists even when .NET is trimmed.
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        $zip = $shell.NameSpace($ZipPath)
+        $target = $shell.NameSpace($Destination)
+        if ($null -eq $zip -or $null -eq $target) {
+            throw "Shell.Application で zip を開けません"
+        }
+        foreach ($item in $zip.Items()) {
+            $target.CopyHere($item, 0x14)
+        }
+        $expected = @($zip.Items()).Count
+        for ($wait = 0; $wait -lt 120; $wait++) {
+            if (@($target.Items()).Count -ge $expected) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (@($target.Items()).Count -gt 0) {
+            return
+        }
+        throw "Shell.Application がファイルを展開しませんでした"
+    }
+    catch {
+        $errors += ("Shell.Application: " + $_.Exception.Message)
+    }
+
+    throw ("zip を展開できません: " + (Split-Path -Leaf $ZipPath) + "`n" + ($errors -join "`n"))
 }
 
 function Move-SingleChild {
@@ -530,9 +706,9 @@ function Move-SingleChild {
 function Resolve-TomcatVersion {
     param([string]$Requested)
     if ($Requested -ne "") { return $Requested }
+    if ($Offline) { return "9.0.124" }
     try {
-        $response = Invoke-WebRequest -Uri "https://dlcdn.apache.org/tomcat/tomcat-9/" -UseBasicParsing -TimeoutSec 120
-        $html = ConvertTo-Text $response.Content
+        $html = Get-WebText -Uri "https://dlcdn.apache.org/tomcat/tomcat-9/" -TimeoutSec 120
         $found = @([regex]::Matches($html, "v(9\.0\.\d+)/"))
         if ($found.Count -gt 0) {
             $versions = @($found | ForEach-Object { $_.Groups[1].Value } | Sort-Object { [version]$_ })
@@ -548,14 +724,13 @@ function Resolve-TomcatVersion {
 function Resolve-QemuUrl {
     param([string]$Requested)
     if ($Requested -ne "") { return (ConvertTo-Text $Requested).Trim() }
+    if ($Offline) { return "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261205.exe" }
     try {
-        $response = Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/" -UseBasicParsing -TimeoutSec 120
-        $index = ConvertTo-Text $response.Content
+        $index = Get-WebText -Uri "https://qemu.weilnetz.de/w64/" -TimeoutSec 120
         $years = @([regex]::Matches($index, "(20\d\d)/") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
         $latestYear = Get-LastItem $years ""
         if ($latestYear -ne "") {
-            $response = Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/$latestYear/" -UseBasicParsing -TimeoutSec 120
-            $listing = ConvertTo-Text $response.Content
+            $listing = Get-WebText -Uri "https://qemu.weilnetz.de/w64/$latestYear/" -TimeoutSec 120
             $builds = @([regex]::Matches($listing, "(qemu-w64-setup-\d+\.exe)") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
             $latestBuild = Get-LastItem $builds ""
             if ($latestBuild -ne "") {

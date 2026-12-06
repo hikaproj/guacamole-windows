@@ -2,10 +2,41 @@ package platform
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// AutoStartAppName is the small desktop program that manages the Windows
+// service and the automatic start. Both installers put it beside guacwin.exe.
+const AutoStartAppName = "guacwin-autostart.exe"
+
+// FindAutoStartApp looks for the settings program next to exePath and, when the
+// caller runs as guacwin-tray.exe, next to guacwin.exe in the same folder.
+func FindAutoStartApp(exePath string) (string, error) {
+	dir := filepath.Dir(exePath)
+	candidate := filepath.Join(dir, AutoStartAppName)
+	if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+		return candidate, nil
+	}
+	return "", fmt.Errorf("%s が %s にありません。インストール版には付属しています", AutoStartAppName, dir)
+}
+
+// OpenAutoStartApp starts the settings program for the installation at root. The
+// program asks for administrator rights in its own manifest, so Windows shows
+// the usual UAC confirmation.
+func OpenAutoStartApp(exePath, root string) error {
+	path, err := FindAutoStartApp(exePath)
+	if err != nil {
+		return err
+	}
+	args := []string{}
+	if root != "" {
+		args = append(args, "--root", root)
+	}
+	return OpenElevated(path, args...)
+}
 
 // AutoStartApplyResult is the outcome the command line helper reports.
 //

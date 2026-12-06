@@ -288,6 +288,29 @@ func AccelArgs(accel string) []string {
 	}
 }
 
+// AccelPlan is the order in which accelerators are tried.
+//
+// Windows exposes the Windows Hypervisor Platform API on machines where it
+// cannot actually be used (a virtual machine without nested virtualization, a
+// Windows IoT or Embedded image with the feature removed, some older builds).
+// DetectAccel only asks QEMU what it knows, so a failed start is what proves the
+// accelerator unusable. The plan therefore always ends with TCG, which runs
+// anywhere; GuacWin logs the retry instead of stopping at "QEMU exited".
+//
+//	configured "auto"  use the detected accelerator, then TCG
+//	configured "whpx"  try WHPX, then TCG
+//	configured "tcg"   TCG only
+func AccelPlan(configured, detected string) []string {
+	chosen := configured
+	if chosen == "" || chosen == "auto" {
+		chosen = detected
+	}
+	if chosen == "" || chosen == "tcg" {
+		return []string{"tcg"}
+	}
+	return []string{chosen, "tcg"}
+}
+
 // VerifyQemu starts qemu-system-x86_64.exe with --version and reports the
 // first output line. It turns "the appliance never answers" into a clear
 // message when a DLL or a firmware file is missing.

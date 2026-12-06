@@ -38,7 +38,7 @@ Guacamole 内の「ファイル転送」メニューからブラウザ経由で�
 
 ### ライセンスはどうなりますか
 
-GuacWin は Apache License 2.0 です。Guacamole、Tomcat も Apache-2.0、
+GuacWin 本体は MIT License (`Copyright (c) 2026 Hikaproj`) です。Guacamole、Tomcat は Apache-2.0、
 Alpine は MIT、QEMU は GPL-2.0、Temurin は GPL-2.0 + Classpath Exception です。
 再配布する場合は THIRD-PARTY-NOTICES.md を同梱してください。
 

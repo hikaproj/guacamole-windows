@@ -19,6 +19,14 @@ func TestQuoteWindowsArgs(t *testing.T) {
 		{[]string{`a\"b`}, `"a\\\"b"`},
 		{[]string{""}, `""`},
 		{[]string{"a b", "c"}, `"a b" c`},
+		// Japanese and spaces in one path: the quoting must keep it intact.
+		{[]string{"--root", `C:\Users\山田 太郎\AppData\Local\GuacWin`},
+			`--root "C:\Users\山田 太郎\AppData\Local\GuacWin"`},
+		// A Japanese path without spaces needs no quotes: CommandLineToArgvW
+		// only splits on spaces and tabs.
+		{[]string{`C:\ツール\GuacWin\guacwin.exe`, "console"},
+			`C:\ツール\GuacWin\guacwin.exe console`},
+		{[]string{`C:\Users\山田\GuacWin\`}, `C:\Users\山田\GuacWin\`},
 	}
 	for _, c := range cases {
 		if got := QuoteWindowsArgs(c.args); got != c.want {

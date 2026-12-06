@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="600" viewBox="0 0 980 600" role="img" aria-labelledby="title desc">
+  <title id="title">GuacWin の構成</title>
+  <desc id="desc">ブラウザから Windows 上の GuacWin 管理コンソールと Tomcat に接続し、Tomcat は guacd プロトコルで QEMU の Alpine ゲストの guacd に接続し、guacd が RDP/VNC/SSH でリモートデスクトップに接続する構成図。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#35526b"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #35526b; stroke-width: 1.6; rx: 10; }
+      .group { fill: #f2f6fa; stroke: #8aa4bb; stroke-width: 1.4; rx: 14; }
+      .title { font: 600 17px "Segoe UI", "Meiryo UI", sans-serif; fill: #1d2b36; }
+      .label { font: 13px "Segoe UI", "Meiryo UI", sans-serif; fill: #33475b; }
+      .small { font: 12px "Segoe UI", "Meiryo UI", sans-serif; fill: #5a7186; }
+      .mono { font: 12px "Consolas", "Courier New", monospace; fill: #1d2b36; }
+      .edge { stroke: #35526b; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .edgeText { font: 12px "Segoe UI", "Meiryo UI", sans-serif; fill: #35526b; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="980" height="600" fill="#ffffff"/>
+
+  <!-- Browser -->
+  <rect class="box" x="40" y="60" width="180" height="96"/>
+  <text class="title" x="60" y="94">ブラウザ</text>
+  <text class="mono" x="60" y="118">127.0.0.1:38080</text>
+  <text class="mono" x="60" y="138">/guacamole/</text>
+
+  <!-- Windows group -->
+  <rect class="group" x="290" y="30" width="420" height="540"/>
+  <text class="title" x="310" y="60">Windows (WSL / Docker なし)</text>
+
+  <rect class="box" x="315" y="84" width="370" height="92"/>
+  <text class="title" x="335" y="112">管理コンソール</text>
+  <text class="mono" x="335" y="136">guacwin.exe  :38180</text>
+  <text class="small" x="335" y="158">起動・停止・設定・接続・ログ・自動起動</text>
+
+  <rect class="box" x="315" y="220" width="370" height="120"/>
+  <text class="title" x="335" y="248">Tomcat 9 + guacamole.war</text>
+  <text class="mono" x="335" y="272">java.exe  :38080 / :38005</text>
+  <text class="small" x="335" y="294">公式 guacamole.war をそのまま配信</text>
+  <text class="small" x="335" y="316">CATALINA_BASE は data\tomcat</text>
+
+  <rect class="box" x="315" y="386" width="370" height="150"/>
+  <text class="title" x="335" y="414">QEMU アプライアンス</text>
+  <text class="mono" x="335" y="438">qemu-system-x86_64.exe</text>
+  <text class="small" x="335" y="460">Alpine Linux (RAM ディスク) + guacd 1.6.0</text>
+  <text class="mono" x="335" y="482">hostfwd 127.0.0.1:34822 -&gt; :4822</text>
+  <text class="small" x="335" y="504">accel=whpx (使えなければ tcg へ自動で切替)</text>
+  <text class="small" x="335" y="524">管理者権限・ドライバ不要</text>
+
+  <!-- Remote desktop -->
+  <rect class="box" x="780" y="300" width="165" height="110"/>
+  <text class="title" x="800" y="330">リモート先</text>
+  <text class="small" x="800" y="356">RDP / VNC / SSH</text>
+  <text class="small" x="800" y="378">Telnet / Kubernetes</text>
+
+  <!-- Edges -->
+  <path class="edge" d="M220 108 L315 120"/>
+  <text class="edgeText" x="226" y="98">HTTP</text>
+
+  <path class="edge" d="M220 132 C250 150 280 190 315 230"/>
+  <text class="edgeText" x="228" y="176">Guacamole</text>
+
+  <path class="edge" d="M500 176 L500 220"/>
+  <text class="edgeText" x="508" y="202">起動・停止</text>
+
+  <path class="edge" d="M500 340 L500 386"/>
+  <text class="edgeText" x="508" y="368">guacd プロトコル</text>
+  <text class="edgeText" x="508" y="384">127.0.0.1:34822</text>
+
+  <path class="edge" d="M685 460 L780 400"/>
+  <text class="edgeText" x="690" y="448">TCP</text>
+
+  <!-- Legend -->
+  <text class="small" x="40" y="520">すべての待ち受けは 127.0.0.1。LAN 公開は設定画面で 0.0.0.0 を選んだときだけ。</text>
+  <text class="small" x="40" y="544">外部 DLL 不要 (CGO 無効の純 Go + Win32 API)。組み込み Windows でも動作します。</text>
+  <text class="small" x="40" y="568">制作元: Hikaproj / MIT License</text>
+</svg>

@@ -1,0 +1,43 @@
+MIT License (explication en français)
+
+GuacWin est distribué sous licence MIT. Il est fourni sans garantie ; vous
+pouvez l'utiliser, le copier, le modifier et le redistribuer tant que l'avis de
+copyright et cet avis d'autorisation sont conservés.
+
+GuacWin télécharge et utilise les logiciels tiers suivants au moment de
+l'exécution. Ils ne relèvent pas de la licence MIT de GuacWin et restent soumis
+à leurs propres licences. THIRD-PARTY-NOTICES.md, fourni avec GuacWin, contient
+les textes complets, les versions et les adresses de téléchargement.
+
+  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
+  Apache Tomcat 9.0                           Apache License 2.0
+  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
+  QEMU                                        GPL v2
+  SDL3                                        zlib License
+  Alpine Linux kernel / initramfs / BusyBox   GPL v2 et autres
+  Monaco Editor                               MIT License
+
+
+------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Hikaproj
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

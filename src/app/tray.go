@@ -114,6 +114,11 @@ func runTray(args []string) int {
 				app.bus.Addf("[guacwin] 再起動できません: %v", err)
 			}
 		},
+		OnAutoStart: func() {
+			if err := openAutoStartApp(cfg); err != nil {
+				app.bus.Addf("[guacwin] 自動起動・サービス設定を開けません: %v", err)
+			}
+		},
 		OnQuit: func() {
 			cancel()
 		},

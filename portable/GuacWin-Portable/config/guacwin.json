@@ -1,7 +1,7 @@
 {
   "dataDir": "data",
   "runtimeDir": "runtime",
-  "logDir": "data/logs",
+  "logDir": "logs",
   "consoleAddr": "127.0.0.1",
   "consolePort": 38180,
   "openBrowser": true,

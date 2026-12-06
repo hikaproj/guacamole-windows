@@ -131,7 +131,7 @@ func Default(root string) *Config {
 		Root:                  root,
 		DataDir:               "data",
 		RuntimeDir:            "runtime",
-		LogDir:                filepath.Join("data", "logs"),
+		LogDir:                "logs",
 		ConsoleAddr:           "127.0.0.1",
 		ConsolePort:           DefaultConsolePort,
 		OpenBrowser:           true,
@@ -180,16 +180,43 @@ func PortableRoot(dir string) bool {
 	return err == nil && st.IsDir()
 }
 
+// Marker files the installers write next to guacwin.exe. They tell GuacWin
+// where its writable state belongs:
+//
+//	.installed    a machine wide installation below Program Files, whose data
+//	              lives in %ProgramData%\GuacWin
+//	.userinstall  a per-user installation below %LOCALAPPDATA%\Programs, whose
+//	              data lives in %LOCALAPPDATA%\GuacWin and needs no rights
+//	              beyond the ones the user already has
+const (
+	InstalledMarker   = ".installed"
+	UserInstallMarker = ".userinstall"
+)
+
 // DefaultRoot decides where GuacWin keeps its data when the user did not say.
 // A writable folder with a data directory next to the executable wins (portable);
 // otherwise the per-machine ProgramData folder is used on Windows, because a
 // Program Files installation is read-only for a normal user.
 func DefaultRoot(exeDir string) string {
+	// The per-user installer writes .userinstall next to guacwin.exe. Its data
+	// must stay inside the user's profile: the whole point of that edition is
+	// that no ProgramData permission is ever needed.
+	if markerExists(filepath.Join(exeDir, UserInstallMarker)) {
+		if root := userRoot(); root != "" && ensureWritableRoot(root) {
+			return root
+		}
+	}
 	// The installer writes .installed next to guacwin.exe. An installed copy
 	// always keeps its state in ProgramData, even when the person starting it
 	// happens to be an administrator (Program Files must never hold user data).
-	if st, err := os.Stat(filepath.Join(exeDir, ".installed")); err == nil && !st.IsDir() {
-		if root := machineRoot(); root != "" {
+	// When ProgramData cannot be written (a locked down or embedded Windows,
+	// or a standard user starting the machine wide copy) the per-user folder is
+	// used instead of failing every later save.
+	if markerExists(filepath.Join(exeDir, InstalledMarker)) {
+		if root := machineRoot(); root != "" && ensureWritableRoot(root) {
+			return root
+		}
+		if root := userRoot(); root != "" && ensureWritableRoot(root) {
 			return root
 		}
 	}
@@ -197,12 +224,43 @@ func DefaultRoot(exeDir string) string {
 		return exeDir
 	}
 	if runtime.GOOS == "windows" {
-		return machineRoot()
+		if root := machineRoot(); root != "" && ensureWritableRoot(root) {
+			return root
+		}
+		if root := userRoot(); root != "" && ensureWritableRoot(root) {
+			return root
+		}
 	}
 	if hd, err := os.UserHomeDir(); err == nil {
 		return filepath.Join(hd, ".guacwin")
 	}
 	return exeDir
+}
+
+func markerExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
+}
+
+// userRoot is %LOCALAPPDATA%\GuacWin: always writable by the account that runs
+// GuacWin, and removed with the profile rather than left behind machine wide.
+func userRoot() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	if lad := os.Getenv("LOCALAPPDATA"); lad != "" {
+		return filepath.Join(lad, "GuacWin")
+	}
+	return ""
+}
+
+// ensureWritableRoot creates root when it is missing and verifies a file can be
+// written there. It is how GuacWin avoids choosing a folder it cannot use.
+func ensureWritableRoot(root string) bool {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return false
+	}
+	return dirWritable(root)
 }
 
 func machineRoot() string {

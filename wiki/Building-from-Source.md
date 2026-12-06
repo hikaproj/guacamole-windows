@@ -10,6 +10,20 @@
 | PowerShell | 5.1 以降 | スクリプトの実行 |
 | curl / tar | | アプライアンスのビルド (Linux) |
 
+## 実行ファイルのリソース
+
+3 つの exe には Windows のリソース (バージョン情報、マニフェスト、アイコン) を
+埋め込みます。生成済みの `src\cmd\*\rsrc_windows_amd64.syso` をコミットしているため、
+通常の `go build` だけで反映されます。バージョンやアイコンを変えたときは次を実行します。
+
+```bash
+go install github.com/tc-hib/go-winres@latest
+./scripts/make-winres.sh
+```
+
+`CompanyName` と `LegalCopyright` は `Hikaproj`、`guacwin-autostart.exe` の
+マニフェストは `requireAdministrator` です。
+
 ## ランチャーのビルド
 
 ### Windows
@@ -18,7 +32,7 @@
 powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
 ```
 
-`dist\guacwin.exe` と `dist\guacwin-tray.exe` ができます。
+`dist\guacwin.exe`、`dist\guacwin-tray.exe`、`dist\guacwin-autostart.exe` ができます。
 
 ### Linux / macOS (クロスコンパイル)
 
@@ -30,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
-  -ldflags "-s -w -X guacwin/src/version.Version=1.0.0" \
+  -ldflags "-s -w -X guacwin/src/version.Version=1.1.0" \
   -o dist/guacwin.exe ./src/cmd/guacwin
 ```
 
@@ -42,6 +56,8 @@ CGO を使わないので MinGW は不要です。
 src/
   cmd/guacwin/          エントリポイント (CLI)
   cmd/guacwin-tray/     通知領域版のエントリポイント
+  cmd/guacwin-autostart/ 自動起動・サービス設定のエントリポイント
+  gui/                  自動起動・サービス設定の Win32 GUI
   app/                  CLI の組み立て、各モード、サービスのホスト
   console/              管理コンソール (HTTP、テンプレート、静的ファイル)
   supervisor/           guacd と Tomcat の起動・停止・監視
@@ -125,7 +141,8 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
 1. `dist\payload\` にインストーラ用のファイルを集める
-2. `makensis "-DPRODUCT_VERSION=1.0.7" "-DPRODUCT_FILEVERSION=1.0.7.0" installer\guacwin.nsi` で `dist\GuacWin-Setup-1.0.7.exe` を作る
+2. `makensis "-DPRODUCT_VERSION=1.1.0" "-DPRODUCT_FILEVERSION=1.1.0.0" installer\guacwin.nsi` で `dist\GuacWin-Setup-1.1.0.exe`、
+   同じく `installer\guacwin-user.nsi` で `dist\GuacWin-Setup-User-1.1.0.exe` を作る
 3. `dist\GuacWin-Installer-1.0.7.zip`、`dist\GuacWin-Portable-1.0.7.zip`、`dist\GuacWin-Full-Source-1.0.7.zip` を作る
 4. `runtime\vm\` にアプライアンスがあれば `dist\GuacWin-Guacd-Appliance-1.0.7.zip` も作る
 
@@ -135,9 +152,13 @@ Linux では `scripts/make-dist.sh` が同じ処理を行います (makensis は
 
 - [ ] `go vet ./...` と `go test ./...` が通る
 - [ ] `python3 scripts/dev-smoke-test.py` が全項目成功
+- [ ] `python3 scripts/check-powershell.py` が全ファイル OK
+- [ ] `python3 scripts/check-emoji.py` が 0 件
+- [ ] 2 つのインストーラが警告 0 でコンパイルできる
 - [ ] `guacwin vm prepare` が成功し、`runtime\vm\` に 2 ファイルができる
-- [ ] 絵文字が含まれていない (`grep -P "[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]" -r .` が空)
-- [ ] `GuacWin-Setup-1.0.7.exe` のインストールとアンインストールを実機で確認
+- [ ] 絵文字が含まれていない (`python3 scripts/check-emoji.py` が 0 件)
+- [ ] `GuacWin-Setup-1.1.0.exe` と `GuacWin-Setup-User-1.1.0.exe` のインストールとアンインストールを実機で確認
+- [ ] `guacwin-autostart.exe` が UAC を出して開き、各ボタンが冪等に動くことを実機で確認
 - [ ] アンインストール後に `runtime` とインストール先のフォルダーが残らないことを確認
 - [ ] 旧バージョン (v1.0.0 / 1.0.1 / 1.0.2) からの上書きインストールを確認
 - [ ] ポータブル版を USB メモリで起動確認

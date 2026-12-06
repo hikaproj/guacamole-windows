@@ -3,6 +3,83 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.1.0] - 2026-12-06
+
+自動起動とサービスを専用のデスクトップアプリで操作できるようにし、管理者権限が不要な
+ローカルユーザー用インストーラと、8 言語のインストーラを追加しました。制作元を
+Hikaproj に統一し、ライセンスを MIT に変更しています。
+
+### 追加
+
+- `guacwin-autostart.exe` (自動起動・サービス設定アプリ)
+  - `CGO_ENABLED=0` の純 Go と Win32 API だけで作ったネイティブ GUI。外部 DLL も
+    ランタイムも不要で、組み込み Windows でも動きます。
+  - マニフェストで `requireAdministrator` を要求するため、起動時にインストーラと
+    同じ UAC の確認が表示されます。
+  - VersionInfo は `CompanyName` = `Hikaproj`、`LegalCopyright` =
+    `Copyright (c) 2026 Hikaproj`、`FileDescription` = `GuacWin Auto-Start &
+    Service Manager`、アイコンは `assets/guacwin.ico` です。
+  - 現在の状態 (サービスの未登録 / 停止中 / 実行中、開始方法、OS の自動起動、設定との
+    一致、設定ファイル、実行ファイル、管理者権限) を表示します。
+  - 自動起動のタイミング (無効 / ログオン前 サービス自動 / ログオン前 サービス遅延自動 /
+    ログオン後 0・15・30・60・120 秒または任意) を選べます。
+  - 「適用して保存」「サービス登録」「サービス開始」「サービス停止」「サービス解除」
+    「管理コンソールを開く」「閉じる」を備え、どの状態から押してもエラーにならない
+    冪等な実装です。時間のかかる処理は別スレッドで実行し、画面が固まりません。
+  - `--root` / `--config` に対応。管理コンソールの「設定」と通知領域の右クリック
+    メニューから UAC 経由で開けます。
+- ローカルユーザー用インストーラ `GuacWin-Setup-User-<version>.exe`
+  - `RequestExecutionLevel user`。UAC を一切出さず、`%LOCALAPPDATA%\Programs\GuacWin`
+    にインストールします。
+  - データは `%LOCALAPPDATA%\GuacWin`。`.userinstall` マーカーと書き込み可能な
+    フォルダーの判定により、ProgramData の権限エラーは起きません。
+  - レジストリは `HKCU\...\Uninstall\GuacWin` のみ。自動起動は「ログオン後」だけを
+    提供し、HKCU の Run キーに登録します。
+  - アンインストーラは HKCU の登録とプログラムフォルダーを削除し、データを残すか
+    確認します。
+- インストーラの自動起動ページ (管理者用)
+  - 自動起動のタイミングと「インストール後に Windows サービスを登録して開始する」を
+    選び、インストール直後に `guacwin autostart apply --save` で適用します。
+  - サイレントインストール用に `/AUTOSTART`、`/AUTOSTART_DELAY`、`/START_SERVICE` を
+    追加しました。
+  - アップグレードで停止したサービスは、設定を変更しない場合に自動で開始し直します。
+- インストーラの 8 言語対応 (日本語 / English / 简体中文 / 繁體中文 / 한국어 /
+  Español / Français / Deutsch)。`MUI_LANGDLL` で言語を選ぶと、セクション名・説明・
+  カスタムページ・ライセンスページ (各言語の MIT 本文とサードパーティ通知) が切り替わります。
+- ライセンスを MIT License (`Copyright (c) 2026 Hikaproj`) に変更し、
+  `THIRD-PARTY-NOTICES.md` にサードパーティのバージョン・ライセンス・取得元・
+  ソースコードの入手先を明記しました。
+- README を全面的に書き直し、SVG のバッジ・構成図・3 種のインストーラ比較表・
+  画面機能一覧を追加しました。英語・簡体中文・繁體中文・韓国語・スペイン語・フランス語・
+  ドイツ語の README を `docs/i18n/` に追加しました。
+- `guacwin-autostart.exe` のリソース (バージョン情報・マニフェスト・アイコン) を
+  `build/winres/` と `scripts/make-winres.sh` で生成するようにしました。
+- PowerShell の構造検査 `scripts/check-powershell.py` を追加しました。
+
+### 変更
+
+- すべての実行ファイルとインストーラの制作元を `Hikaproj` に統一しました
+  (`CompanyName` / `LegalCopyright` / `Publisher` / `BrandingText`)。
+- 通知領域のメニューに「自動起動・サービス設定...」を追加し、メニューを開くたびに
+  作り直すようにしました。Explorer の再起動 (`TaskbarCreated`) 後はアイコンを
+  登録し直し、終了時にアイコンとウィンドウを確実に解放します。
+- QEMU のアクセラレーションを自動フォールバックするようにしました。`accel=whpx` で
+  QEMU が起動できない場合、ログに理由を残して `accel=tcg` で再試行します。
+- `fetch-runtime.ps1` を PowerShell 3.0 以上で動くようにしました。
+  `Expand-Archive` が無い・壊れている場合は `System.IO.Compression.ZipFile`、
+  次に `Shell.Application` を使います。TLS 1.2 (と可能なら 1.3)、`-Proxy`、
+  オフラインキャッシュ (`runtime\cache\downloads`、`-Offline`) に対応しました。
+- ProgramData に書き込めない環境では、インストール版でも `%LOCALAPPDATA%\GuacWin` を
+  使うようにしました (権限エラーで止まらない)。
+- ドキュメントとアプリのライセンス表記を MIT に合わせ、Publisher を Hikaproj にしました。
+
+### 修正
+
+- 管理コンソールから自動起動を適用したとき、設定アプリと同じ処理を通るように統一しました。
+- 通知領域のメニュー項目の有効・無効が、開いた時点の状態を反映するようにしました。
+- インストーラのファイアウォール規則追加が失敗してもインストールを続行することを
+  メッセージで明示しました。
+
 ## [1.0.7] - 2026-12-06
 
 管理コンソールから、Windows の UAC の確認を経て自動起動をその場で適用できるように

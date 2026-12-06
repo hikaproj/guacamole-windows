@@ -5,7 +5,8 @@
 
 .DESCRIPTION
     1. dist\payload にインストーラ用のファイルを集める
-    2. makensis で dist\GuacWin-Setup-<version>.exe を作る
+    2. makensis で dist\GuacWin-Setup-<version>.exe (管理者用) と
+       dist\GuacWin-Setup-User-<version>.exe (ローカルユーザー用) を作る
     3. dist\GuacWin-Installer-<version>.zip / GuacWin-Portable-<version>.zip /
        GuacWin-Full-Source-<version>.zip を作る
 
@@ -35,6 +36,7 @@ if (Test-Path (Join-Path $root "VERSION")) {
     $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
 }
 $setupName = "GuacWin-Setup-$version.exe"
+$setupUserName = "GuacWin-Setup-User-$version.exe"
 $installerZipName = "GuacWin-Installer-$version.zip"
 $portableZipName = "GuacWin-Portable-$version.zip"
 $sourceZipName = "GuacWin-Full-Source-$version.zip"
@@ -64,7 +66,7 @@ if (-not $SkipBuild) {
     }
 }
 
-foreach ($name in @("guacwin.exe", "guacwin-tray.exe")) {
+foreach ($name in @("guacwin.exe", "guacwin-tray.exe", "guacwin-autostart.exe")) {
     if (-not (Test-Path (Join-Path $dist $name))) {
         throw "dist\$name がありません。scripts\build-launcher.ps1 を実行してください。"
     }
@@ -78,6 +80,7 @@ New-Item -ItemType Directory -Path $payload -Force | Out-Null
 $copyList = @(
     @{ From = "dist\guacwin.exe"; To = "guacwin.exe" },
     @{ From = "dist\guacwin-tray.exe"; To = "guacwin-tray.exe" },
+    @{ From = "dist\guacwin-autostart.exe"; To = "guacwin-autostart.exe" },
     @{ From = "README.md"; To = "README.md" },
     @{ From = "LICENSE"; To = "LICENSE" },
     @{ From = "VERSION"; To = "VERSION" },
@@ -127,7 +130,9 @@ if (-not $SkipInstaller) {
     }
     if ($makensis) {
         & $makensis.Source "-DPRODUCT_VERSION=$version" "-DPRODUCT_FILEVERSION=$version.0" (Join-Path $root "installer\guacwin.nsi")
-        if ($LASTEXITCODE -ne 0) { throw "makensis が失敗しました" }
+        if ($LASTEXITCODE -ne 0) { throw "makensis が失敗しました (管理者用)" }
+        & $makensis.Source "-DPRODUCT_VERSION=$version" "-DPRODUCT_FILEVERSION=$version.0" (Join-Path $root "installer\guacwin-user.nsi")
+        if ($LASTEXITCODE -ne 0) { throw "makensis が失敗しました (ローカルユーザー用)" }
         if (-not (Test-Path (Join-Path $dist $setupName))) { throw "dist\$setupName が作られませんでした" }
         Write-Host "    dist\$setupName"
     }
@@ -176,9 +181,14 @@ $installerStaging = Join-Path $env:TEMP ("guacwin-installer-" + [guid]::NewGuid(
 New-Item -ItemType Directory -Path $installerStaging -Force | Out-Null
 Copy-Item (Join-Path $payload "*") $installerStaging -Recurse -Force
 Copy-Item (Join-Path $root "installer\guacwin.nsi") $installerStaging -Force
+Copy-Item (Join-Path $root "installer\guacwin-user.nsi") $installerStaging -Force
+Copy-Item (Join-Path $root "installer\lang") (Join-Path $installerStaging "lang") -Recurse -Force
+Copy-Item (Join-Path $root "installer\licenses") (Join-Path $installerStaging "licenses") -Recurse -Force
 Copy-Item (Join-Path $root "installer\build-installer.ps1") $installerStaging -Force
-if (Test-Path (Join-Path $dist $setupName)) {
-    Copy-Item (Join-Path $dist $setupName) (Join-Path $installerStaging $setupName) -Force
+foreach ($setup in @($setupName, $setupUserName)) {
+    if (Test-Path (Join-Path $dist $setup)) {
+        Copy-Item (Join-Path $dist $setup) (Join-Path $installerStaging $setup) -Force
+    }
 }
 $installerZip = Join-Path $dist $installerZipName
 if (Test-Path $installerZip) { Remove-Item $installerZip -Force }
@@ -192,7 +202,7 @@ $sourceRoot = Join-Path $sourceStaging "guacamole-windows-native"
 New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
 foreach ($name in @("README.md", "LICENSE", "VERSION", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md",
         "go.mod", ".gitignore", ".gitattributes", "src", "assets", "vm", "scripts",
-        "installer", "portable", "wiki")) {
+        "installer", "portable", "wiki", "docs", "build")) {
     $from = Join-Path $root $name
     if (Test-Path $from) {
         Copy-Item $from (Join-Path $sourceRoot $name) -Recurse -Force

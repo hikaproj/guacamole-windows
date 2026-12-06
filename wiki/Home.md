@@ -10,6 +10,7 @@ WSL も Docker も使わず、公式の `guacamole.war` を Windows ネイティ
 | --- | --- |
 | 仕組みを知りたい | [Architecture](Architecture) |
 | インストールしたい | [Installation Guide](Installation-Guide) |
+| 自動起動とサービスを設定したい | [Auto-Start and Service](Auto-Start-and-Service) |
 | USB メモリで持ち歩きたい | [Portable Edition](Portable-Edition) |
 | 接続先を追加したい | [Configuration and Connections](Configuration-and-Connections) |
 | 自分でビルドしたい | [Building from Source](Building-from-Source) |
@@ -36,7 +37,7 @@ WSL も Docker も使わず、公式の `guacamole.war` を Windows ネイティ
 | OS | Windows 10 (1809 以降) / Windows 11、64 bit |
 | メモリ | 4 GB 以上を推奨 |
 | ディスク | 約 700 MB |
-| 権限 | ポータブル版は不要、インストーラ版は管理者 |
+| 権限 | ポータブル版とローカルユーザー版は不要、管理者用インストーラは管理者 |
 | 仮想化 | 任意。WHPX が有効なら高速、無効でも TCG で動作 |
 
 ## 構成コンポーネント
@@ -64,9 +65,21 @@ guacwin doctor           # 環境の点検
 guacwin vm prepare       # guacd アプライアンスの作成
 ```
 
+## 3 つの入り方
+
+| | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
+| --- | --- | --- | --- |
+| ファイル | `GuacWin-Setup-1.1.0.exe` | `GuacWin-Setup-User-1.1.0.exe` | `GuacWin-Portable-1.1.0.zip` |
+| UAC | 必要 | 不要 | 不要 |
+| プログラム | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | 展開先 |
+| データ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` |
+| サービス | 登録できる | 使わない | 使わない |
+| 自動起動 | ログオン前 / ログオン後 | ログオン後 | ログオン後 |
+
 ## ライセンスと帰属
 
-GuacWin は Apache License 2.0 です。Apache Guacamole / Apache Tomcat は
-The Apache Software Foundation が提供する Apache License 2.0 のソフトウェアです。
-Alpine Linux は MIT、QEMU は GPL-2.0、Eclipse Temurin は GPL-2.0 + Classpath Exception です。
+GuacWin 本体は MIT License (`Copyright (c) 2026 Hikaproj`) です。
+Apache Guacamole / Apache Tomcat は Apache License 2.0、QEMU と Alpine のカーネルは GPL-2.0、
+Eclipse Temurin は GPL-2.0 + Classpath Exception、SDL3 は zlib、Monaco Editor は MIT です。
+バージョンと取得元は `THIRD-PARTY-NOTICES.md` にまとめています。
 本プロジェクトは Apache Software Foundation とは関係ありません。

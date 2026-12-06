@@ -31,6 +31,26 @@ func TestArgsDisableVGAAndPointAtFirmware(t *testing.T) {
 	}
 }
 
+func TestAccelPlanAlwaysEndsWithTCG(t *testing.T) {
+	cases := []struct {
+		configured, detected string
+		want                 []string
+	}{
+		{"auto", "whpx", []string{"whpx", "tcg"}},
+		{"auto", "tcg", []string{"tcg"}},
+		{"auto", "", []string{"tcg"}},
+		{"whpx", "", []string{"whpx", "tcg"}},
+		{"tcg", "whpx", []string{"tcg"}},
+		{"", "whpx", []string{"whpx", "tcg"}},
+	}
+	for _, c := range cases {
+		got := AccelPlan(c.configured, c.detected)
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Fatalf("AccelPlan(%q, %q) = %v, want %v", c.configured, c.detected, got, c.want)
+		}
+	}
+}
+
 func TestBiosDirFallsBackToShare(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.Default(root)

@@ -610,6 +610,34 @@ def main() -> int:
               and status_json.get("mode") == "none"
               and "needsElevation" in status_json, str(status_json)[:120])
 
+        # ---- portable edition --------------------------------------------
+        # The smoke test runs the binary against a plain folder, which is the
+        # portable layout: data\, runtime\ and logs\ must all appear there and
+        # nothing may be written to ProgramData or the user profile.
+        for name in ("data", "runtime", "logs"):
+            check("ポータブル: %s が展開先にできる" % name,
+                  os.path.isdir(os.path.join(workdir, name)), os.path.join(workdir, name))
+        check("ポータブル: 設定が展開先にある",
+              os.path.isfile(os.path.join(workdir, "config", "guacwin.json")))
+        with open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8") as fh:
+            portable_cfg = json.load(fh)
+        check("ポータブル: パスが展開先を指す",
+              portable_cfg.get("logDir") in ("logs", "data/logs")
+              and portable_cfg.get("dataDir") == "data"
+              and portable_cfg.get("runtimeDir") == "runtime",
+              str({k: portable_cfg.get(k) for k in ("dataDir", "runtimeDir", "logDir")}))
+        doctor = subprocess.run([args.binary, "doctor", "--root", workdir],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        doctor_text = doctor.stdout.decode("utf-8", "replace")
+        check("ポータブル: doctor がポータブルのパスで動く",
+              doctor.returncode == 0 and "環境チェック" in doctor_text
+              and os.path.join(workdir, "runtime") in doctor_text,
+              "exit %d" % doctor.returncode)
+        status, body = get(base + "/about")
+        about = body.decode("utf-8")
+        check("このアプリについて: 制作元と MIT を表示",
+              "Hikaproj" in about and "MIT" in about, "%d bytes" % len(body))
+
     finally:
         proc.send_signal(signal.SIGINT)
         try:
