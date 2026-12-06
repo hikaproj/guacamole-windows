@@ -101,3 +101,136 @@ func TestReadyRequiresJvmCfg(t *testing.T) {
 		t.Fatal("必要なファイルが揃った実行環境を準備完了にすべきです")
 	}
 }
+
+const minimalWebXML = `<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee https://xmlns.jcp.org/xml/ns/javaee/web-app_4_0.xsd"
+         version="4.0">
+  <!-- Tomcat の既定 web.xml を小さくしたもの -->
+  <servlet>
+    <servlet-name>default</servlet-name>
+    <servlet-class>org.apache.catalina.servlets.DefaultServlet</servlet-class>
+  </servlet>
+  <servlet-mapping><servlet-name>default</servlet-name><url-pattern>/</url-pattern></servlet-mapping>
+  <welcome-file-list><welcome-file>index.html</welcome-file></welcome-file-list>
+</web-app>
+`
+
+func TestEnsureMimeMappingsAddsTextCSSAndJavaScript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "web.xml")
+	if err := os.WriteFile(path, []byte(minimalWebXML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := ensureMimeMappings(path)
+	if err != nil || !changed {
+		t.Fatalf("first call: changed=%v err=%v", changed, err)
+	}
+	if err := CheckMimeMappings(path); err != nil {
+		t.Fatalf("mappings missing after repair: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "<extension>css</extension>\n      <mime-type>text/css</mime-type>") {
+		t.Fatalf("css mapping not written:\n%s", text)
+	}
+	if !strings.Contains(text, "<extension>js</extension>\n      <mime-type>application/javascript</mime-type>") {
+		t.Fatalf("js mapping not written:\n%s", text)
+	}
+	if !strings.Contains(text, "DefaultServlet") || !strings.Contains(text, "<welcome-file>index.html</welcome-file>") {
+		t.Fatal("existing web.xml content must be kept")
+	}
+}
+
+func TestEnsureMimeMappingsIsIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "web.xml")
+	if err := os.WriteFile(path, []byte(minimalWebXML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureMimeMappings(path); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := os.ReadFile(path)
+	changed, err := ensureMimeMappings(path)
+	if err != nil || changed {
+		t.Fatalf("second call must be a no-op: changed=%v err=%v", changed, err)
+	}
+	second, _ := os.ReadFile(path)
+	if string(first) != string(second) {
+		t.Fatal("second call rewrote the file")
+	}
+	if strings.Count(string(second), mimeBlockStart) != 1 {
+		t.Fatal("the MIME block must appear exactly once")
+	}
+}
+
+func TestEnsureMimeMappingsOverridesWrongType(t *testing.T) {
+	// A trimmed web.xml that maps .css to the wrong type must be repaired: the
+	// GuacWin block comes after it and Tomcat keeps the last mapping.
+	body := strings.Replace(minimalWebXML, "</web-app>",
+		"  <mime-mapping><extension>css</extension><mime-type>application/octet-stream</mime-type></mime-mapping>\n</web-app>", 1)
+	path := filepath.Join(t.TempDir(), "web.xml")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckMimeMappings(path); err == nil {
+		t.Fatal("wrong css mapping must be reported before the repair")
+	}
+	if _, err := ensureMimeMappings(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckMimeMappings(path); err != nil {
+		t.Fatalf("mapping not repaired: %v", err)
+	}
+}
+
+func TestEnsureMimeMappingsCreatesMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conf", "web.xml")
+	changed, err := ensureMimeMappings(path)
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	if err := CheckMimeMappings(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "org.apache.catalina.servlets.DefaultServlet") {
+		t.Fatal("generated web.xml must keep the default servlet")
+	}
+}
+
+func TestPrepareWritesMimeMappingsIntoCatalinaBase(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.Default(root)
+	home := filepath.Join(root, "runtime", "tomcat")
+	if err := os.MkdirAll(filepath.Join(home, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "bin", "bootstrap.jar"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "conf", "web.xml"), []byte(minimalWebXML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	war := filepath.Join(root, "guacamole.war")
+	if err := os.WriteFile(war, []byte("war"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tomcat.Home = home
+	cfg.Tomcat.JavaExe = writeFakeJRE(t, true, true)
+	cfg.Tomcat.WarPath = war
+
+	if err := Prepare(cfg, nil); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	conf := filepath.Join(cfg.TomcatBase(), "conf", "web.xml")
+	if err := CheckMimeMappings(conf); err != nil {
+		t.Fatalf("CATALINA_BASE web.xml is not usable: %v", err)
+	}
+}

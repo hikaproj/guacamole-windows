@@ -58,8 +58,11 @@
         say(String(err), true);
       })
       .then(function () {
-        setTimeout(function () { btn.disabled = false; }, 1200);
+        // The buttons are re-enabled by the next status poll according to the
+        // real state, never blindly: a "start" must not become clickable again
+        // while the stack is still starting.
         refreshStatus();
+        setTimeout(refreshStatus, 1200);
       });
   });
 
@@ -67,10 +70,43 @@
   var stateLabels = {
     running: "稼働中",
     starting: "起動中",
+    restarting: "再起動中",
     stopping: "停止中",
     error: "エラー",
     stopped: "停止"
   };
+
+  function setActionDisabled(action, disabled) {
+    document.querySelectorAll('[data-action-btn="' + action + '"]').forEach(function (btn) {
+      btn.disabled = disabled;
+    });
+  }
+
+  // syncActions keeps the operation buttons consistent with the state the
+  // server reports, so a stopped stack offers only "起動" and a running one
+  // offers "停止" / "再起動" / "ブラウザで開く". While an operation is in flight
+  // (starting, restarting, stopping) every button stays disabled against a
+  // double click.
+  function syncActions(st) {
+    if (!document.querySelector("[data-action-btn]")) { return; }
+    var busy = !!st.busy || st.state === "starting" || st.state === "restarting" || st.state === "stopping";
+    var running = st.state === "running" && !busy;
+    var idle = !busy && (st.state === "stopped" || st.state === "error");
+    setActionDisabled("start", !idle);
+    setActionDisabled("stop", !running);
+    setActionDisabled("restart", !running);
+    setActionDisabled("open", !running);
+
+    var stack = document.getElementById("stack-state");
+    if (stack) {
+      var label = stateLabels[st.state] || st.state;
+      if (busy) {
+        label = st.busy === "restart" ? "再起動中" : (st.state === "stopping" ? "停止中" : "起動中");
+      }
+      stack.textContent = label;
+      stack.className = "pill " + stateClass(busy ? "starting" : st.state);
+    }
+  }
 
   function refreshStatus() {
     fetch("/api/status", { cache: "no-store" })
@@ -87,6 +123,7 @@
           foot.className = "state-pill " + stateClass(st.state);
           foot.innerHTML = '<span class="dot"></span>' + (stateLabels[st.state] || st.state);
         }
+        syncActions(st);
       })
       .catch(function () { /* console is shutting down */ });
   }
@@ -94,12 +131,12 @@
   function stateClass(state) {
     if (state === "running") { return "ok"; }
     if (state === "error") { return "bad"; }
-    if (state === "starting" || state === "stopping") { return "busy"; }
+    if (state === "starting" || state === "restarting" || state === "stopping") { return "busy"; }
     return "idle";
   }
 
   if (document.querySelector("[data-state-for]")) {
-    setInterval(refreshStatus, 4000);
+    setInterval(refreshStatus, 2000);
   }
 
   /* ---------------------------------------------------------------- logs */
@@ -315,7 +352,11 @@
       }).then(function (data) {
         if (!data.ok) { throw new Error(data.error || "保存できませんでした"); }
         dirty = false;
-        setState("保存しました", "ok", data.path || "");
+        if (data.warning) {
+          setState("保存しました (要確認)", "busy", data.warning);
+        } else {
+          setState("保存しました", "ok", data.path || "");
+        }
       }).catch(function (err) {
         setState("保存できません", "bad", String(err.message || err));
       });
@@ -376,5 +417,24 @@
     });
 
     load();
+  });
+})();
+
+/* ------------------------------------------------- ASCII connection names */
+/* The Guacamole 1.6.0 client Base64-encodes the connection name with btoa(),
+ * which throws for anything above U+00FF. Catching it here gives the user an
+ * explanation before the form is sent; the server validates again. */
+(function () {
+  "use strict";
+  var inputs = document.querySelectorAll("input[data-ascii-name]");
+  Array.prototype.forEach.call(inputs, function (input) {
+    function validate() {
+      var bad = /[^\x20-\x7E]/.test(input.value);
+      input.setCustomValidity(bad
+        ? "接続名には半角英数字と記号だけを使えます (日本語は Guacamole の制約で使えません)"
+        : "");
+    }
+    input.addEventListener("input", validate);
+    validate();
   });
 })();

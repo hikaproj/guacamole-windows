@@ -48,8 +48,30 @@ func runTray(args []string) int {
 	defer cancel()
 
 	if cfg.AutoStart {
-		if err := app.sup.Start(); err != nil {
-			app.bus.Addf("[guacwin] 自動起動を開始できませんでした: %v", err)
+		// The startup shortcut passes the delay (--autostart-delay). A tray the
+		// user starts by hand starts the stack immediately.
+		delay := 0
+		if o.autostartDelay >= 0 {
+			delay = o.autostartDelay
+		}
+		startStack := func() {
+			if err := app.sup.Start(); err != nil {
+				app.bus.Addf("[guacwin] 自動起動を開始できませんでした: %v", err)
+			}
+		}
+		if delay > 0 {
+			app.bus.Addf("[guacwin] ログオン後の自動起動: %d 秒後にスタックを開始します", delay)
+			go func() {
+				timer := time.NewTimer(time.Duration(delay) * time.Second)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+					startStack()
+				case <-ctx.Done():
+				}
+			}()
+		} else {
+			startStack()
 		}
 	}
 	go func() {

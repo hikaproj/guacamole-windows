@@ -31,6 +31,7 @@ import (
 
 	"guacwin/src/config"
 	"guacwin/src/console"
+	"guacwin/src/guacxml"
 	"guacwin/src/logbus"
 	"guacwin/src/platform"
 	"guacwin/src/supervisor"
@@ -127,11 +128,14 @@ type options struct {
 	wait        bool
 	force       bool
 	quiet       bool
-	extra       []string
+	// autostartDelay is set by the startup shortcut ("--autostart-delay N")
+	// for the after-logon mode; 0 means "use guacwin.json", -1 means unset.
+	autostartDelay int
+	extra          []string
 }
 
 func parseOptions(args []string) (options, error) {
-	var o options
+	o := options{autostartDelay: -1}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := func() (string, error) {
@@ -172,6 +176,23 @@ func parseOptions(args []string) (options, error) {
 			o.force = true
 		case a == "--quiet" || a == "-q":
 			o.quiet = true
+		case a == "--autostart-delay":
+			v, err := next()
+			if err != nil {
+				return o, err
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return o, fmt.Errorf("--autostart-delay の値が不正です: %s", v)
+			}
+			o.autostartDelay = n
+		case strings.HasPrefix(a, "--autostart-delay="):
+			v := strings.TrimPrefix(a, "--autostart-delay=")
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return o, fmt.Errorf("--autostart-delay の値が不正です: %s", v)
+			}
+			o.autostartDelay = n
 		case a == "-h" || a == "--help":
 			o.extra = append(o.extra, "help")
 		default:
@@ -518,6 +539,11 @@ func runSetup(args []string) int {
 	}
 	logf("CATALINA_BASE: %s", cfg.TomcatBase())
 	logf("GUACAMOLE_HOME: %s", cfg.GuacamoleHome())
+	if m, err := guacxml.Load(cfg.UserMappingPath()); err == nil {
+		for _, line := range m.NameIssueLines() {
+			logf("警告: %s", line)
+		}
+	}
 	logf("準備が完了しました。'guacwin console' で管理コンソールを起動できます。")
 	return 0
 }
@@ -577,6 +603,24 @@ func runDoctor(args []string) int {
 	check("Alpine カーネル", fileExists(cfg.ResourcePath(cfg.VM.KernelPath)), cfg.ResourcePath(cfg.VM.KernelPath))
 	check("guacd initramfs", fileExists(cfg.ResourcePath(cfg.VM.InitrdPath)), cfg.ResourcePath(cfg.VM.InitrdPath))
 	check("user-mapping.xml", fileExists(cfg.UserMappingPath()), cfg.UserMappingPath())
+	confXML := filepath.Join(cfg.TomcatBase(), "conf", "web.xml")
+	if _, err := os.Stat(confXML); err != nil {
+		fmt.Println("  [--] Tomcat の MIME 設定: 初回起動時に作成します")
+	} else if err := tomcat.CheckMimeMappings(confXML); err != nil {
+		fmt.Printf("  [NG] Tomcat の MIME 設定: %v\n", err)
+	} else {
+		fmt.Println("  [OK] Tomcat の MIME 設定: text/css / application/javascript などが揃っています")
+	}
+	if m, err := guacxml.Load(cfg.UserMappingPath()); err == nil {
+		if issues := m.NameIssues(); len(issues) > 0 {
+			fmt.Printf("  [!] 接続名: %d 件に半角英数字以外の文字があります (Guacamole の画面が止まります)\n", len(issues))
+			for _, line := range m.NameIssueLines() {
+				fmt.Println("      " + line)
+			}
+		} else {
+			fmt.Println("  [OK] 接続名: すべて半角英数字")
+		}
+	}
 	if fileExists(qemu) {
 		if version, err := vm.VerifyQemu(qemu); err != nil {
 			fmt.Printf("  QEMU の起動   : NG (%v)\n", err)

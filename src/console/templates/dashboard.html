@@ -58,18 +58,32 @@
     <span class="icon-box">{{icon "power"}}</span>
     <div>
       <h2>操作</h2>
-      <p class="muted small">起動・停止・再起動はバックグラウンドで実行されます</p>
+      <p class="muted small">起動・停止・再起動はバックグラウンドで実行されます。状態は自動で更新されます</p>
     </div>
+    <span class="pill {{stateClass .Status.State}}" id="stack-state">{{stateLabel .Status.State}}</span>
   </header>
   <div class="actions">
-    <button class="btn primary" data-action="start" {{if or (same .Status.State "running") (same .Status.State "starting")}}disabled{{end}}>{{icon "play"}}<span>起動</span></button>
-    <button class="btn" data-action="stop" {{if or (same .Status.State "stopped") (same .Status.State "stopping")}}disabled{{end}}>{{icon "stop"}}<span>停止</span></button>
-    <button class="btn" data-action="restart">{{icon "restart"}}<span>再起動</span></button>
-    <button class="btn ghost" data-action="open" data-open="1" {{if not (same .Status.State "running")}}disabled{{end}}>{{icon "open"}}<span>ブラウザで開く</span></button>
+    <button class="btn primary" data-action="start" data-action-btn="start" {{if or (ne .Status.Busy "") (same .Status.State "running") (same .Status.State "starting") (same .Status.State "restarting") (same .Status.State "stopping")}}disabled{{end}}>{{icon "play"}}<span>起動</span></button>
+    <button class="btn" data-action="stop" data-action-btn="stop" {{if or (ne .Status.Busy "") (not (same .Status.State "running"))}}disabled{{end}}>{{icon "stop"}}<span>停止</span></button>
+    <button class="btn" data-action="restart" data-action-btn="restart" {{if or (ne .Status.Busy "") (not (same .Status.State "running"))}}disabled{{end}}>{{icon "restart"}}<span>再起動</span></button>
+    <button class="btn ghost" data-action="open" data-open="1" data-action-btn="open" {{if or (ne .Status.Busy "") (not (same .Status.State "running"))}}disabled{{end}}>{{icon "open"}}<span>ブラウザで開く</span></button>
     <span class="spacer"></span>
     <span class="muted small" id="action-result"></span>
   </div>
 </section>
+
+{{if .NameIssues}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>接続名を半角にしてください</h2>
+      <p class="muted small">{{len .NameIssues}} 件の接続名に、Guacamole が扱えない文字 (日本語など) が含まれています。このままだとログイン後に画面が止まります</p>
+    </div>
+    <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>修正する</span></a>
+  </header>
+</section>
+{{end}}
 
 {{if or (not .Status.RuntimeReady) (not .Status.ApplianceReady)}}
 <section class="card attention">
@@ -124,7 +138,7 @@
       <span class="icon-box">{{icon "connections"}}</span>
       <div>
         <h2>接続</h2>
-        <p class="muted small">{{len .Account.Connections}} 件のリモート接続</p>
+        <p class="muted small">{{len .Accounts}} アカウント / {{len .Account.Connections}} 件 ({{.Account.Username}})</p>
       </div>
       <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>編集</span></a>
     </header>
@@ -153,8 +167,9 @@
       <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>変更</span></a>
     </header>
     <dl class="kv">
-      <dt>ユーザー名</dt><dd>{{.Account.Username}}</dd>
-      <dt>パスワード</dt><dd>{{if same .Account.Encoding "sha256"}}SHA-256 で保存{{else}}平文で保存{{end}}</dd>
+      {{range .Accounts}}
+      <dt>{{.Username}}</dt><dd>{{len .Connections}} 件 / {{if same .Encoding "sha256"}}SHA-256{{else}}平文{{end}}</dd>
+      {{end}}
     </dl>
   </article>
 </section>

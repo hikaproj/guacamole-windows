@@ -137,6 +137,14 @@ Report (Test-Path (Join-Path $runtime "qemu\qemu-system-x86_64.exe")) "QEMU" (Jo
 Report (Test-Path (Join-Path $runtime "vm\vmlinuz-virt")) "Alpine カーネル" (Join-Path $runtime "vm\vmlinuz-virt")
 Report (Test-Path (Join-Path $runtime "vm\guacd-initramfs.cpio.gz")) "guacd initramfs" (Join-Path $runtime "vm\guacd-initramfs.cpio.gz")
 Report (Test-Path (Join-Path $data "guacamole\user-mapping.xml")) "user-mapping.xml" (Join-Path $data "guacamole\user-mapping.xml")
+$webXml = Join-Path $data "tomcat\conf\web.xml"
+if (Test-Path $webXml) {
+    $webText = Get-Content $webXml -Raw
+    Report (($webText -match "<extension>css</extension>") -and ($webText -match "text/css")) "Tomcat の MIME 設定" $webXml
+}
+else {
+    Report $false "Tomcat の MIME 設定" "未作成 (初回起動時に作成されます)"
+}
 
 # Ports
 Write-Host ""

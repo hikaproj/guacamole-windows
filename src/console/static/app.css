@@ -444,3 +444,49 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
   .prop-row { grid-template-columns: 1fr; gap: 8px; }
   .fields { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------------------- accounts / names */
+.account-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 16px;
+}
+.account-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.account-tab svg { width: 15px; height: 15px; opacity: 0.7; }
+.account-tab small { color: var(--muted); font-weight: 600; }
+.account-tab:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.account-tab.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.account-form { border-top: 1px solid var(--line); padding-top: 16px; }
+.account-delete { margin-top: 12px; }
+.account-context { display: flex; align-items: center; gap: 8px; margin: 0; }
+.account-context svg { width: 15px; height: 15px; opacity: 0.7; }
+.warn-card { border-color: color-mix(in srgb, var(--busy) 55%, var(--line)); }
+.rename-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 320px) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.rename-row:first-of-type { border-top: 0; }
+.rename-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .rename-row { grid-template-columns: 1fr; }
+}

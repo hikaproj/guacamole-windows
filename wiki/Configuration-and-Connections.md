@@ -65,8 +65,34 @@
 | `vm.accel` | auto | `auto` / `whpx` / `tcg` |
 | `vm.offlineGuacd` | false | initramfs に guacd を同梱した場合に true |
 | `vm.enabled` | false で外部 guacd | 既存の guacd に接続する場合 |
+| `autoStartMode` | (未設定) | `none` / `before_logon` / `before_logon_delayed` / `after_logon` |
+| `autoStartDelaySeconds` | 30 | ログオン後の自動起動で待つ秒数 (0〜86400) |
 
 ポートは 1〜65535 で、相互に重複できません (保存時に検証されます)。
+
+## 自動起動
+
+設定画面の「自動起動」で、Windows 起動時に GuacWin をどう開始するかを選べます。
+
+| モード | 動作 |
+| --- | --- |
+| `none` | 自動起動しません |
+| `after_logon` | スタートアップ (Run キー) に通知領域の GuacWin を登録し、ログオン後に起動します。スタックの開始は指定秒後 (0〜86400 秒、既定 30 秒) |
+| `before_logon` | Windows サービス GuacWin を `start=auto` で登録します。ログオン前から guacd と Tomcat が動きます |
+| `before_logon_delayed` | 同じサービスを `start=delayed-auto` で登録し、起動直後の負荷を避けます |
+
+- ログオン前のモードには管理者権限が必要です。権限がない場合も設定は保存され、
+  画面に理由と対処 (管理者として GuacWin を起動して保存し直す) が表示されます。
+- 設定を変えると、以前のサービス、スタートアップ (Run キー)、スタートアップの
+  ショートカット (`GuacWin.lnk`)、スケジュールタスク `GuacWin` を片付けてから
+  登録します。
+- 設定画面には、現在のサービス状態・開始方法・スタートアップの有無が表示されます。
+  設定と実際の状態が違う場合は、この表で確認できます。
+- ログオン後の遅延は `guacwin-tray.exe --autostart-delay <秒>` で渡されます。
+  手動でトレイを起動したときは、待たずにすぐ開始します。
+- インストーラ版は管理コンソールが Windows サービス (SYSTEM) として動くため、
+  `after_logon` はコンピューターの Run キー (HKLM) に登録します。ポータブル版や
+  手動起動ではユーザーの Run キー (HKCU) に登録します。
 
 ## 接続 (user-mapping.xml)
 
@@ -82,7 +108,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <user-mapping>
   <authorize username="guacadmin" password="…" encoding="sha256">
-    <connection name="開発サーバー (RDP)">
+    <connection name="Dev-Server-RDP">
       <protocol>rdp</protocol>
       <param name="hostname">192.168.0.10</param>
       <param name="port">3389</param>
@@ -94,12 +120,30 @@
       <param name="color-depth">32</param>
     </connection>
   </authorize>
+  <authorize username="viewer" password="…" encoding="sha256">
+    <connection name="Office-PC">
+      <protocol>rdp</protocol>
+      <param name="hostname">192.168.0.20</param>
+    </connection>
+  </authorize>
 </user-mapping>
 ```
 
-- `<authorize>` 1 つが 1 ユーザーです。GuacWin は最初の 1 つを編集対象にします。
+- `<authorize>` 1 つが 1 アカウントです。管理コンソールの「接続」画面では
+  アカウントのタブで切り替え、アカウントごとに接続を追加・編集・削除できます。
+  接続は必ず選択中のアカウントの中だけに保存され、他のアカウントには影響しません。
+  `http://127.0.0.1:38180/connections?account=viewer` のように URL でも選べます。
+- アカウントの追加・名前変更・削除ができます。ユーザー名は重複できません
+  (大文字小文字は区別しません)。最後の 1 アカウントは、ログインできなくなるため
+  削除できません。
 - `encoding="sha256"` のときは `password` に SHA-256 (16 進小文字) を保存します。
-  管理コンソールで選べます。
+  管理コンソールで選べます。アカウントごとに設定できます。
+- 接続名には半角英数字と記号 (スペースを含む、U+0020〜U+007E) だけを使います。
+  Guacamole 1.6.0 の XML 認証は接続名をそのまま識別子にし、クライアントが
+  `window.btoa()` で Base64 化するため、日本語などの全角文字があるとログイン後に
+  `DOMException: String contains an invalid character` で画面が止まります。
+  日本語の接続名が既にある場合は「接続」画面が警告し、半角の候補から 1 クリックで
+  名前だけを変更できます。
 - 接続を追加・変更したら、Guacamole クライアントを再読み込みしてください
   (Tomcat の再起動は不要です)。
 

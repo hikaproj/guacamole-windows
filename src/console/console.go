@@ -150,7 +150,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/open", s.handleOpen)
 	s.mux.HandleFunc("/connections/save", s.handleSaveConnection)
 	s.mux.HandleFunc("/connections/delete", s.handleDeleteConnection)
+	s.mux.HandleFunc("/connections/rename", s.handleRenameConnection)
 	s.mux.HandleFunc("/account/save", s.handleSaveAccount)
+	s.mux.HandleFunc("/accounts/add", s.handleAddAccount)
+	s.mux.HandleFunc("/accounts/delete", s.handleDeleteAccount)
 	s.mux.HandleFunc("/settings/save", s.handleSaveSettings)
 	s.mux.HandleFunc("/properties/save", s.handleSaveProperties)
 	s.mux.HandleFunc("/api/user-mapping-xml", s.handleUserMappingXML)
@@ -229,13 +232,17 @@ type pageData struct {
 	Appliance vm.Status
 	Mapping   *guacxml.Mapping
 	Account   *guacxml.User
-	Notice    string
-	Problem   string
-	Logs      []logbus.Line
-	Now       time.Time
-	Hostname  string
-	Protocols []string
-	Catalog   []guacxml.Protocol
+	// Accounts is every <authorize> in user-mapping.xml. Account is the one
+	// the page currently edits (the ?account= query, or the first account).
+	Accounts   []guacxml.User
+	NameIssues []guacxml.NameIssue
+	Notice     string
+	Problem    string
+	Logs       []logbus.Line
+	Now        time.Time
+	Hostname   string
+	Protocols  []string
+	Catalog    []guacxml.Protocol
 
 	PropertyCatalog []guacxml.Property
 	PropertyValues  map[string]string
@@ -243,6 +250,12 @@ type pageData struct {
 
 	XMLPath     string
 	UserMapping string
+
+	// AutoStart is the mode the settings page shows (the saved mode, or what
+	// the service / startup shortcut currently says) plus the OS side state.
+	AutoStartMode  string
+	AutoStartDelay int
+	AutoStartState platform.AutoStartState
 }
 
 // fieldView feeds templates/fields.html: one protocol's parameter groups with
@@ -282,12 +295,20 @@ func fieldViews(conn guacxml.Connection) []fieldView {
 	return out
 }
 
-func (s *Server) base(page, title string) pageData {
+func (s *Server) base(r *http.Request, page, title string) pageData {
 	m, err := guacxml.Load(s.cfg.UserMappingPath())
 	problem := ""
 	if err != nil {
 		problem = err.Error()
 		m = guacxml.Default()
+	}
+	account := m.PrimaryUser()
+	if wanted := strings.TrimSpace(r.URL.Query().Get("account")); wanted != "" {
+		if u := m.User(wanted); u != nil {
+			account = u
+		} else if problem == "" {
+			problem = fmt.Sprintf("アカウント %q が見つかりません。先頭のアカウントを表示しています", wanted)
+		}
 	}
 	hostname, _ := os.Hostname()
 	props, propErr := guacxml.LoadProperties(s.cfg.PropertiesPath())
@@ -316,6 +337,16 @@ func (s *Server) base(page, title string) pageData {
 	if data, err := os.ReadFile(s.cfg.UserMappingPath()); err == nil {
 		mappingText = string(data)
 	}
+	// Reading the service and startup folder costs a few processes, so only the
+	// pages that show the setting ask for it.
+	autoState := platform.AutoStartState{}
+	autoMode := s.cfg.AutoStartMode
+	if page == "settings" || page == "dashboard" {
+		autoState = platform.InspectAutoStart()
+		if autoMode == "" {
+			autoMode = detectAutoStartMode(autoState)
+		}
+	}
 	return pageData{
 		Page:            page,
 		Title:           title,
@@ -326,7 +357,9 @@ func (s *Server) base(page, title string) pageData {
 		Config:          s.cfg,
 		Appliance:       vm.Inspect(s.cfg),
 		Mapping:         m,
-		Account:         m.PrimaryUser(),
+		Account:         account,
+		Accounts:        m.Users,
+		NameIssues:      m.NameIssues(),
 		Problem:         problem,
 		Now:             time.Now(),
 		Hostname:        hostname,
@@ -337,6 +370,9 @@ func (s *Server) base(page, title string) pageData {
 		ExtraProperties: extra,
 		XMLPath:         s.cfg.UserMappingPath(),
 		UserMapping:     mappingText,
+		AutoStartMode:   autoMode,
+		AutoStartDelay:  s.cfg.AutoStartDelaySeconds,
+		AutoStartState:  autoState,
 	}
 }
 
@@ -358,44 +394,44 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data := s.base("dashboard", "ダッシュボード")
+	data := s.base(r, "dashboard", "ダッシュボード")
 	data.Logs = s.bus.Tail(120)
 	data.Notice, data.Problem = flash(r, data.Problem)
 	s.render(w, "dashboard", data)
 }
 
 func (s *Server) handleConnectionsPage(w http.ResponseWriter, r *http.Request) {
-	data := s.base("connections", "接続")
+	data := s.base(r, "connections", "接続")
 	data.Notice, data.Problem = flash(r, data.Problem)
 	s.render(w, "connections", data)
 }
 
 func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
-	data := s.base("settings", "設定")
+	data := s.base(r, "settings", "設定")
 	data.Notice, data.Problem = flash(r, data.Problem)
 	s.render(w, "settings", data)
 }
 
 func (s *Server) handlePropertiesPage(w http.ResponseWriter, r *http.Request) {
-	data := s.base("properties", "Guacamole 設定")
+	data := s.base(r, "properties", "Guacamole 設定")
 	data.Notice, data.Problem = flash(r, data.Problem)
 	s.render(w, "properties", data)
 }
 
 func (s *Server) handleXMLPage(w http.ResponseWriter, r *http.Request) {
-	data := s.base("xml", "XML エディタ")
+	data := s.base(r, "xml", "XML エディタ")
 	data.Notice, data.Problem = flash(r, data.Problem)
 	s.render(w, "xml", data)
 }
 
 func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
-	data := s.base("logs", "ログ")
+	data := s.base(r, "logs", "ログ")
 	data.Logs = s.bus.Tail(400)
 	s.render(w, "logs", data)
 }
 
 func (s *Server) handleAboutPage(w http.ResponseWriter, r *http.Request) {
-	data := s.base("about", "このソフトウェアについて")
+	data := s.base(r, "about", "このソフトウェアについて")
 	s.render(w, "about", data)
 }
 
@@ -572,6 +608,9 @@ func (s *Server) handleIcon(w http.ResponseWriter, r *http.Request) {
 
 // ---------------------------------------------------------------- forms
 
+// handleSaveConnection writes one connection of the selected account. The
+// account comes from the hidden field every connection form carries, so editing
+// an account never touches the connections of another one.
 func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -590,9 +629,10 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/connections", err.Error(), true)
 		return
 	}
-	user := m.User(strings.TrimSpace(r.FormValue("account")))
-	if user == nil {
-		user = m.PrimaryUser()
+	user, accErr := resolveAccount(m, r.FormValue("account"))
+	if accErr != nil {
+		redirect(w, r, "/connections", accErr.Error(), true)
+		return
 	}
 
 	idx := -1
@@ -664,7 +704,12 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.Sanitise()
 	if err := conn.Validate(); err != nil {
-		redirect(w, r, "/connections", err.Error(), true)
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
+		return
+	}
+	if user.ConnectionNameTaken(conn.Name, idx) {
+		redirectAccount(w, r, "/connections", user.Username,
+			fmt.Sprintf("接続名 %q はこのアカウントで既に使われています", conn.Name), true)
 		return
 	}
 
@@ -674,11 +719,11 @@ func (s *Server) handleSaveConnection(w http.ResponseWriter, r *http.Request) {
 		user.Connections = append(user.Connections, conn)
 	}
 	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
-		redirect(w, r, "/connections", err.Error(), true)
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
 		return
 	}
-	s.bus.Addf("[guacwin] 接続 %q を保存しました (再読み込みで反映されます)", conn.Name)
-	redirect(w, r, "/connections", "接続を保存しました", false)
+	s.bus.Addf("[guacwin] 接続 %q を保存しました (アカウント %q / 再読み込みで反映されます)", conn.Name, user.Username)
+	redirectAccount(w, r, "/connections", user.Username, "接続を保存しました", false)
 }
 
 // handleSaveProperties writes guacamole.properties while keeping comments and
@@ -814,6 +859,16 @@ func (s *Server) handleUserMappingXML(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		seenNames := map[string]int{}
+		for i := range doc.Users {
+			key := strings.ToLower(strings.TrimSpace(doc.Users[i].Username))
+			if prev, dup := seenNames[key]; dup {
+				writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false,
+					"error": fmt.Sprintf("ユーザー名 %q が %d 番目と %d 番目で重複しています", doc.Users[i].Username, prev, i+1)})
+				return
+			}
+			seenNames[key] = i + 1
+		}
 		// Keep a copy of the previous file rather than replacing it blindly.
 		if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
 			if err := os.WriteFile(path+".bak", old, 0o600); err != nil {
@@ -835,7 +890,18 @@ func (s *Server) handleUserMappingXML(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.bus.Addf("[guacwin] user-mapping.xml を XML エディタから保存しました (以前の内容は .bak に残しています)")
-		writeJSON(w, map[string]any{"ok": true, "path": path})
+		warning := ""
+		if m, loadErr := guacxml.Load(path); loadErr == nil {
+			if issues := m.NameIssues(); len(issues) > 0 {
+				names := make([]string, 0, len(issues))
+				for _, issue := range issues {
+					names = append(names, issue.Name)
+				}
+				warning = fmt.Sprintf("%d 件の接続名に半角英数字以外の文字があります (%s)。「接続」画面で修正してください。このままだと Guacamole のログイン後に画面が止まります",
+					len(issues), strings.Join(names, ", "))
+			}
+		}
+		writeJSON(w, map[string]any{"ok": true, "path": path, "warning": warning})
 	default:
 		http.Error(w, "GET or POST only", http.StatusMethodNotAllowed)
 	}
@@ -855,9 +921,10 @@ func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) 
 		redirect(w, r, "/connections", err.Error(), true)
 		return
 	}
-	user := m.User(strings.TrimSpace(r.FormValue("account")))
-	if user == nil {
-		user = m.PrimaryUser()
+	user, accErr := resolveAccount(m, r.FormValue("account"))
+	if accErr != nil {
+		redirect(w, r, "/connections", accErr.Error(), true)
+		return
 	}
 	idx, err := strconv.Atoi(r.FormValue("index"))
 	if err != nil || idx < 0 || idx >= len(user.Connections) {
@@ -867,13 +934,60 @@ func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) 
 	name := user.Connections[idx].Name
 	user.Connections = append(user.Connections[:idx], user.Connections[idx+1:]...)
 	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] 接続 %q を削除しました (アカウント %q)", name, user.Username)
+	redirectAccount(w, r, "/connections", user.Username, "接続を削除しました", false)
+}
+
+// handleRenameConnection changes only the name of one connection. It is used by
+// the warning card that lists names the Guacamole client cannot encode, so a
+// rename never rewrites parameters the user did not touch.
+func (s *Server) handleRenameConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/connections", "フォームを読み取れませんでした", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
 		redirect(w, r, "/connections", err.Error(), true)
 		return
 	}
-	s.bus.Addf("[guacwin] 接続 %q を削除しました", name)
-	redirect(w, r, "/connections", "接続を削除しました", false)
+	account := strings.TrimSpace(r.FormValue("account"))
+	user, accErr := resolveAccount(m, account)
+	if accErr != nil {
+		redirect(w, r, "/connections", accErr.Error(), true)
+		return
+	}
+	idx, err := strconv.Atoi(r.FormValue("index"))
+	if err != nil {
+		redirectAccount(w, r, "/connections", user.Username, "接続名を変更する接続が見つかりません", true)
+		return
+	}
+	old := ""
+	if c := user.Connection(idx); c != nil {
+		old = c.Name
+	}
+	if err := user.RenameConnection(idx, r.FormValue("name")); err != nil {
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
+		return
+	}
+	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] 接続名 %q を %q に変更しました (アカウント %q)", old, user.Connections[idx].Name, user.Username)
+	redirectAccount(w, r, "/connections", user.Username, "接続名を変更しました", false)
 }
 
+// handleSaveAccount updates the username, password or password encoding of the
+// selected account. An empty password keeps the stored one, because the console
+// cannot show it again.
 func (s *Server) handleSaveAccount(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || !s.checkToken(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -888,24 +1002,109 @@ func (s *Server) handleSaveAccount(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/connections", err.Error(), true)
 		return
 	}
-	user := m.PrimaryUser()
-	newName := strings.TrimSpace(r.FormValue("username"))
-	if newName != "" {
-		user.Username = newName
+	account := strings.TrimSpace(r.FormValue("account"))
+	user, accErr := resolveAccount(m, account)
+	if accErr != nil {
+		redirect(w, r, "/connections", accErr.Error(), true)
+		return
+	}
+	if err := m.RenameUser(user, r.FormValue("username")); err != nil {
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
+		return
 	}
 	pw := r.FormValue("password")
+	encoding := strings.ToLower(strings.TrimSpace(r.FormValue("encoding")))
+	if encoding == "" {
+		encoding = "plain"
+	}
 	if pw != "" {
-		if len(pw) < 8 {
-			redirect(w, r, "/connections", "パスワードは 8 文字以上にしてください", true)
+		if len([]rune(pw)) < 8 {
+			redirectAccount(w, r, "/connections", user.Username, "パスワードは 8 文字以上にしてください", true)
 			return
 		}
-		user.SetPassword(pw, r.FormValue("encoding"))
+		user.SetPassword(pw, encoding)
+	} else if encoding != strings.ToLower(user.Encoding) {
+		// The password field is empty but the storage format changed. A plain
+		// password can be hashed without asking for it again; a hash cannot be
+		// turned back into plaintext.
+		switch {
+		case encoding == "sha256":
+			user.SetPassword(user.Password, "sha256")
+		case strings.EqualFold(user.Encoding, "sha256"):
+			redirectAccount(w, r, "/connections", user.Username,
+				"SHA-256 から平文には戻せません。新しいパスワードを入力してください", true)
+			return
+		default:
+			user.Encoding = "plain"
+		}
+	}
+	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirectAccount(w, r, "/connections", user.Username, err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] アカウント %q のログイン情報を保存しました", user.Username)
+	redirectAccount(w, r, "/connections", user.Username, "ログイン情報を保存しました", false)
+}
+
+// handleAddAccount appends a new <authorize> block with no connections.
+func (s *Server) handleAddAccount(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/connections", "フォームを読み取れませんでした", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	pw := r.FormValue("password")
+	if len([]rune(pw)) < 8 {
+		redirect(w, r, "/connections", "パスワードは 8 文字以上にしてください", true)
+		return
+	}
+	user, err := m.AddUser(r.FormValue("username"), pw, r.FormValue("encoding"))
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
 	}
 	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
 		redirect(w, r, "/connections", err.Error(), true)
 		return
 	}
-	redirect(w, r, "/connections", "ログイン情報を保存しました", false)
+	s.bus.Addf("[guacwin] アカウント %q を追加しました", user.Username)
+	redirectAccount(w, r, "/connections", user.Username, "アカウントを追加しました。このアカウントの接続を追加できます", false)
+}
+
+// handleDeleteAccount removes one account, never the last one.
+func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/connections", "フォームを読み取れませんでした", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	account := strings.TrimSpace(r.FormValue("account"))
+	if err := m.DeleteUser(account); err != nil {
+		redirectAccount(w, r, "/connections", account, err.Error(), true)
+		return
+	}
+	if err := m.Save(s.cfg.UserMappingPath()); err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	s.bus.Addf("[guacwin] アカウント %q を削除しました", account)
+	redirect(w, r, "/connections", "アカウントを削除しました", false)
 }
 
 func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
@@ -918,6 +1117,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := *s.cfg // copy so a validation error leaves the live config untouched
+	prevAutoMode, prevAutoDelay := s.cfg.AutoStartMode, s.cfg.AutoStartDelaySeconds
 	atoi := func(key string, dst *int) {
 		if v := strings.TrimSpace(r.FormValue(key)); v != "" {
 			if n, err := strconv.Atoi(v); err == nil {
@@ -937,6 +1137,29 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if v := r.FormValue("accel"); v != "" {
 		c.VM.Accel = v
 	}
+	// 自動起動: the select is always present in the settings form. An empty
+	// value (an older client posting only ports) leaves the saved mode alone.
+	autoMode := strings.TrimSpace(r.FormValue("autoStartMode"))
+	autoDelay := c.AutoStartDelaySeconds
+	if v := strings.TrimSpace(r.FormValue("autoStartDelaySeconds")); v != "" {
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil || n < 0 || n > 86400 {
+			redirect(w, r, "/settings", "自動起動の遅延時間は 0〜86400 秒で入力してください", true)
+			return
+		}
+		autoDelay = n
+	}
+	if autoMode != "" {
+		switch autoMode {
+		case config.AutoStartNone, config.AutoStartBeforeLogon, config.AutoStartBeforeLogonDelayed, config.AutoStartAfterLogon:
+		default:
+			redirect(w, r, "/settings", "自動起動の種類が不正です", true)
+			return
+		}
+		c.AutoStartMode = autoMode
+		c.AutoStartDelaySeconds = autoDelay
+		c.AutoStart = autoMode != config.AutoStartNone
+	}
 	c.Guac.Port = c.Tomcat.Port
 	c.VM.OfflineGuacd = r.FormValue("offlineGuacd") == "on"
 	if err := c.Validate(); err != nil {
@@ -954,6 +1177,37 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		_ = props.Save()
 	}
 	s.bus.Addf("[guacwin] 設定を保存しました (ポート変更は再起動後に反映されます)")
+	// Re-register the OS side only when the choice actually changed. Saving an
+	// unrelated setting must not stop the service and kill a running stack.
+	// An empty saved mode means an upgraded configuration: compare against the
+	// mode the service or startup entries currently imply.
+	if prevAutoMode == "" {
+		prevAutoMode = detectAutoStartMode(platform.InspectAutoStart())
+	}
+	autoChanged := autoMode != "" && (autoMode != prevAutoMode ||
+		(autoMode == config.AutoStartAfterLogon && autoDelay != prevAutoDelay))
+	if autoChanged {
+		exe, exeErr := os.Executable()
+		if exeErr != nil {
+			exe = ""
+		}
+		out, applyErr := platform.ApplyAutoStart(autoMode, autoDelay, exe, s.cfg.Root)
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			if strings.TrimSpace(line) != "" {
+				s.bus.Addf("[guacwin] 自動起動: %s", strings.TrimSpace(line))
+			}
+		}
+		if applyErr != nil {
+			s.bus.Addf("[guacwin] 自動起動を OS に反映できませんでした: %v", applyErr)
+			if errors.Is(applyErr, platform.ErrServicesUnsupported) {
+				redirect(w, r, "/settings", "設定を保存しました (この環境では Windows の自動起動は変更しません)", false)
+				return
+			}
+			redirect(w, r, "/settings", "設定は保存しましたが、自動起動を OS に反映できませんでした: "+applyErr.Error(), true)
+			return
+		}
+		s.bus.Addf("[guacwin] 自動起動の設定を OS に反映しました")
+	}
 	redirect(w, r, "/settings", "設定を保存しました。ポートを変更した場合は再起動してください", false)
 }
 
@@ -973,7 +1227,28 @@ func (s *Server) checkToken(r *http.Request) bool {
 
 func flash(r *http.Request, problem string) (notice, issue string) {
 	q := r.URL.Query()
-	return q.Get("notice"), problem
+	issue = q.Get("problem")
+	if issue == "" {
+		// Keep a problem found while loading the page (broken user-mapping.xml,
+		// unknown account) instead of silently dropping it.
+		issue = problem
+	}
+	return q.Get("notice"), issue
+}
+
+// redirectAccount returns to /connections with the account selection intact, so
+// saving a connection of the second account does not jump back to the first.
+func redirectAccount(w http.ResponseWriter, r *http.Request, path, account, message string, isError bool) {
+	key := "notice"
+	if isError {
+		key = "problem"
+	}
+	q := make([]string, 0, 3)
+	if account != "" {
+		q = append(q, "account="+urlEncode(account))
+	}
+	q = append(q, key+"="+urlEncode(message))
+	http.Redirect(w, r, path+"?"+strings.Join(q, "&"), http.StatusSeeOther)
 }
 
 func redirect(w http.ResponseWriter, r *http.Request, path, message string, isError bool) {
@@ -982,6 +1257,20 @@ func redirect(w http.ResponseWriter, r *http.Request, path, message string, isEr
 		key = "problem"
 	}
 	http.Redirect(w, r, path+"?"+key+"="+urlEncode(message), http.StatusSeeOther)
+}
+
+// resolveAccount returns the account named in a form. An empty name means the
+// first account (older forms and URLs without ?account= keep working); a name
+// that no longer exists is an error instead of silently editing another account.
+func resolveAccount(m *guacxml.Mapping, name string) (*guacxml.User, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return m.PrimaryUser(), nil
+	}
+	if u := m.User(name); u != nil {
+		return u, nil
+	}
+	return nil, fmt.Errorf("アカウント %q が見つかりません。画面を再読み込みしてください", name)
 }
 
 func urlEncode(s string) string {
@@ -1011,12 +1300,29 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// detectAutoStartMode reports the mode that matches the operating system when
+// guacwin.json has not recorded one (upgraded installations).
+func detectAutoStartMode(st platform.AutoStartState) string {
+	if st.ServiceRegistered {
+		if st.ServiceStartMode == "delayed-auto" {
+			return config.AutoStartBeforeLogonDelayed
+		}
+		return config.AutoStartBeforeLogon
+	}
+	if st.StartupShortcutExists || st.AllUsersShortcutExists {
+		return config.AutoStartAfterLogon
+	}
+	return config.AutoStartNone
+}
+
 func stateLabel(s supervisor.State) string {
 	switch s {
 	case supervisor.Running:
 		return "稼働中"
 	case supervisor.Starting:
 		return "起動中"
+	case supervisor.Restarting:
+		return "再起動中"
 	case supervisor.Stopping:
 		return "停止中"
 	case supervisor.Failed:
@@ -1030,7 +1336,7 @@ func stateClass(s supervisor.State) string {
 	switch s {
 	case supervisor.Running:
 		return "ok"
-	case supervisor.Starting, supervisor.Stopping:
+	case supervisor.Starting, supervisor.Restarting, supervisor.Stopping:
 		return "busy"
 	case supervisor.Failed:
 		return "bad"

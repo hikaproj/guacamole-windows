@@ -4,7 +4,7 @@
 QEMU、カーネル、initramfs、user-mapping.xml の有無を一覧します。
 
 ```
-GuacWin 1.0.5 環境チェック
+GuacWin 1.0.6 環境チェック
 ----------------------------------------------------------------
   [OK] 設定ファイル        C:\ProgramData\GuacWin\config\guacwin.json
   [OK] Java (JRE)          C:\ProgramData\GuacWin\runtime\jre\bin\java.exe
@@ -83,6 +83,54 @@ Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
 - WebSocket (`ws://127.0.0.1:38080/guacamole/websocket-tunnel`) が失敗している場合、
   プロキシやセキュリティソフトが WebSocket を遮断しています。`127.0.0.1` を除外してください。
 - リバースプロキシ経由の場合は `Upgrade` と `Connection` ヘッダーの転送が必要です。
+
+### CSS が読み込まれない (MIME タイプが application/octet-stream)
+
+ブラウザのコンソールに次のように出る場合、Tomcat が `app.css` を CSS として
+返していません。
+
+```
+MIME タイプが "text/css" ではなく "application/octet-stream" となっているため、
+スタイルシート http://127.0.0.1:38080/guacamole/app.css は読み込まれていません。
+```
+
+v1.0.6 は起動時に `data\tomcat\conf\web.xml` へ `text/css`、
+`application/javascript`、`image/svg+xml`、`font/woff2` などの MIME マッピングを
+自動で追加します。管理コンソールで一度停止して起動し直すか、`guacwin setup` を
+実行すると反映されます。
+
+確認方法:
+
+```powershell
+guacwin doctor
+```
+
+「Tomcat の MIME 設定」が `[OK]` になっていることを確認してください。手で
+`web.xml` を編集した場合は、`<!-- GuacWin: MIME mappings -->` のブロックを
+消さないでください (次の起動時に作り直されます)。
+
+### ログイン後に画面が止まる (DOMException: String contains an invalid character)
+
+Guacamole 1.6.0 の XML 認証は `<connection name="...">` の値をそのまま接続の
+識別子にします。クライアントはこれを `window.btoa()` で Base64 にしますが、
+`btoa()` は U+00FF を超える文字 (日本語など) で
+`DOMException: String contains an invalid character` を投げます。そのため
+ログインは成功しても、接続の一覧を読み込むところで画面が止まります。
+
+v1.0.6 は初期接続名を `Sample Windows Desktop` (半角) にし、接続の追加・編集で
+日本語の接続名を拒否します。既存の `user-mapping.xml` に日本語の接続名がある
+場合は、起動時のログ、`guacwin doctor`、管理コンソールの「接続」画面で
+アカウントごとに警告します。
+
+直し方:
+
+1. 管理コンソールの「接続」を開きます。
+2. 「接続名を半角にしてください」の一覧で、候補 (かなをローマ字にしたもの) を
+   確認します。必要なら書き換えます。
+3. 「修正」を押します。名前だけが変わり、接続先やパラメータは変わりません。
+
+すべてのアカウントの接続名が半角になると警告は消えます。接続名に使えるのは
+半角英数字と記号 (スペースを含む、U+0020〜U+007E) です。
 
 ### 「Guacamole の応答がありません」で止まる
 
@@ -190,7 +238,7 @@ v1.0.3 で修正済みです。古いバージョンで「アプリと機能」�
 
 ```powershell
 # 1. 新しいインストーラを一度実行してから、アプリと機能から削除する
-GuacWin-Setup-1.0.5.exe
+GuacWin-Setup-1.0.6.exe
 
 # 2. 同梱の PowerShell 版アンインストーラ (v1.0.0 以降のすべてに対応)
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\GuacWin\installer\Uninstall-GuacWin.ps1" -Force

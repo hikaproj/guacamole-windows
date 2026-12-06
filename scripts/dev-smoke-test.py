@@ -26,6 +26,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 FAILS: list[str] = []
 PASSES: list[str] = []
@@ -134,7 +135,7 @@ def main() -> int:
 
         pages = {
             "/": ["ダッシュボード", "guacd (QEMU アプライアンス)", "実行環境の準備"],
-            "/connections": ["接続を追加", "ログイン情報", "kubernetes"],
+            "/connections": ["接続を追加", "アカウント", "kubernetes"],
             "/properties": ["guacamole.properties", "guacd-hostname", "api-session-timeout"],
             "/xml": ["xml-editor", "user-mapping.xml", "XML の書き方"],
             "/settings": ["ネットワーク", "guacd アプライアンス", "アクセラレータ"],
@@ -201,10 +202,50 @@ def main() -> int:
         after = open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8").read()
         check("重複ポートは保存されない", status == 303 and before == after, "status %d" % status)
 
+        # Autostart settings: the mode and the after-logon delay are persisted,
+        # and the settings page shows the saved choice. Outside Windows the OS
+        # registration is skipped with a notice instead of failing the save.
+        status, _, headers = post(
+            base + "/settings/save",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
+             "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
+             "bindAddr": "127.0.0.1", "offlineGuacd": "on",
+             "autoStartMode": "after_logon", "autoStartDelaySeconds": "15"},
+        )
+        autostart_cfg = json.load(open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8"))
+        check("自動起動の設定が保存される",
+              status == 303 and autostart_cfg.get("autoStartMode") == "after_logon"
+              and autostart_cfg.get("autoStartDelaySeconds") == 15 and autostart_cfg.get("autoStart") is True,
+              str({k: autostart_cfg.get(k) for k in ("autoStart", "autoStartMode", "autoStartDelaySeconds")}))
+        check("自動起動の案内が表示される", "notice=" in headers.get("Location", ""), headers.get("Location", ""))
+        status, body = get(base + "/settings")
+        html = body.decode("utf-8")
+        check("設定画面に自動起動の選択が反映される",
+              'name="autoStartMode"' in html and 'value="after_logon" selected' in html
+              and 'name="autoStartDelaySeconds"' in html and 'value="15"' in html)
+        status, _, _ = post(
+            base + "/settings/save",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
+             "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
+             "bindAddr": "127.0.0.1", "offlineGuacd": "on",
+             "autoStartMode": "before_logon_delayed", "autoStartDelaySeconds": "30"},
+        )
+        autostart_cfg = json.load(open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8"))
+        check("自動起動の種類を切り替えられる",
+              autostart_cfg.get("autoStartMode") == "before_logon_delayed"
+              and autostart_cfg.get("autoStartDelaySeconds") == 30)
+        status, _, _ = post(
+            base + "/settings/save",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
+             "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
+             "bindAddr": "127.0.0.1", "offlineGuacd": "on",
+             "autoStartMode": "after_logon", "autoStartDelaySeconds": "15"},
+        )
+
         # Connection round trip
         status, _, _ = post(
             base + "/connections/save",
-            {"token": token, "index": "-1", "account": "guacadmin", "name": "テスト RDP",
+            {"token": token, "index": "-1", "account": "guacadmin", "name": "Test RDP",
              "protocol": "rdp", "param.hostname": "10.0.0.5", "param.port": "3389",
              "param.username": "alice", "param.password": "s3cret",
              "param.security": "nla", "param.ignore-cert": "true",
@@ -212,7 +253,7 @@ def main() -> int:
         )
         check("接続の追加で 303", status == 303, str(status))
         mapping = open(os.path.join(workdir, "data", "guacamole", "user-mapping.xml"), encoding="utf-8").read()
-        check("user-mapping.xml に接続が入る", "テスト RDP" in mapping and "10.0.0.5" in mapping)
+        check("user-mapping.xml に接続が入る", "Test RDP" in mapping and "10.0.0.5" in mapping)
         check("user-mapping.xml は XML 宣言付き", mapping.startswith("<?xml"))
         check("チェックボックスが true で保存される", '<param name="disable-copy">true</param>' in mapping)
         check("独自パラメータが保持される", '<param name="custom-param">hello</param>' in mapping)
@@ -220,12 +261,137 @@ def main() -> int:
         # A parameter of another protocol must not leak into the connection.
         status, _, _ = post(
             base + "/connections/save",
-            {"token": token, "index": "-1", "account": "guacadmin", "name": "SSH テスト",
+            {"token": token, "index": "-1", "account": "guacadmin", "name": "SSH Test",
              "protocol": "ssh", "param.hostname": "10.0.0.6", "param.port": "2222",
              "param.username": "bob", "param.rdp-unknown": "leak"},
         )
         mapping = open(os.path.join(workdir, "data", "guacamole", "user-mapping.xml"), encoding="utf-8").read()
         check("別プロトコルの項目は保存しない", status == 303 and "rdp-unknown" not in mapping)
+
+        # ---- multiple accounts -------------------------------------------
+        def read_accounts():
+            tree = ET.parse(os.path.join(workdir, "data", "guacamole", "user-mapping.xml"))
+            out = {}
+            for auth in tree.getroot().findall("authorize"):
+                out[auth.get("username")] = [c.get("name") for c in auth.findall("connection")]
+            return out
+
+        mapping_path = os.path.join(workdir, "data", "guacamole", "user-mapping.xml")
+
+        status, body = get(base + "/connections")
+        html = body.decode("utf-8")
+        check("アカウント一覧が表示される", "guacadmin" in html and "アカウントを追加" in html)
+
+        status, _, headers = post(base + "/accounts/add",
+                                  {"token": token, "username": "viewer", "password": "viewer-pass-123", "encoding": "sha256"})
+        loc = headers.get("Location", "")
+        check("2 つ目のアカウントを追加できる", status == 303 and "account=viewer" in loc, "%d %s" % (status, loc))
+
+        status, body = get(base + "/connections?account=viewer")
+        html = body.decode("utf-8")
+        check("アカウントを切り替えると接続が空になる", "アカウント <strong>viewer</strong> の接続 (0 件)" in html)
+
+        status, _, headers = post(base + "/connections/save",
+                                  {"token": token, "index": "-1", "account": "viewer", "name": "Viewer-Desktop",
+                                   "protocol": "rdp", "param.hostname": "10.0.0.7", "param.port": "3389",
+                                   "param.username": "carol", "param.security": "nla"})
+        check("アカウントごとに接続を追加できる",
+              status == 303 and "account=viewer" in headers.get("Location", ""), str(status))
+        accounts = read_accounts()
+        check("追加先アカウントにだけ接続が入る",
+              accounts.get("viewer") == ["Viewer-Desktop"] and len(accounts.get("guacadmin", [])) == 3,
+              str(accounts))
+
+        status, _, headers = post(base + "/connections/rename",
+                                  {"token": token, "account": "viewer", "index": "0", "name": "Viewer-Desktop-2"})
+        accounts = read_accounts()
+        check("接続名だけを変更できる",
+              status == 303 and accounts.get("viewer") == ["Viewer-Desktop-2"], str(accounts))
+
+        status, _, headers = post(base + "/account/save",
+                                  {"token": token, "account": "viewer", "username": "viewer",
+                                   "password": "Viewer-Pass-456", "encoding": "sha256"})
+        tree = ET.parse(mapping_path)
+        viewer = [a for a in tree.getroot().findall("authorize") if a.get("username") == "viewer"][0]
+        admin = [a for a in tree.getroot().findall("authorize") if a.get("username") == "guacadmin"][0]
+        raw = open(mapping_path, encoding="utf-8").read()
+        check("アカウントごとにパスワードを変えられる",
+              status == 303 and viewer.get("encoding") == "sha256" and "Viewer-Pass-456" not in raw
+              and admin.get("encoding") != "sha256")
+
+        status, _, headers = post(base + "/account/save",
+                                  {"token": token, "account": "viewer", "username": "viewer",
+                                   "password": "", "encoding": "plain"})
+        check("ハッシュから平文へは戻せない",
+              status == 303 and "problem=" in headers.get("Location", "")
+              and 'encoding="sha256"' in open(mapping_path, encoding="utf-8").read())
+
+        status, _, headers = post(base + "/accounts/add",
+                                  {"token": token, "username": "GUACADMIN",
+                                   "password": "another-pass", "encoding": "plain"})
+        check("重複したユーザー名は追加できない",
+              status == 303 and "problem=" in headers.get("Location", "") and len(read_accounts()) == 2,
+              headers.get("Location", ""))
+
+        status, _, headers = post(base + "/account/save",
+                                  {"token": token, "account": "viewer", "username": "viewer2",
+                                   "password": "", "encoding": "sha256"})
+        accounts = read_accounts()
+        check("アカウント名を変更しても接続が残る",
+              status == 303 and accounts.get("viewer2") == ["Viewer-Desktop-2"] and "viewer" not in accounts,
+              str(accounts))
+
+        status, _, headers = post(base + "/connections/delete",
+                                  {"token": token, "account": "viewer2", "index": "0"})
+        accounts = read_accounts()
+        check("他アカウントの接続は消えない",
+              status == 303 and accounts.get("viewer2") == [] and len(accounts.get("guacadmin", [])) == 3,
+              str(accounts))
+
+        status, _, headers = post(base + "/accounts/delete", {"token": token, "account": "viewer2"})
+        accounts = read_accounts()
+        check("アカウントを削除できる",
+              status == 303 and "viewer2" not in accounts and len(accounts.get("guacadmin", [])) == 3,
+              str(accounts))
+
+        # A Japanese connection name is refused by the form ...
+        status, _, headers = post(base + "/connections/save",
+                                  {"token": token, "index": "-1", "account": "guacadmin",
+                                   "name": "日本語の接続", "protocol": "rdp", "param.hostname": "10.0.0.8"})
+        check("日本語の接続名はフォームで拒否される",
+              status == 303 and "problem=" in headers.get("Location", "")
+              and "日本語の接続" not in open(mapping_path, encoding="utf-8").read())
+
+        # ... and one written through the XML editor is reported for the
+        # account that owns it, then repaired by the one-click rename.
+        tree = ET.parse(mapping_path)
+        root = tree.getroot()
+        auth = [a for a in root.findall("authorize") if a.get("username") == "guacadmin"][0]
+        conn = ET.SubElement(auth, "connection")
+        conn.set("name", "日本語の接続")
+        ET.SubElement(conn, "protocol").text = "rdp"
+        param = ET.SubElement(conn, "param")
+        param.set("name", "hostname")
+        param.text = "10.0.0.9"
+        status, _, _ = post(base + "/api/user-mapping-xml",
+                            {"xml": ET.tostring(root, encoding="unicode")},
+                            token=token, content_type="application/json")
+        status, body = get(base + "/connections")
+        html = body.decode("utf-8")
+        check("全アカウントの接続名が警告される",
+              "接続名を半角にしてください" in html and "日本語の接続" in html)
+
+        bad_index = read_accounts()["guacadmin"].index("日本語の接続")
+        status, _, headers = post(base + "/connections/rename",
+                                  {"token": token, "account": "guacadmin",
+                                   "index": str(bad_index), "name": "Japanese-Connection"})
+        tree = ET.parse(mapping_path)
+        auth = [a for a in tree.getroot().findall("authorize") if a.get("username") == "guacadmin"][0]
+        renamed = [c for c in auth.findall("connection") if c.get("name") == "Japanese-Connection"]
+        check("警告から接続名を修正できる",
+              status == 303 and len(renamed) == 1 and renamed[0].find("param").text == "10.0.0.9")
+        status, body = get(base + "/connections")
+        check("修正後は警告が消える", "接続名を半角にしてください" not in body.decode("utf-8"))
 
         # guacamole.properties round trip
         status, _, _ = post(
@@ -272,7 +438,7 @@ def main() -> int:
         # Delete
         status, _, _ = post(base + "/connections/delete", {"token": token, "account": "guacadmin", "index": "0"})
         mapping = open(os.path.join(workdir, "data", "guacamole", "user-mapping.xml"), encoding="utf-8").read()
-        check("接続を削除できる", status == 303 and "サンプル Windows" not in mapping)
+        check("接続を削除できる", status == 303 and "Sample Windows Desktop" not in mapping)
 
         # SSE
         try:
@@ -317,6 +483,77 @@ def main() -> int:
             check("外部 Host ヘッダーは 403", res.status == 403, str(res.status))
         except Exception as err:
             check("外部 Host ヘッダーは 403", False, str(err))
+
+        # ---- dashboard state and Tomcat MIME -----------------------------
+        def button(html_text, action):
+            m = re.search(r'<button[^>]*data-action-btn="%s"[^>]*>' % action, html_text)
+            return m.group(0) if m else ""
+
+        status, body = get(base + "/")
+        html = body.decode("utf-8")
+        check("停止時の起動ボタンは有効", "disabled" not in button(html, "start"), button(html, "start"))
+        check("停止時の停止ボタンは無効", "disabled" in button(html, "stop"))
+        check("停止時のブラウザボタンは無効", "disabled" in button(html, "open"), button(html, "open"))
+        status, js = get(base + "/static/app.js")
+        js_text = js.decode("utf-8")
+        check("状態に応じてボタンを切り替える JS がある",
+              "syncActions" in js_text and "data-action-btn" in js_text and "restarting" in js_text)
+
+        # A fake runtime is enough to reach the failure path: the qemu stub
+        # exits immediately, so the supervisor reports error instead of
+        # staying in "starting" forever.
+        runtime = os.path.join(workdir, "runtime")
+        for sub in ("tomcat/bin", "tomcat/conf", "tomcat/webapps", "jre/bin", "jre/lib", "vm", "qemu"):
+            os.makedirs(os.path.join(runtime, *sub.split("/")), exist_ok=True)
+        open(os.path.join(runtime, "tomcat", "bin", "bootstrap.jar"), "wb").write(b"x")
+        open(os.path.join(runtime, "tomcat", "webapps", "guacamole.war"), "wb").write(b"war")
+        open(os.path.join(runtime, "jre", "lib", "jvm.cfg"), "wb").write(b"-client KNOWN\n")
+        java = os.path.join(runtime, "jre", "bin", "java.exe")
+        open(java, "w", encoding="utf-8").write("#!/bin/sh\nexit 0\n")
+        os.chmod(java, 0o755)
+        qemu = os.path.join(runtime, "qemu", "qemu-system-x86_64.exe")
+        open(qemu, "w", encoding="utf-8").write("#!/bin/sh\necho broken qemu\nexit 1\n")
+        os.chmod(qemu, 0o755)
+        for name in ("vmlinuz-virt", "guacd-initramfs.cpio.gz"):
+            open(os.path.join(runtime, "vm", name), "wb").write(b"x" * (1024 * 1024 + 1))
+        open(os.path.join(runtime, "tomcat", "conf", "web.xml"), "w", encoding="utf-8").write(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee" version="4.0">\n'
+            '  <servlet><servlet-name>default</servlet-name>'
+            '<servlet-class>org.apache.catalina.servlets.DefaultServlet</servlet-class></servlet>\n'
+            '  <servlet-mapping><servlet-name>default</servlet-name><url-pattern>/</url-pattern></servlet-mapping>\n'
+            '</web-app>\n')
+
+        setup = subprocess.run([args.binary, "setup", "--root", workdir],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        check("guacwin setup が成功する", setup.returncode == 0,
+              setup.stdout.decode("utf-8", "replace")[-160:])
+        webxml = open(os.path.join(workdir, "data", "tomcat", "conf", "web.xml"), encoding="utf-8").read()
+        check("Tomcat の web.xml に text/css が入る",
+              "<extension>css</extension>" in webxml and "text/css" in webxml)
+        check("Tomcat の web.xml に application/javascript が入る",
+              "<extension>js</extension>" in webxml and "application/javascript" in webxml)
+
+        status, body, _ = post(base + "/api/action", {"action": "start"}, token=token,
+                               content_type="application/json")
+        check("起動要求を受け付ける", status == 200, "%d %s" % (status, body[:80]))
+        state = ""
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            st = json.loads(get(base + "/api/status")[1])
+            state = st["state"]
+            if state == "error":
+                break
+            time.sleep(0.2)
+        check("起動失敗が状態に反映される", state == "error", state)
+        status, body = get(base + "/")
+        html = body.decode("utf-8")
+        check("失敗時は起動ボタンが有効", "disabled" not in button(html, "start"), button(html, "start"))
+        check("失敗時は停止ボタンが無効", "disabled" in button(html, "stop"))
+        check("失敗時は開くボタンが無効", "disabled" in button(html, "open"))
+        st = json.loads(get(base + "/api/status")[1])
+        check("status に全体の状態と操作中フラグがある",
+              st.get("state") == "error" and st.get("busy") == "")
 
     finally:
         proc.send_signal(signal.SIGINT)

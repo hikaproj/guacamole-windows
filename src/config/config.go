@@ -33,6 +33,19 @@ const (
 	GuacdGuestPort = 4822
 )
 
+// AutoStart modes chosen in the settings page.
+//
+//	AutoStartNone               nothing starts the stack automatically
+//	AutoStartBeforeLogon        Windows service, start=auto
+//	AutoStartBeforeLogonDelayed Windows service, start=delayed-auto
+//	AutoStartAfterLogon         per-user startup shortcut with a delay
+const (
+	AutoStartNone               = "none"
+	AutoStartBeforeLogon        = "before_logon"
+	AutoStartBeforeLogonDelayed = "before_logon_delayed"
+	AutoStartAfterLogon         = "after_logon"
+)
+
 // VMConfig describes the portable QEMU appliance that runs guacd.
 type VMConfig struct {
 	// Enabled turns the appliance on. When false GuacWin expects an already
@@ -98,6 +111,13 @@ type Config struct {
 	ConsolePort int    `json:"consolePort"`
 	OpenBrowser bool   `json:"openBrowser"`
 	AutoStart   bool   `json:"autoStart"`
+	// AutoStartMode is the OS-side registration chosen in the settings page.
+	// Empty means "not chosen yet": the console then reports the mode it
+	// detects from the service or the startup shortcut.
+	AutoStartMode string `json:"autoStartMode,omitempty"`
+	// AutoStartDelaySeconds delays the stack start after logon. It is used by
+	// AutoStartAfterLogon only (the service has its own delayed-auto start).
+	AutoStartDelaySeconds int `json:"autoStartDelaySeconds,omitempty"`
 
 	VM     VMConfig     `json:"vm"`
 	Tomcat TomcatConfig `json:"tomcat"`
@@ -108,14 +128,16 @@ type Config struct {
 // ports are the project defaults.
 func Default(root string) *Config {
 	c := &Config{
-		Root:        root,
-		DataDir:     "data",
-		RuntimeDir:  "runtime",
-		LogDir:      filepath.Join("data", "logs"),
-		ConsoleAddr: "127.0.0.1",
-		ConsolePort: DefaultConsolePort,
-		OpenBrowser: true,
-		AutoStart:   true,
+		Root:                  root,
+		DataDir:               "data",
+		RuntimeDir:            "runtime",
+		LogDir:                filepath.Join("data", "logs"),
+		ConsoleAddr:           "127.0.0.1",
+		ConsolePort:           DefaultConsolePort,
+		OpenBrowser:           true,
+		AutoStart:             true,
+		AutoStartMode:         "",
+		AutoStartDelaySeconds: 30,
 		VM: VMConfig{
 			Enabled:    true,
 			QemuExe:    filepath.Join("runtime", "qemu", "qemu-system-x86_64.exe"),
@@ -415,6 +437,14 @@ func (c *Config) Validate() error {
 	}
 	if c.VM.MemoryMB < 256 {
 		return fmt.Errorf("guacd VM のメモリが小さすぎます: %d MB", c.VM.MemoryMB)
+	}
+	switch c.AutoStartMode {
+	case "", AutoStartNone, AutoStartBeforeLogon, AutoStartBeforeLogonDelayed, AutoStartAfterLogon:
+	default:
+		return fmt.Errorf("自動起動の種類が不正です: %q", c.AutoStartMode)
+	}
+	if c.AutoStartDelaySeconds < 0 || c.AutoStartDelaySeconds > 86400 {
+		return fmt.Errorf("自動起動の遅延時間は 0〜86400 秒の範囲で指定してください: %d", c.AutoStartDelaySeconds)
 	}
 	return nil
 }

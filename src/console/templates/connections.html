@@ -3,12 +3,21 @@
   <header class="card-head">
     <span class="icon-box">{{icon "key"}}</span>
     <div>
-      <h2>ログイン情報</h2>
-      <p class="muted small">Guacamole クライアントにサインインするアカウントです</p>
+      <h2>アカウント</h2>
+      <p class="muted small">Guacamole クライアントにサインインするアカウントです。アカウントごとに接続先を分けられます</p>
     </div>
+    <span class="pill idle">{{len .Accounts}} 件</span>
   </header>
-  <form class="form" method="post" action="/account/save">
+  <nav class="account-tabs">
+    {{range .Accounts}}
+    <a class="account-tab {{if same .Username $.Account.Username}}active{{end}}" href="/connections?account={{urlquery .Username}}">
+      {{icon "key"}}<span>{{.Username}}</span><small>{{len .Connections}}</small>
+    </a>
+    {{end}}
+  </nav>
+  <form class="form account-form" method="post" action="/account/save">
     <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="account" value="{{.Account.Username}}">
     <div class="row">
       <label>
         <span>ユーザー名</span>
@@ -16,7 +25,7 @@
       </label>
       <label>
         <span>新しいパスワード <small class="muted">(空欄なら変更しません)</small></span>
-        <input type="password" name="password" autocomplete="new-password" minlength="8" placeholder="8 文字以上">
+        <input type="password" name="password" autocomplete="new-password" placeholder="8 文字以上">
       </label>
       <label>
         <span>保存形式</span>
@@ -28,12 +37,55 @@
     </div>
     <div class="form-foot">
       <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
-      <span class="muted small">現在のパスワードは表示できません (必要なら再設定してください)。</span>
+      <span class="muted small">現在のパスワードは表示できません。平文から SHA-256 へはこのまま変更できます。SHA-256 から平文へ戻すときは新しいパスワードを入力してください。</span>
     </div>
   </form>
+  {{if gt (len .Accounts) 1}}
+  <form class="form account-delete" method="post" action="/accounts/delete"
+        onsubmit="return confirm('アカウント {{.Account.Username}} と、そのアカウントの接続をすべて削除します。よろしいですか？')">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="account" value="{{.Account.Username}}">
+    <button class="btn danger small" type="submit">{{icon "trash"}}<span>このアカウントを削除</span></button>
+    <span class="muted small">最後の 1 アカウントは削除できません。</span>
+  </form>
+  {{else}}
+  <p class="muted small account-delete">アカウントは 1 つしかないため削除できません。追加すると、このアカウントを削除できるようになります。</p>
+  {{end}}
 </section>
 
+{{if .NameIssues}}
+<section class="card warn-card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>接続名を半角にしてください</h2>
+      <p class="muted small">次の接続名に、Guacamole が扱えない文字 (日本語など) が含まれています。このままだとログイン後に画面が止まります</p>
+    </div>
+    <span class="pill bad">{{len .NameIssues}} 件</span>
+  </header>
+  <p class="muted small">
+    Guacamole 1.6.0 の XML 認証は接続名をそのまま識別子にし、ブラウザが Base64 化するときに
+    全角文字で失敗します。下の候補を確認して「修正」を押すと、名前だけを半角に変えます
+    (接続先やパラメータは変わりません)。
+  </p>
+  {{range .NameIssues}}
+  <form class="rename-row" method="post" action="/connections/rename">
+    <input type="hidden" name="token" value="{{$.Token}}">
+    <input type="hidden" name="account" value="{{.Username}}">
+    <input type="hidden" name="index" value="{{.ConnectionIndex}}">
+    <div class="rename-who">
+      <strong>{{.Name}}</strong>
+      <small class="muted">アカウント {{.Username}} / 使えない文字 {{.Character}}</small>
+    </div>
+    <input type="text" name="name" value="{{.Suggestion}}" required data-ascii-name>
+    <button class="btn primary small" type="submit">{{icon "save"}}<span>修正</span></button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+
 <section class="stack">
+  <p class="muted small account-context">{{icon "key"}}<span>アカウント <strong>{{.Account.Username}}</strong> の接続 ({{len .Account.Connections}} 件)</span></p>
   {{range $i, $c := .Account.Connections}}
   <article class="card">
     <header class="card-head">
@@ -51,7 +103,8 @@
       <div class="row">
         <label class="grow">
           <span>接続名</span>
-          <input type="text" name="name" value="{{$c.Name}}" required>
+          <input type="text" name="name" value="{{$c.Name}}" required data-ascii-name>
+          <small class="field-desc">半角英数字と記号のみ。日本語は Guacamole の制約で使えません。</small>
         </label>
         <label>
           <span>プロトコル</span>
@@ -83,7 +136,7 @@
   {{else}}
   <article class="card empty">
     {{icon "connections"}}
-    <h2>接続がまだありません</h2>
+    <h2>このアカウントには接続がまだありません</h2>
     <p class="muted">下のフォームから RDP / VNC / SSH / Telnet / Kubernetes の接続先を追加してください。</p>
   </article>
   {{end}}
@@ -94,7 +147,7 @@
     <span class="icon-box">{{icon "add"}}</span>
     <div>
       <h2>接続を追加</h2>
-      <p class="muted small">プロトコルを選ぶと、そのプロトコルの設定項目に切り替わります</p>
+      <p class="muted small">アカウント {{.Account.Username}} に接続を追加します。プロトコルを選ぶと、そのプロトコルの設定項目に切り替わります</p>
     </div>
   </header>
   <form class="form" method="post" action="/connections/save" id="new-connection">
@@ -104,7 +157,8 @@
     <div class="row">
       <label class="grow">
         <span>接続名</span>
-        <input type="text" name="name" placeholder="例: 開発サーバー (RDP)" required>
+        <input type="text" name="name" placeholder="例: Office-PC (RDP)" required data-ascii-name>
+        <small class="field-desc">半角英数字と記号のみ。日本語は Guacamole の制約で使えません。</small>
       </label>
       <label>
         <span>プロトコル</span>
@@ -127,6 +181,40 @@
     <div class="form-foot">
       <button class="btn primary" type="submit">{{icon "add"}}<span>追加</span></button>
       <span class="muted small">保存後、Guacamole クライアントを再読み込みすると一覧に表示されます。</span>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "key"}}</span>
+    <div>
+      <h2>アカウントを追加</h2>
+      <p class="muted small">ユーザーごとに接続先を分けたいときに追加します。ユーザー名は重複できません</p>
+    </div>
+  </header>
+  <form class="form" method="post" action="/accounts/add">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="row">
+      <label>
+        <span>ユーザー名</span>
+        <input type="text" name="username" autocomplete="off" required>
+      </label>
+      <label>
+        <span>パスワード</span>
+        <input type="password" name="password" autocomplete="new-password" minlength="8" placeholder="8 文字以上" required>
+      </label>
+      <label>
+        <span>保存形式</span>
+        <select name="encoding">
+          <option value="plain" selected>平文 (確認しやすい)</option>
+          <option value="sha256">SHA-256 ハッシュ</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "add"}}<span>追加</span></button>
+      <span class="muted small">追加したアカウントに切り替わり、そのアカウントの接続を編集できます。</span>
     </div>
   </form>
 </section>

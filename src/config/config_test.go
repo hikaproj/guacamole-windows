@@ -202,3 +202,32 @@ func TestInstalledMarkerOverridesPortable(t *testing.T) {
 		t.Fatalf("an installed copy must not keep user data next to the executable")
 	}
 }
+
+func TestAutoStartModeValidation(t *testing.T) {
+	c := Default(t.TempDir())
+	for _, mode := range []string{"", AutoStartNone, AutoStartBeforeLogon, AutoStartBeforeLogonDelayed, AutoStartAfterLogon} {
+		c.AutoStartMode = mode
+		if err := c.Validate(); err != nil {
+			t.Errorf("mode %q must be accepted: %v", mode, err)
+		}
+	}
+	c.AutoStartMode = "sometimes"
+	if err := c.Validate(); err == nil {
+		t.Fatal("unknown autostart mode must be rejected")
+	}
+	c.AutoStartMode = AutoStartAfterLogon
+	c.AutoStartDelaySeconds = -1
+	if err := c.Validate(); err == nil {
+		t.Fatal("negative delay must be rejected")
+	}
+	c.AutoStartDelaySeconds = 86401
+	if err := c.Validate(); err == nil {
+		t.Fatal("delay above one day must be rejected")
+	}
+	for _, delay := range []int{0, 15, 30, 60, 120, 86400} {
+		c.AutoStartDelaySeconds = delay
+		if err := c.Validate(); err != nil {
+			t.Errorf("delay %d must be accepted: %v", delay, err)
+		}
+	}
+}

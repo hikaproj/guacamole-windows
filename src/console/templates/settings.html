@@ -65,6 +65,61 @@
       </label>
     </div>
 
+    <h3 class="sub">自動起動</h3>
+    <div class="row">
+      <label class="grow">
+        <span>起動タイミング</span>
+        <select name="autoStartMode">
+          <option value="none" {{if same .AutoStartMode "none"}}selected{{end}}>自動起動しない</option>
+          <option value="after_logon" {{if same .AutoStartMode "after_logon"}}selected{{end}}>ログオン後 (スタートアップに登録し、指定秒後に起動)</option>
+          <option value="before_logon" {{if same .AutoStartMode "before_logon"}}selected{{end}}>ログオン前 (Windows サービス / 自動開始)</option>
+          <option value="before_logon_delayed" {{if same .AutoStartMode "before_logon_delayed"}}selected{{end}}>ログオン前 (Windows サービス / 遅延自動開始)</option>
+        </select>
+      </label>
+      <label class="narrow">
+        <span>ログオン後の遅延 (秒)</span>
+        <input type="number" name="autoStartDelaySeconds" min="0" max="86400" list="autostart-delays" value="{{.AutoStartDelay}}">
+        <datalist id="autostart-delays">
+          <option value="0"></option>
+          <option value="15"></option>
+          <option value="30"></option>
+          <option value="60"></option>
+          <option value="120"></option>
+        </datalist>
+      </label>
+    </div>
+    <p class="hint">
+      「ログオン後」は現在のユーザーのスタートアップ (Run キー) に通知領域の GuacWin を登録し、ログオンから指定秒後にスタックを開始します (0 秒ならすぐ)。サービスとして動いている場合は、どのユーザーでも動くようコンピューターの Run キー (HKLM) に登録します。
+      「ログオン前」は Windows サービス GuacWin を登録します。サービスは画面のない状態で guacd と Tomcat を起動するため、PC を再起動しても Guacamole をすぐ使えます。
+      ログオン前の設定には管理者権限が必要です。保存すると、以前のサービス・スタートアップ・スケジュールタスクは自動で片付けられます。
+    </p>
+    <table class="table">
+      <tbody>
+        <tr>
+          <th>Windows サービス</th>
+          <td>{{if .AutoStartState.ServiceRegistered}}登録済み ({{if .AutoStartState.ServiceState}}{{.AutoStartState.ServiceState}}{{else}}状態不明{{end}}){{else}}未登録{{end}}</td>
+        </tr>
+        <tr>
+          <th>サービスの開始方法</th>
+          <td>{{if same .AutoStartState.ServiceStartMode "auto"}}自動{{else if same .AutoStartState.ServiceStartMode "delayed-auto"}}自動 (遅延){{else if same .AutoStartState.ServiceStartMode "demand"}}手動{{else if same .AutoStartState.ServiceStartMode "disabled"}}無効{{else}}-{{end}}</td>
+        </tr>
+        <tr>
+          <th>スタートアップ (Run)</th>
+          <td>{{if .AutoStartState.RunEntryExists}}登録済み ({{.AutoStartState.RunEntryScope}})<br><span class="muted small"><code>{{.AutoStartState.RunEntry}}</code></span>{{else}}なし{{end}}</td>
+        </tr>
+        <tr>
+          <th>スタートアップのショートカット</th>
+          <td>{{if or .AutoStartState.StartupShortcutExists .AutoStartState.AllUsersShortcutExists}}登録済み{{else}}なし{{end}}
+            {{if .AutoStartState.StartupShortcut}}<br><span class="muted small"><code>{{.AutoStartState.StartupShortcut}}</code></span>{{end}}
+            {{if .AutoStartState.AllUsersShortcut}}<br><span class="muted small"><code>{{.AutoStartState.AllUsersShortcut}}</code></span>{{end}}</td>
+        </tr>
+        <tr>
+          <th>スケジュールタスク</th>
+          <td>{{if .AutoStartState.ScheduledTaskExists}}GuacWin が残っています (保存すると削除します){{else}}なし{{end}}</td>
+        </tr>
+      </tbody>
+    </table>
+
     <div class="form-foot">
       <button class="btn primary" type="submit">{{icon "save"}}<span>設定を保存</span></button>
       <span class="muted small">保存内容: {{.Config.Root}}\config\guacwin.json</span>

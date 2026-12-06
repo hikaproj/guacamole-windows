@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"guacwin/src/config"
+	"guacwin/src/guacxml"
 	"guacwin/src/logbus"
 	"guacwin/src/platform"
 	"guacwin/src/tomcat"
@@ -31,11 +32,12 @@ import (
 type State string
 
 const (
-	Stopped  State = "stopped"
-	Starting State = "starting"
-	Running  State = "running"
-	Stopping State = "stopping"
-	Failed   State = "error"
+	Stopped    State = "stopped"
+	Starting   State = "starting"
+	Restarting State = "restarting"
+	Running    State = "running"
+	Stopping   State = "stopping"
+	Failed     State = "error"
 )
 
 // ErrBusy is returned when another start/stop operation is in flight.
@@ -441,6 +443,14 @@ func (s *Supervisor) startTomcat() error {
 		s.fail(s.tomcat, err)
 		return err
 	}
+	// The Guacamole client cannot encode a connection name with Japanese in it;
+	// warn at every start so an existing user-mapping.xml is noticed even when
+	// the console is never opened.
+	if m, err := guacxml.Load(cfg.UserMappingPath()); err == nil {
+		for _, line := range m.NameIssueLines() {
+			s.bus.Addf("[guacwin] 警告: %s", line)
+		}
+	}
 	cmd, err := tomcat.Command(cfg)
 	if err != nil {
 		s.fail(s.tomcat, err)
@@ -583,6 +593,8 @@ func (s *Supervisor) Status() Status {
 	switch {
 	case s.op == "stop":
 		st.State = Stopping
+	case s.op == "restart":
+		st.State = Restarting
 	case s.op != "":
 		st.State = Starting
 	case s.tomcat.state == Running && s.guacd.state == Running:
