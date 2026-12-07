@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.5">
+  <img src="assets/badges/version.svg" alt="version 1.1.6">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -56,7 +56,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.5.exe` | `GuacWin-Setup-User-1.1.5.exe` | `GuacWin-Portable-1.1.5.zip` |
+| ファイル | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -99,18 +99,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.5)
+## 配布ファイル (v1.1.6)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.5.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.5.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.5.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.5.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.5.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.5.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.6.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.6.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.6.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.6.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.6.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.6.zip` | 完全なソースツリー |
 
 ---
 
@@ -118,7 +118,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.5.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.6.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
 3. 「管理コンソールの公開範囲」ページで、`127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` /
    `0.0.0.0` から選びます (既存の設定があるときは「現在の設定を変更しない」が既定)。
@@ -138,7 +138,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.5.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.6.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 「管理コンソールの公開範囲」も選べます。ただしこの版はファイアウォール規則を追加できないため、
    `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。
@@ -148,7 +148,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.5.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.6.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -212,8 +212,8 @@ Windows サービスは guacd と Tomcat だけでなく、**管理コンソー�
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.5.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.5.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.6.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.6.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/CONSOLE_BIND` は `loopback` / `loopback_proxy` / `all` (省略すると既存の `guacwin.json` を
@@ -429,8 +429,13 @@ guacwin ssh set --password-mode fixed --password "Example-Pass-1234" --lifetime 
      または「未導入なら自動で導入する」)
    いずれも HTTPS で取得し、SHA-256 を確認してから `/S` でインストールします。
 2. そのアダプターと物理 NIC を Windows の「ブリッジ接続」でつなぎます。
-3. アダプターの「接続名」(例: `GuacWin TAP`) を設定します。`guacwin network tap-adapters`
+3. アダプターの「接続名」(例: `GuacWin-TAP`) を設定します。`guacwin network tap-adapters`
    または設定画面の「TAP アダプターを検出」で、今ある接続名を選べます。
+   **接続名は半角英数字にしてください。** QEMU は接続名を ANSI コードページで読むため、
+   「イーサネット 2」「ローカル エリア接続」のような日本語の名前は開けません
+   (`tap: Could not open`)。v1.1.6 はドライバ導入時に半角名へ自動で変更します。既にある
+   日本語名のアダプターは `guacwin network tap-rename` または設定画面の「半角の名前に変更」で
+   変更できます (UAC 昇格)。
 
 設定 (どれでも同じ `guacwin.json` を更新します):
 
@@ -463,9 +468,17 @@ TAP アダプターの検出と導入だけを CLI で行う場合:
 ```
 guacwin network tap-adapters
 guacwin network tap-adapters --json
+guacwin network tap-adapters --first            # QEMU が開ける接続名を 1 つ出力
+guacwin network tap-adapters --first --rename   # 必要なら半角名に変更してから出力
+guacwin network tap-rename                      # 検出した日本語名を GuacWin-TAP に変更
 guacwin network install-tap
 guacwin network install-tap --file C:\path\tap-windows-9.24.7-I601-Win10.exe
 ```
+
+`tap-adapters --json` は `qemuSafe` (その名前を QEMU が開けるか)、`suggestedName`、
+`bridges`、`bridgeMembers`、`bridged` (その TAP がブリッジに入っているか) も返します。
+起動前にも同じ点検を行い、名前が使えない・アダプターが見つからない場合は、DHCP を待たずに
+理由と対処を表示して停止します。
 
 サイレントインストールでは `/NETWORK=bridged /TAP="GuacWin TAP" /IP_MODE=static /IP=192.168.1.50
 /PREFIX=24 /GATEWAY=192.168.1.1 /DNS=192.168.1.1,8.8.8.8` を使います。
@@ -476,8 +489,9 @@ guacwin network install-tap --file C:\path\tap-windows-9.24.7-I601-Win10.exe
 
 | 症状 | 確認すること |
 | --- | --- |
-| 「別のサイトからの操作は拒否しました」と出る | v1.1.5 で `127.0.0.1` / `localhost` / `[::1]` と PC 名を同じサイトとして扱うよう直しました。古い版では、ローカルの HTTP フィルターが Host を書き換えたり、localhost のタブから操作したりすると出ます。拒否の理由 (Host / Origin) は「ログ」に出ます |
+| 「別のサイトからの操作は拒否しました (Origin/Referer: null)」と出る | v1.1.6 で原因から直しました。`Referrer-Policy: no-referrer` のページからフォームを送ると Chrome / Edge は `Origin: null` を送るため、v1.1.5 までは画面のボタンがすべて 403 になっていました。v1.1.6 は `same-origin` を返し、この PC 宛てで `Sec-Fetch-Site` が `cross-site` でない要求は通します。外部サイトからの操作とトークンなしは従来どおり拒否し、理由は「ログ」に Host / Origin / Referer / Sec-Fetch-Site で出ます |
 | 単独 IP モードで TAP アダプターがない | 管理コンソール「設定」の「TAP ドライバを導入」を押すか、`guacwin network install-tap` を実行します。導入後は「TAP アダプターを検出」で接続名を選びます |
+| 単独 IP モードで DHCP のアドレスが取れない | `guacwin doctor` の「TAP の設定」「TAP のブリッジ」を確認します。TAP 名が「イーサネット 2」のような日本語だと QEMU は開けません (v1.1.6 は導入時に `GuacWin-TAP` へ変更します。既存のものは `guacwin network tap-rename`)。TAP と物理 NIC が「ブリッジ接続」になっているかも確認してください |
 | 現在の VM IP が「取得中...」のまま | スタックが起動しているか確認します。起動直後は数秒かかります。QEMU が動いていれば「アプライアンス内のネットワーク診断」で `iface=` と `mode=` を確認できます |
 | 起動しても Guacamole から接続できない | ダッシュボードの「guacd の応答を確認」を押す。応答なしなら guacd が起動していません。「アプライアンス内のネットワーク診断」でゲスト側の IP・経路を確認 |
 | 管理コンソールが開かない | `guacwin status` で状態を確認。ポート 38180 が他のプログラムに使われていないか |
@@ -486,6 +500,7 @@ guacwin network install-tap --file C:\path\tap-windows-9.24.7-I601-Win10.exe
 | WHPX で起動しない | 自動で TCG に切り替わります。ログで確認してください。`guacwin doctor` は検出したアクセラレータを表示します |
 | ログイン後に画面が止まる | 接続名に日本語を使っていないか (Guacamole 1.6.0 の制約)。接続画面が半角名の候補を提示します |
 | サービスが開始しない | `guacwin-autostart.exe` で状態を確認。`sc query GuacWin` の STATE と開始方法 |
+| 自動起動設定アプリが固まる / 閉じても直らない | v1.1.6 で状態の読み取りを背景実行にし、`sc.exe` / `schtasks.exe` / `reg.exe` に 15 秒のタイムアウトを付けました。8 秒で読めない項目は「読み取りの注意」として表示し、画面は操作できます。「状態を再読み込み」で再取得、固まったウィンドウはもう一度起動すると新しいウィンドウが開きます |
 | アンインストールでデータを残した | 再インストールすると `runtime\` と設定を再利用します。完全に消すには `/REMOVE_DATA` |
 | 画面の文字が小さい | 3 つの exe は Per-Monitor V2 の DPI 対応です。Windows の表示設定に従います |
 

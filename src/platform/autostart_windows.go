@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const startupShortcutName = "GuacWin.lnk"
@@ -35,23 +36,59 @@ type AutoStartState struct {
 	RunEntryExists bool
 	RunEntryScope  string
 	RunEntry       string
+	// Problems lists what could not be read. A helper command that timed out
+	// leaves its part unknown instead of blocking the caller, so a page or a
+	// window can say "this could not be read" rather than never appearing.
+	Problems []string
 }
 
 // InspectAutoStart reports the service, startup shortcut and scheduled task
 // without changing anything.
 func InspectAutoStart() AutoStartState {
+	return InspectAutoStartWithin(0)
+}
+
+// InspectAutoStartWithin is InspectAutoStart with a budget for the whole
+// inspection. Every helper command gets what is left of the budget (at most
+// DefaultRunTimeout), and a command that cannot finish is recorded in Problems
+// and skipped. The settings window uses a short budget so a slow or stuck
+// Windows call can never keep it from drawing.
+func InspectAutoStartWithin(budget time.Duration) AutoStartState {
 	st := AutoStartState{StartupShortcut: startupShortcutPath()}
+	var deadline time.Time
+	if budget > 0 {
+		deadline = time.Now().Add(budget)
+	}
+	run := func(exe string, args ...string) ([]byte, error) {
+		limit := DefaultRunTimeout
+		if !deadline.IsZero() {
+			left := time.Until(deadline)
+			if left <= 0 {
+				return nil, ErrCommandTimeout
+			}
+			if left < limit {
+				limit = left
+			}
+		}
+		return RunTimeout(limit, exe, args...)
+	}
+	problem := func(format string, args ...any) {
+		st.Problems = append(st.Problems, fmt.Sprintf(format, args...))
+	}
+
 	if programData := os.Getenv("ProgramData"); programData != "" {
 		st.AllUsersShortcut = filepath.Join(programData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", startupShortcutName)
 		if _, err := os.Stat(st.AllUsersShortcut); err == nil {
 			st.AllUsersShortcutExists = true
 		}
 	}
-	if text, ok := serviceInfo(); ok {
+	if text, ok := serviceInfoWithin(run); ok {
 		st.ServiceRegistered = true
 		st.ServiceState = parseServiceState(text)
-		if qc, err := Run("sc.exe", "qc", ServiceName); err == nil {
+		if qc, err := run("sc.exe", "qc", ServiceName); err == nil {
 			st.ServiceStartMode = parseServiceStartMode(string(qc))
+		} else if errors.Is(err, ErrCommandTimeout) {
+			problem("サービスの開始方法を読み取れませんでした (sc qc が時間内に終わりません)")
 		}
 	}
 	if st.StartupShortcut != "" {
@@ -59,12 +96,16 @@ func InspectAutoStart() AutoStartState {
 			st.StartupShortcutExists = true
 		}
 	}
-	if _, err := Run("schtasks.exe", "/Query", "/TN", scheduledTaskName); err == nil {
+	if _, err := run("schtasks.exe", "/Query", "/TN", scheduledTaskName); err == nil {
 		st.ScheduledTaskExists = true
+	} else if errors.Is(err, ErrCommandTimeout) {
+		// The Task Scheduler service is the usual suspect: an unanswered
+		// query used to hang the settings window forever.
+		problem("スケジュール タスクを確認できませんでした (タスク スケジューラが応答しません)")
 	}
-	if cmd, ok := queryRunEntry("HKCU"); ok {
+	if cmd, ok := queryRunEntryWithin(run, "HKCU"); ok {
 		st.RunEntryExists, st.RunEntryScope, st.RunEntry = true, "HKCU", cmd
-	} else if cmd, ok := queryRunEntry("HKLM"); ok {
+	} else if cmd, ok := queryRunEntryWithin(run, "HKLM"); ok {
 		st.RunEntryExists, st.RunEntryScope, st.RunEntry = true, "HKLM", cmd
 	}
 	return st
@@ -350,7 +391,12 @@ func runKeyPath(root string) string {
 }
 
 func queryRunEntry(root string) (string, bool) {
-	out, err := Run("reg.exe", "query", runKeyPath(root), "/v", "GuacWin")
+	return queryRunEntryWithin(Run, root)
+}
+
+// queryRunEntryWithin is queryRunEntry with a caller supplied command runner.
+func queryRunEntryWithin(run func(string, ...string) ([]byte, error), root string) (string, bool) {
+	out, err := run("reg.exe", "query", runKeyPath(root), "/v", "GuacWin")
 	if err != nil {
 		return "", false
 	}

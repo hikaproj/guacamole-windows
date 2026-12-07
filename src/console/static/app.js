@@ -720,23 +720,40 @@
     box.style.color = bad ? "var(--bad)" : "";
   }
 
-  function fill(adapters, names) {
+  var renameBtn = document.querySelector("[data-tap-rename]");
+  var lastDetected = "";
+
+  function fill(data) {
+    var adapters = data.adapters || [];
+    var names = data.names || "";
     if (list) {
       list.textContent = "";
-      (adapters || []).forEach(function (a) {
+      adapters.forEach(function (a) {
         var opt = document.createElement("option");
         opt.value = a.name;
         if (a.description) { opt.label = a.description; }
         list.appendChild(opt);
       });
     }
-    if (input && !input.value.trim() && adapters && adapters.length > 0) {
-      input.value = adapters[0].name;
+    var chosen = data.first || (adapters.length > 0 ? adapters[0].name : "");
+    lastDetected = chosen;
+    /* A name QEMU cannot open, or an adapter outside the bridge, are the two
+     * reasons the single IP mode ends with no address. Put the name that works
+     * into the field instead of the first one Windows happened to list. */
+    if (input && chosen && (!input.value.trim() || data.qemuSafe === false && input.value.trim() === chosen)) {
+      input.value = chosen;
     }
-    if (adapters && adapters.length > 0) {
-      var text = "検出: " + (names || adapters.map(function (a) { return a.name; }).join(", "));
+    if (renameBtn) {
+      renameBtn.hidden = !(data.qemuSafe === false && chosen);
+    }
+    if (adapters.length > 0) {
+      var text = "検出: " + (names || chosen);
       if (adapters[0].description) { text += " (" + adapters[0].description + ")"; }
       say(text, false);
+      if (data.warning) { say(text + " / " + data.warning, true); }
+      else if (data.bridged === false) {
+        say(text + " / この TAP はネットワーク ブリッジに入っていません。TAP と物理 NIC を「ブリッジ接続」でつないでください", true);
+      }
     } else {
       say("TAP アダプターが見つかりません。「TAP ドライバを導入」で公式ドライバを入れられます", true);
     }
@@ -751,12 +768,32 @@
           if (announce) { say(data.error, true); }
           return;
         }
-        fill(data.adapters || [], data.names || "");
+        fill(data);
       })
       .catch(function (err) { if (announce) { say("検出できませんでした: " + String(err), true); } });
   }
 
   document.addEventListener("click", function (ev) {
+    var renameTap = ev.target.closest("[data-tap-rename]");
+    if (renameTap && !renameTap.disabled) {
+      ev.preventDefault();
+      renameTap.disabled = true;
+      say("TAP アダプター名を半角に変更しています。UAC の確認が表示されたら「はい」を押してください...", false);
+      postJSON("/api/tap-rename", { name: lastDetected })
+        .then(function (data) {
+          if (!data.ok) {
+            say(data.error || "TAP アダプター名を変更できませんでした", true);
+            return;
+          }
+          if (data.renamed) {
+            say("TAP アダプター名を「" + data.renamed.new + "」に変更しました。TAP アダプター名の欄も確認して保存してください", false);
+          }
+          fill(data);
+        })
+        .catch(function (err) { say("変更できませんでした: " + String(err), true); })
+        .then(function () { renameTap.disabled = false; });
+      return;
+    }
     var detectBtn = ev.target.closest("[data-tap-detect]");
     if (detectBtn) {
       ev.preventDefault();
@@ -774,7 +811,7 @@
           say(data.error || "TAP ドライバを導入できませんでした", true);
           return;
         }
-        fill(data.adapters || [], data.names || "");
+        fill(data);
         if (data.warning) { say(data.warning, true); }
         else { say("TAP ドライバを導入しました。検出したアダプター名を TAP アダプター名に入力して保存してください", false); }
       })

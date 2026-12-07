@@ -167,7 +167,6 @@ func TestLoopbackModeAcceptsEveryNameOfThisComputer(t *testing.T) {
 	for _, origin := range []string{
 		"http://127.0.0.1:9",
 		"http://192.168.1.99:" + port,
-		"null",
 	} {
 		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
 			map[string]string{"Origin": origin}, sessionForm(srv, "15"))
@@ -178,6 +177,96 @@ func TestLoopbackModeAcceptsEveryNameOfThisComputer(t *testing.T) {
 	}
 	if got := standardMinutes(t, cfg); got == 15 {
 		t.Fatal("a refused request must not change the session timeout")
+	}
+}
+
+// TestLoopbackModeAcceptsNullOriginFromItsOwnPage covers the v1.1.5 report:
+// "別のサイトからの操作は拒否しました (Origin が管理コンソールのアドレスと一致しません)
+// 受信した Host: 127.0.0.1 Origin/Referer: null".
+//
+// A plain form post from the console's own page carries Origin: null (and no
+// Referer) whenever the page's Referrer-Policy suppresses the origin, which the
+// console did by sending no-referrer on every response. The form buttons have
+// to work again, and a request that the browser itself marks as cross-site has
+// to stay refused: that is the information the missing origin value removed.
+func TestLoopbackModeAcceptsNullOriginFromItsOwnPage(t *testing.T) {
+	srv, cfg, stop := testServerWithMode(t, config.ConsoleBindLoopback)
+	defer stop()
+
+	port := strconv.Itoa(cfg.ConsolePort)
+	for _, tc := range []struct {
+		name   string
+		host   string
+		header map[string]string
+	}{
+		{"form post, same-origin", "127.0.0.1:" + port, map[string]string{"Sec-Fetch-Site": "same-origin"}},
+		{"form post, same-site", "127.0.0.1:" + port, map[string]string{"Sec-Fetch-Site": "same-site"}},
+		{"opened from a bookmark", "127.0.0.1:" + port, map[string]string{"Sec-Fetch-Site": "none"}},
+		{"browser without Sec-Fetch-Site", "127.0.0.1:" + port, nil},
+		{"localhost, Origin null", "localhost:" + port, map[string]string{"Sec-Fetch-Site": "same-origin"}},
+		{"IPv6 loopback, Origin null", "[::1]:" + port, map[string]string{"Sec-Fetch-Site": "same-origin"}},
+	} {
+		headers := map[string]string{"Origin": "null", "Referer": ""}
+		for k, v := range tc.header {
+			headers[k] = v
+		}
+		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", tc.host, headers, sessionForm(srv, "42"))
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s: POST = %d, want 303", tc.name, resp.StatusCode)
+		}
+		closeBody(t, resp)
+	}
+
+	// No Origin at all and no Referer (a command line tool, or a form post from
+	// an old browser) is the same case.
+	resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
+		nil, sessionForm(srv, "42"))
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("no Origin/Referer = %d, want 303", resp.StatusCode)
+	}
+	closeBody(t, resp)
+
+	// The browser says the request came from another site: refused, even with
+	// the correct token and an Origin of null.
+	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
+		map[string]string{"Origin": "null", "Sec-Fetch-Site": "cross-site"}, sessionForm(srv, "15"))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site Origin null = %d, want 403", resp.StatusCode)
+	}
+	closeBody(t, resp)
+
+	// A real Origin from another site stays refused, with or without the token.
+	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
+		map[string]string{"Origin": "http://evil.example", "Sec-Fetch-Site": "same-origin"}, sessionForm(srv, "15"))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign Origin = %d, want 403", resp.StatusCode)
+	}
+	closeBody(t, resp)
+
+	if got := standardMinutes(t, cfg); got == 15 {
+		t.Fatal("a refused request must not change the session timeout")
+	}
+}
+
+// TestConsoleSendsSameOriginReferrerPolicy guards the cause of the null origin:
+// a no-referrer policy makes Chrome and Edge send Origin: null on every plain
+// form post, so the console must never go back to it.
+func TestConsoleSendsSameOriginReferrerPolicy(t *testing.T) {
+	_, cfg, stop := testServerWithMode(t, config.ConsoleBindLoopback)
+	defer stop()
+
+	resp := consoleRequest(t, cfg, http.MethodGet, "/settings", cfg.ConsoleAddress(), nil, nil)
+	defer closeBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /settings = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Referrer-Policy"); got != "same-origin" {
+		t.Fatalf("Referrer-Policy = %q, want same-origin", got)
+	}
+	// Every form and the fetch() calls are allowed by this policy: the console's
+	// own page is the only thing it may post to.
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") {
+		t.Fatalf("Content-Security-Policy lost form-action: %q", csp)
 	}
 }
 

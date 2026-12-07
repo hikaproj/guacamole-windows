@@ -146,10 +146,12 @@
     <div class="row" data-tap-tools="1">
       <button type="button" class="btn small" data-tap-detect="1">{{icon "network"}}<span>TAP アダプターを検出</span></button>
       <button type="button" class="btn small" data-tap-install="1">{{icon "download"}}<span>TAP ドライバを導入 (UAC 昇格)</span></button>
+      <button type="button" class="btn small" data-tap-rename="1" hidden>{{icon "edit"}}<span>半角の名前に変更</span></button>
       <span class="muted small" id="tap-result">公式 (OpenVPN) tap-windows-{{.TapDriverVersion}} を取得し、SHA-256 を確認して /S で導入します</span>
     </div>
     <p class="hint">
       TAP-Windows ドライバが未導入なら「TAP ドライバを導入」を押してください。OpenVPN 公式のインストーラーをダウンロードして SHA-256 を確認し、UAC の確認後にサイレント インストールします。導入後は「TAP アダプターを検出」で接続名が候補に入ります。
+      日本語の Windows では接続名が「イーサネット 2」のようになり、QEMU はその名前を開けません (接続名を ANSI コードページで読み取るため)。「半角の名前に変更」を押すと <code>GuacWin-TAP</code> のような半角の名前に変更します。
     </p>
     <div class="row">
       <label class="narrow">

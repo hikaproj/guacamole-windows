@@ -2,6 +2,8 @@
 
 package platform
 
+import "time"
+
 // AutoStartState is what GuacWin found in the operating system.
 type AutoStartState struct {
 	ServiceRegistered      bool
@@ -15,10 +17,15 @@ type AutoStartState struct {
 	RunEntryExists         bool
 	RunEntryScope          string
 	RunEntry               string
+	Problems               []string
 }
 
 // InspectAutoStart reports nothing outside Windows.
 func InspectAutoStart() AutoStartState { return AutoStartState{} }
+
+// InspectAutoStartWithin reports nothing outside Windows; the budget is
+// accepted so the settings window compiles unchanged.
+func InspectAutoStartWithin(budget time.Duration) AutoStartState { return AutoStartState{} }
 
 // ApplyAutoStart is unavailable outside Windows; the configuration is still
 // saved so the same settings file works when it is opened on Windows.

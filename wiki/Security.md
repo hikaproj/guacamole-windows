@@ -28,9 +28,9 @@ GuacWin は「リモートデスクトップへの入口」を扱うため、既
 | 公開範囲の限定 | 既定は `loopback`: `127.0.0.1` `localhost` `::1` 以外の Host ヘッダーは 403。`loopback_proxy` はローカルのリバースプロキシだけを受け付け、`all` は任意の Host を受け付ける代わりに Origin を厳格に照合 |
 | プロキシヘッダー | `loopback` では Host を変える `X-Forwarded-Host` / `Forwarded` が付いた要求を 403 (`X-Forwarded-For` だけなら無視)。`loopback_proxy` でのみ、直接の接続元がループバックであることを確認して信頼 |
 | リクエストトークン | 起動ごとに生成する 128 bit のトークンを、フォームと `X-GuacWin-Token` ヘッダーで検証 |
-| CSRF | 書き込み系の POST はすべてトークン必須。加えて `Origin` / `Referer` が Host (プロキシ経由なら `X-Forwarded-Host`) と一致しない POST は 403。`127.0.0.1` / `localhost` / `[::1]` と、この PC のホスト名・IP は同じサイトとして扱う (ポートが違えば別サイト) |
+| CSRF | 書き込み系の POST はすべてトークン必須。加えて `Origin` / `Referer` が Host (プロキシ経由なら `X-Forwarded-Host`) と一致しない POST は 403。`127.0.0.1` / `localhost` / `[::1]` と、この PC のホスト名・IP は同じサイトとして扱う (ポートが違えば別サイト)。`Origin` が空または `null` のときは、この PC 宛てで `Sec-Fetch-Site` が `cross-site` でない場合だけ通す (フォームの POST は `Referrer-Policy: no-referrer` の下で `Origin: null` になるため) |
 | CSP | `default-src 'self'`。外部スクリプト、外部フォント、インラインスクリプトを禁止 |
-| ヘッダー | `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` |
+| ヘッダー | `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin` (参照元はコンソール内だけに渡す) |
 | ボディ上限 | JSON のリクエストは 4 KB まで |
 
 トークンはプロセス内のメモリだけに存在し、ファイルにもログにも残りません。

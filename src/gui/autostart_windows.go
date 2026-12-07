@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"guacwin/assets"
@@ -59,6 +61,10 @@ const (
 	wmDestroy         = 0x0002
 	wmKeyDown         = 0x0100
 	wmAppJobDone      = 0x8002
+	wmAppStatusDone   = 0x8003
+	wmNull            = 0x0000
+	smtoAbortIfHung   = 0x0002
+	swRestore         = 9
 	swShow            = 5
 	imageIcon         = 1
 	lrLoadFromFile    = 0x0010
@@ -101,7 +107,14 @@ const (
 	idRemove      = 1204
 	idOpenConsole = 1205
 	idClose       = 1206
+	idReload      = 1207
 )
+
+// statusBudget bounds how long the window waits for Windows to answer about
+// the service, the task and the Run value. The window appears at once and the
+// box says what could not be read, instead of the whole window hanging on a
+// helper command.
+const statusBudget = 8 * time.Second
 
 var (
 	user32   = syscall.NewLazyDLL("user32.dll")
@@ -136,6 +149,9 @@ var (
 	procGetFocus          = user32.NewProc("GetFocus")
 	procSetFocus          = user32.NewProc("SetFocus")
 	procGetModuleHandle   = kernel32.NewProc("GetModuleHandleW")
+	procFindWindow        = user32.NewProc("FindWindowW")
+	procSendMessageTimout = user32.NewProc("SendMessageTimeoutW")
+	procSetForeground     = user32.NewProc("SetForegroundWindow")
 	procCreateFont        = gdi32.NewProc("CreateFontW")
 	procDeleteObject      = gdi32.NewProc("DeleteObject")
 )
@@ -179,7 +195,22 @@ type window struct {
 	controls map[int]syscall.Handle
 	scale    float64
 	busy     bool
+
+	// state is the last answer Windows gave about the service and the
+	// automatic start. It is read in the background: the window never waits
+	// for sc.exe or schtasks.exe while drawing.
+	state       platform.AutoStartState
+	stateLoaded bool
+	loadSeq     int
+	loading     bool
+	closing     bool
 }
+
+var (
+	statusMu     sync.Mutex
+	statusResult platform.AutoStartState
+	statusSeq    int
+)
 
 var (
 	current   *window
@@ -198,6 +229,13 @@ type jobResult struct {
 
 // Run opens the settings window and returns when the user closes it.
 func Run(args []string) int {
+	// CreateWindow creates the window on this OS thread and getMessage has to
+	// run on the same one. Without this lock Go may move the goroutine to
+	// another thread, and the window then stops receiving its messages: it
+	// stays on screen but never repaints or reacts, which is one way the
+	// settings app looked frozen.
+	runtime.LockOSThread()
+
 	// Per-monitor DPI when the manifest allows it; the call is a harmless
 	// failure on a system that does not know it.
 	procSetProcessDPIAwar.Call()
@@ -223,14 +261,42 @@ func Run(args []string) int {
 		showError("GuacWin", "インストール先を決められません: "+err.Error())
 		return 1
 	}
-	cfg, err := LoadConfig(root, exe)
+	// Load the settings even when a value in them is wrong: this window is
+	// where a wrong TAP name or address gets corrected, so refusing to open
+	// would leave the setting unfixable. A file that cannot be parsed at all
+	// is moved aside (never deleted) and defaults are used.
+	cfg, problems, err := LoadConfigTolerant(root, exe)
+	notes := []string{}
 	if err != nil {
-		showError("GuacWin", "設定ファイルを読み取れません:\r\n"+err.Error())
-		return 1
+		backup, qerr := QuarantineBrokenConfig(root, time.Now())
+		if qerr != nil {
+			showError("GuacWin", "設定ファイルを読み取れません:\r\n"+err.Error()+"\r\n"+qerr.Error())
+			return 1
+		}
+		notes = append(notes, "設定ファイルを読み取れなかったため、壊れたファイルを退避して既定値で開きました: "+backup)
+		notes = append(notes, "元のエラー: "+err.Error())
+		cfg, problems, err = LoadConfigTolerant(root, exe)
+		if err != nil {
+			showError("GuacWin", "設定ファイルを読み取れません:\r\n"+err.Error())
+			return 1
+		}
+	}
+	for _, p := range problems {
+		notes = append(notes, "設定の確認: "+p)
 	}
 	if err := cfg.EnsureDirs(); err != nil {
 		showError("GuacWin", "データフォルダーを準備できません:\r\n"+err.Error())
 		return 1
+	}
+
+	// One window at a time: a second start brings the existing window forward
+	// instead of opening a second settings window on top of it. A previous
+	// instance that does not answer is left alone (it no longer owns anything
+	// this process needs) and a new window is opened, so a hung window can
+	// always be replaced without reinstalling.
+	reused, hung := focusExistingWindow()
+	if reused {
+		return 0
 	}
 
 	w := &window{
@@ -298,9 +364,16 @@ func Run(args []string) int {
 	procSendMessage.Call(uintptr(w.hwnd), 0x0080, iconBig, uintptr(w.icon)) // WM_SETICON
 	procShowWindow.Call(uintptr(w.hwnd), swShow)
 	procUpdateWindow.Call(uintptr(w.hwnd))
-	w.refreshStatus()
 	w.appendLog(fmt.Sprintf("GuacWin %s 自動起動設定", version.Version))
 	w.appendLog("インストール先: " + root)
+	if hung {
+		w.appendLog("前回のウィンドウが応答していないため、新しいウィンドウを開きました。")
+	}
+	for _, note := range notes {
+		w.appendLog(note)
+	}
+	// Read the Windows state in the background, after the window is visible.
+	w.loadStatus()
 	if !platform.IsAdmin() {
 		w.appendLog("警告: 管理者権限がありません。サービス操作は失敗します。")
 	}
@@ -389,6 +462,7 @@ func (w *window) buildControls() {
 	mk("BUTTON", "サービス停止", wsChild|wsVisible|wsTabStop|bsPushButton, w.px(454), w.px(390), w.px(120), w.px(28), idStop)
 	mk("BUTTON", "サービス解除", wsChild|wsVisible|wsTabStop|bsPushButton, w.px(24), w.px(428), w.px(130), w.px(28), idRemove)
 	mk("BUTTON", "管理コンソールを開く", wsChild|wsVisible|wsTabStop|bsPushButton, w.px(164), w.px(428), w.px(190), w.px(28), idOpenConsole)
+	mk("BUTTON", "状態を再読み込み", wsChild|wsVisible|wsTabStop|bsPushButton, w.px(364), w.px(428), w.px(126), w.px(28), idReload)
 	mk("BUTTON", "閉じる", wsChild|wsVisible|wsTabStop|bsPushButton, w.px(500), w.px(428), w.px(100), w.px(28), idClose)
 
 	// ログ
@@ -396,10 +470,12 @@ func (w *window) buildControls() {
 	mk("EDIT", "", wsChild|wsVisible|wsTabStop|wsVScroll|wsBorder|esMultiline|esReadOnly,
 		w.px(24), w.px(514), w.px(588), w.px(64), idLog)
 
-	// Preselect the saved mode and its delay.
+	// Preselect the saved mode and its delay. Nothing here asks Windows
+	// anything: that would block the message loop before the window is
+	// visible, and a slow sc.exe or schtasks.exe then looked like a freeze.
 	mode := w.cfg.AutoStartMode
 	if mode == "" {
-		mode = platform.DetectAutoStartMode(platform.InspectAutoStart())
+		mode = config.AutoStartNone
 	}
 	w.setMode(mode)
 	combo := w.controls[idDelay]
@@ -513,21 +589,78 @@ func (w *window) setButtonsEnabled(enabled bool) {
 	if enabled {
 		v = 1
 	}
-	for _, id := range []int{idApply, idRegister, idStart, idStop, idRemove, idOpenConsole} {
+	for _, id := range []int{idApply, idRegister, idStart, idStop, idRemove, idOpenConsole, idReload} {
 		if h := w.controls[id]; h != 0 {
 			procEnableWindow.Call(uintptr(h), v)
 		}
 	}
 }
 
-func (w *window) refreshStatus() {
+// setStatusText replaces the contents of the status box.
+func (w *window) setStatusText(text string) {
 	h := w.controls[idStatus]
 	if h == 0 {
 		return
 	}
-	text := FormatStatus(w.cfg, w.launcher, platform.InspectAutoStart())
 	p, _ := syscall.UTF16PtrFromString(text)
 	procSendMessage.Call(uintptr(h), wmSetText, 0, uintptr(unsafe.Pointer(p)))
+}
+
+// loadStatus reads the Windows state in the background and posts the answer
+// back to the window. It never blocks the message loop, and only one read runs
+// at a time; asking again while a read is in flight is ignored.
+func (w *window) loadStatus() {
+	if w == nil || w.hwnd == 0 || w.closing || w.loading {
+		return
+	}
+	w.loading = true
+	w.loadSeq++
+	seq := w.loadSeq
+	if !w.stateLoaded {
+		w.setStatusText("Windows の状態を読み取っています...")
+	}
+	go func() {
+		st := platform.InspectAutoStartWithin(statusBudget)
+		statusMu.Lock()
+		statusResult = st
+		statusSeq = seq
+		statusMu.Unlock()
+		procPostMessage.Call(uintptr(w.hwnd), wmAppStatusDone, uintptr(seq), 0)
+	}()
+}
+
+// finishStatus stores the answer of loadStatus and redraws the box.
+func (w *window) finishStatus(seq int) {
+	statusMu.Lock()
+	st, got := statusResult, statusSeq
+	statusMu.Unlock()
+	if got != seq {
+		return
+	}
+	w.loading = false
+	w.state = st
+	w.stateLoaded = true
+	// A settings file that never named a mode shows what Windows actually
+	// has, instead of an empty choice that suggests nothing is registered.
+	if w.cfg.AutoStartMode == "" && seq == 1 {
+		if mode := platform.DetectAutoStartMode(st); mode != "" {
+			w.setMode(mode)
+			w.updateDelayEnabled()
+		}
+	}
+	w.refreshStatus()
+}
+
+// refreshStatus redraws the status box from what is already known.
+func (w *window) refreshStatus() {
+	if w == nil || w.closing {
+		return
+	}
+	if !w.stateLoaded {
+		w.setStatusText("Windows の状態を読み取っています...")
+		return
+	}
+	w.setStatusText(FormatStatus(w.cfg, w.launcher, w.state))
 }
 
 // appendLog adds one or more lines to the read-only log box.
@@ -599,7 +732,9 @@ func finishJob(id int) {
 	}
 	w.busy = false
 	w.setButtonsEnabled(true)
-	w.refreshStatus()
+	// The job changed something in Windows: read the new state in the
+	// background so the box shows it without freezing the window.
+	w.loadStatus()
 }
 
 // ---------------------------------------------------------------- actions
@@ -751,6 +886,8 @@ func wndProc(h syscall.Handle, message uint32, wParam, lParam uintptr) uintptr {
 			w.removeService()
 		case idOpenConsole:
 			w.openConsole()
+		case idReload:
+			w.loadStatus()
 		case idClose:
 			procDestroyWindow.Call(uintptr(h))
 		default:
@@ -762,6 +899,9 @@ func wndProc(h syscall.Handle, message uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmAppJobDone:
 		finishJob(int(lParam))
+		return 0
+	case wmAppStatusDone:
+		w.finishStatus(int(wParam))
 		return 0
 	case wmKeyDown:
 		if wParam == vkReturn {
@@ -780,9 +920,15 @@ func wndProc(h syscall.Handle, message uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 	case wmClose:
+		// Stop the window from starting new work, then close it. Any job still
+		// running only posts a message back, so closing never waits for
+		// sc.exe; the process ends with the message loop.
+		w.closing = true
 		procDestroyWindow.Call(uintptr(h))
 		return 0
 	case wmDestroy:
+		w.closing = true
+		current = nil
 		if w.font != 0 {
 			procDeleteObject.Call(uintptr(w.font))
 			w.font = 0
@@ -796,6 +942,29 @@ func wndProc(h syscall.Handle, message uint32, wParam, lParam uintptr) uintptr {
 	}
 	ret, _, _ := procDefWindowProc.Call(uintptr(h), uintptr(message), wParam, lParam)
 	return ret
+}
+
+// focusExistingWindow brings an already open settings window to the front and
+// reports whether this start can stop. When a window exists but does not answer
+// a message within a second, it is reported as hung and a new window is opened
+// instead: a frozen window must never keep the user from reaching the settings.
+func focusExistingWindow() (focused, hung bool) {
+	name, err := syscall.UTF16PtrFromString(className)
+	if err != nil {
+		return false, false
+	}
+	hwnd, _, _ := procFindWindow.Call(uintptr(unsafe.Pointer(name)), 0)
+	if hwnd == 0 {
+		return false, false
+	}
+	var result uintptr
+	ok, _, _ := procSendMessageTimout.Call(hwnd, wmNull, 0, 0, smtoAbortIfHung, 1000, uintptr(unsafe.Pointer(&result)))
+	if ok == 0 {
+		return false, true
+	}
+	procShowWindow.Call(hwnd, swRestore)
+	procSetForeground.Call(hwnd)
+	return true, false
 }
 
 // showError reports a problem before the window exists.

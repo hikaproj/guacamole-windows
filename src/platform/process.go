@@ -7,9 +7,13 @@
 package platform
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -128,10 +132,45 @@ func (p *Process) Kill() error { return terminate(p) }
 // ErrNotStarted is returned when a command line is empty.
 var ErrNotStarted = errors.New("プロセスを開始できませんでした")
 
+// DefaultRunTimeout bounds every helper command GuacWin runs (sc.exe, reg.exe,
+// schtasks.exe, netsh.exe, taskkill.exe). A Windows helper can block for good:
+// the Task Scheduler answers nothing while its service starts, a service in the
+// middle of stopping holds sc.exe, and an antivirus filter can hold the pipe.
+// The settings app called these while drawing its window, so one blocked helper
+// froze the whole window and looked like a broken installation.
+const DefaultRunTimeout = 15 * time.Second
+
+// ErrCommandTimeout is wrapped by RunTimeout when the helper had to be stopped.
+var ErrCommandTimeout = errors.New("ヘルパー コマンドが時間内に終わりませんでした")
+
 // Run executes a short lived helper command and returns its combined output.
-// Useful for sc.exe, netsh and taskkill.
+// It never blocks longer than DefaultRunTimeout.
 func Run(exe string, args ...string) ([]byte, error) {
-	cmd := exec.Command(exe, args...)
+	return RunTimeout(DefaultRunTimeout, exe, args...)
+}
+
+// RunTimeout is Run with an explicit limit. A zero or negative timeout waits
+// without a limit, which only a caller that is already bounded may ask for.
+func RunTimeout(timeout time.Duration, exe string, args ...string) ([]byte, error) {
+	ctx := context.Background()
+	cancel := func() {}
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+	}
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.SysProcAttr = sysProcAttr()
-	return cmd.CombinedOutput()
+	// Do not let a grandchild that inherited the pipe keep Wait blocked after
+	// the helper itself was stopped.
+	cmd.WaitDelay = 3 * time.Second
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	out := buf.Bytes()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return out, fmt.Errorf("%w: %s (%s)", ErrCommandTimeout, filepath.Base(exe), timeout)
+	}
+	return out, err
 }

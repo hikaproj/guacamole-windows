@@ -19,20 +19,52 @@ import (
 // adaptersScript asks Windows which TAP adapters exist. Get-NetAdapter is the
 // modern API; a machine without it (or with an empty answer) falls back to
 // Get-CimInstance, then to Get-WmiObject on Windows 7.
-const adaptersScript = `$ErrorActionPreference='SilentlyContinue';` +
+// utf8Prefix makes the PowerShell child write UTF-8 regardless of the console
+// code page. Without it an adapter called "イーサネット 2" arrives as the bytes
+// of code page 932, which Go reads as broken characters and which QEMU cannot
+// match either.
+const utf8Prefix = `$ErrorActionPreference='SilentlyContinue';` +
+	`try { [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false) } catch {};` +
+	`$OutputEncoding=[System.Text.UTF8Encoding]::new($false);`
+
+const adaptersScript = utf8Prefix +
 	`$filter='TAP-Windows|TAP-Win32|Wintun|OpenVPN';` +
 	`$list=@();` +
 	`if (Get-Command Get-NetAdapter -ErrorAction SilentlyContinue) {` +
-	`  $list = Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match $filter } | Select-Object @{N='NetConnectionID';E={$_.Name}},@{N='Name';E={$_.InterfaceDescription}},@{N='Status';E={$_.Status}};` +
+	`  $list = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match $filter } | Select-Object @{N='NetConnectionID';E={$_.Name}},@{N='Name';E={$_.InterfaceDescription}},@{N='Status';E={[string]$_.Status}});` +
 	`};` +
-	`if (-not $list) {` +
+	`if ($list.Count -eq 0) {` +
 	`  if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {` +
-	`    $list = Get-CimInstance -ClassName Win32_NetworkAdapter | Where-Object { $_.NetConnectionID -and $_.Name -match $filter } | Select-Object NetConnectionID,Name,DeviceID;` +
+	`    $list = @(Get-CimInstance -ClassName Win32_NetworkAdapter | Where-Object { $_.NetConnectionID -and $_.Name -match $filter } | Select-Object NetConnectionID,Name,DeviceID);` +
 	`  } else {` +
-	`    $list = Get-WmiObject -Class Win32_NetworkAdapter | Where-Object { $_.NetConnectionID -and $_.Name -match $filter } | Select-Object NetConnectionID,Name,DeviceID;` +
+	`    $list = @(Get-WmiObject -Class Win32_NetworkAdapter | Where-Object { $_.NetConnectionID -and $_.Name -match $filter } | Select-Object NetConnectionID,Name,DeviceID);` +
 	`  };` +
 	`};` +
-	`$list | ConvertTo-Json -Compress`
+	`ConvertTo-Json -InputObject @($list) -Compress`
+
+const reportScript = utf8Prefix +
+	`$filter='TAP-Windows|TAP-Win32|Wintun|OpenVPN';` +
+	`$list=@();` +
+	`if (Get-Command Get-NetAdapter -ErrorAction SilentlyContinue) {` +
+	`  $list = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match $filter } | Select-Object @{N='NetConnectionID';E={$_.Name}},@{N='Name';E={$_.InterfaceDescription}},@{N='Status';E={[string]$_.Status}});` +
+	`};` +
+	`if ($list.Count -eq 0) {` +
+	`  if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {` +
+	`    $list = @(Get-CimInstance -ClassName Win32_NetworkAdapter | Where-Object { $_.NetConnectionID -and $_.Name -match $filter } | Select-Object NetConnectionID,Name,DeviceID);` +
+	`  } else {` +
+	`    $list = @(Get-WmiObject -Class Win32_NetworkAdapter | Where-Object { $_.NetConnectionID -and $_.Name -match $filter } | Select-Object NetConnectionID,Name,DeviceID);` +
+	`  };` +
+	`};` +
+	`$bridges=@();` +
+	`$members=@();` +
+	`if (Get-Command Get-NetAdapter -ErrorAction SilentlyContinue) {` +
+	`  $bridges = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'Multiplexor|Bridge' -or $_.Name -match 'Bridge|ブリッジ' } | Select-Object -ExpandProperty Name);` +
+	`};` +
+	`if (Get-Command Get-NetAdapterBinding -ErrorAction SilentlyContinue) {` +
+	`  $members = @(Get-NetAdapterBinding -ComponentID ms_bridge | Where-Object { $_.Enabled } | Select-Object -ExpandProperty Name);` +
+	`};` +
+	`ConvertTo-Json -Compress -Depth 4 -InputObject ([pscustomobject]@{` +
+	`  adapters=@($list); bridges=@($bridges); bridgeMembers=@($members) })`
 
 // Adapters lists the TAP adapters Windows currently has, using the connection
 // name QEMU's ifname= expects.
@@ -60,6 +92,167 @@ func Adapters() ([]Adapter, error) {
 	}
 	text := strings.TrimSpace(strings.TrimPrefix(out.String(), "\ufeff"))
 	return ParseAdaptersJSON([]byte(text))
+}
+
+// Network reads the adapters, the bridges and the bridge bindings in one
+// PowerShell call, so the settings page and `guacwin doctor` can say whether
+// the TAP adapter is actually part of a bridge.
+func Network() (NetworkReport, error) {
+	exe, err := powerShell()
+	if err != nil {
+		return NetworkReport{}, err
+	}
+	var out, errBuf bytes.Buffer
+	p, err := platform.Start("tap-report", "", os.Environ(), &out, &errBuf, exe,
+		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", reportScript)
+	if err != nil {
+		return NetworkReport{}, fmt.Errorf("TAP アダプターを列挙できません: %w", err)
+	}
+	if !p.Wait(30 * time.Second) {
+		_ = p.Kill()
+		return NetworkReport{}, errors.New("TAP アダプターの列挙が時間内に終わりませんでした")
+	}
+	if p.ExitCode() != 0 {
+		detail := strings.TrimSpace(errBuf.String())
+		if detail == "" {
+			detail = fmt.Sprintf("終了コード %d", p.ExitCode())
+		}
+		return NetworkReport{}, fmt.Errorf("TAP アダプターを列挙できません: %s", detail)
+	}
+	text := strings.TrimSpace(strings.TrimPrefix(out.String(), "\ufeff"))
+	report, err := ParseNetworkReportJSON([]byte(text))
+	if err != nil {
+		return NetworkReport{}, err
+	}
+	return report, nil
+}
+
+// RenameAdapter changes the connection name Windows shows, which is the name
+// QEMU's ifname= has to match. Rename-NetAdapter needs administrator rights and
+// refuses a name another adapter already uses, so the caller suggests an unused
+// ASCII name (SuggestedAdapterName) and reports the failure text.
+func RenameAdapter(oldName, newName string) error {
+	oldName = strings.TrimSpace(oldName)
+	newName = strings.TrimSpace(newName)
+	if oldName == "" || newName == "" {
+		return errors.New("変更前と変更後の TAP アダプター名が必要です")
+	}
+	if strings.EqualFold(oldName, newName) {
+		return nil
+	}
+	if !QEMUSafeName(newName) {
+		return fmt.Errorf("新しい TAP アダプター名は半角英数字にしてください (QEMU は日本語の名前を開けません): %q", newName)
+	}
+	if !platform.IsAdmin() && !platform.RunningAsSystem() {
+		return platform.ErrElevationRequired
+	}
+	exe, err := powerShell()
+	if err != nil {
+		return err
+	}
+	script := `$ErrorActionPreference='Stop'; ` +
+		`Rename-NetAdapter -Name '` + strings.ReplaceAll(oldName, `'`, `''`) + `' -NewName '` +
+		strings.ReplaceAll(newName, `'`, `''`) + `' -ErrorAction Stop; 'ok'`
+	var out, errBuf bytes.Buffer
+	p, err := platform.Start("tap-rename", "", os.Environ(), &out, &errBuf, exe,
+		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
+	if err != nil {
+		return fmt.Errorf("TAP アダプターの名前を変更できません: %w", err)
+	}
+	if !p.Wait(30 * time.Second) {
+		_ = p.Kill()
+		return errors.New("TAP アダプターの名前変更が時間内に終わりませんでした")
+	}
+	if p.ExitCode() != 0 {
+		detail := strings.TrimSpace(errBuf.String())
+		if detail == "" {
+			detail = fmt.Sprintf("終了コード %d", p.ExitCode())
+		}
+		return fmt.Errorf("TAP アダプター %q の名前を %q に変更できません: %s", oldName, newName, detail)
+	}
+	// Confirm with the list Windows reports, not with the command's word.
+	adapters, err := Adapters()
+	if err != nil {
+		return err
+	}
+	for _, a := range adapters {
+		if strings.EqualFold(a.Name, newName) {
+			return nil
+		}
+	}
+	return fmt.Errorf("TAP アダプターの名前変更を確認できませんでした (変更後 %q が見つかりません)", newName)
+}
+
+// RenameElevated renames the adapter, asking for administrator rights through
+// the UAC prompt when this process does not have them.
+func RenameElevated(ctx context.Context, helperExe, oldName, newName, resultPath string, logf func(string, ...any)) (RenameResult, error) {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	if platform.IsAdmin() || platform.RunningAsSystem() {
+		if err := RenameAdapter(oldName, newName); err != nil {
+			return RenameResult{Error: err.Error()}, err
+		}
+		adapters, _ := Adapters()
+		logf("TAP アダプターの名前を %q から %q に変更しました (QEMU が開ける半角の名前です)", oldName, newName)
+		return RenameResult{OK: true, Adapters: adapters}, nil
+	}
+	if strings.TrimSpace(helperExe) == "" {
+		return RenameResult{}, errors.New("管理者権限で実行するプログラムの場所が分かりません")
+	}
+	if strings.TrimSpace(resultPath) == "" {
+		resultPath = filepath.Join(os.TempDir(), fmt.Sprintf("guacwin-tap-rename-%d.json", time.Now().UnixNano()))
+	}
+	_ = os.Remove(resultPath)
+	args := []string{"network", "tap-rename", "--apply", "--old", oldName, "--new", newName, "--result", resultPath}
+	logf("TAP アダプターの名前変更には管理者権限が必要です。UAC の確認が表示されたら「はい」を押してください")
+	code, runErr := platform.RunElevated(helperExe, args, 5*time.Minute)
+	res, readErr := ReadRenameResult(resultPath)
+	_ = os.Remove(resultPath)
+	if errors.Is(runErr, platform.ErrUACCancelled) {
+		return RenameResult{}, platform.ErrUACCancelled
+	}
+	if runErr != nil {
+		return RenameResult{}, runErr
+	}
+	if readErr == nil && !res.OK {
+		if res.Error != "" {
+			return res, errors.New(res.Error)
+		}
+		return res, fmt.Errorf("管理者権限の処理が失敗しました (終了コード %d)", code)
+	}
+	if code != 0 {
+		if res.Error != "" {
+			return res, errors.New(res.Error)
+		}
+		return res, fmt.Errorf("管理者権限の処理が失敗しました (終了コード %d)", code)
+	}
+	return res, nil
+}
+
+// ReadRenameResult reads the JSON the elevated helper wrote.
+func ReadRenameResult(path string) (RenameResult, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return RenameResult{}, err
+	}
+	var res RenameResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return RenameResult{}, err
+	}
+	return res, nil
+}
+
+// WriteRenameResult writes the JSON the parent reads back after the UAC prompt.
+func WriteRenameResult(path string, res RenameResult) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 // PowerShellexe finds the PowerShell Windows ships with.

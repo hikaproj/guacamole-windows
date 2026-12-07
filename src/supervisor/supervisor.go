@@ -117,6 +117,10 @@ type Supervisor struct {
 	netRefreshing bool
 	netWatchStop  chan struct{}
 
+	// tapLog remembers what QEMU said about the TAP adapter, so a start that
+	// ends without a guest address can explain the real reason.
+	tapLog *qemuTapLog
+
 	// ctrlMu serialises use of the appliance control channel. QEMU's serial
 	// socket accepts one client at a time, so a second query while the first
 	// runs would fail instead of waiting.
@@ -475,6 +479,12 @@ func (s *Supervisor) startGuacd() error {
 	}
 	plan := vm.AccelPlan(cfg.VM.Accel, detected)
 	s.bus.Addf("[guacwin] ネットワーク: %s", cfg.NetworkSummary())
+	// The single IP mode depends on an adapter QEMU can open. Check it here:
+	// a name QEMU cannot match used to produce a five minute wait for DHCP.
+	if err := s.tapPreflight(); err != nil {
+		s.fail(s.guacd, err)
+		return err
+	}
 
 	var lastErr error
 	for i, accel := range plan {
@@ -517,6 +527,12 @@ func (s *Supervisor) startGuacd() error {
 		}
 		break
 	}
+	if hint := s.tapHint(); hint != "" {
+		s.bus.Addf("[guacwin] %s", hint)
+		if lastErr != nil {
+			lastErr = fmt.Errorf("%w\n%s", lastErr, hint)
+		}
+	}
 	if errors.Is(lastErr, errProcessExited) {
 		// watch() already logged the exit and stored the detail; do not repeat
 		// it, just stop the start sequence here.
@@ -538,12 +554,16 @@ func (s *Supervisor) launchQemu(qemu, accel string) error {
 	s.setState(s.guacd, Starting, "QEMU を起動しています")
 
 	w := logbus.NewWriter(s.bus, "guacd | ")
+	tapLog := newQemuTapLog(w)
 	s.ensureDebugPorts()
+	s.mu.Lock()
+	s.tapLog = tapLog
+	s.mu.Unlock()
 	s.mu.Lock()
 	token := s.ctrlToken
 	s.mu.Unlock()
 	args := vm.ArgsWithToken(cfg, accel, token)
-	p, err := platform.Start("qemu", cfg.VMDir(), os.Environ(), w, w, qemu, args...)
+	p, err := platform.Start("qemu", cfg.VMDir(), os.Environ(), tapLog, tapLog, qemu, args...)
 	if err != nil {
 		s.fail(s.guacd, fmt.Errorf("QEMU を起動できません: %w", err))
 		return err

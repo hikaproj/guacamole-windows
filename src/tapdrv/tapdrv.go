@@ -45,6 +45,19 @@ const (
 	maxDownload = 20 << 20
 )
 
+// DefaultAdapterName is the connection name GuacWin gives a TAP adapter it has
+// to rename.
+//
+// QEMU's Windows TAP backend (net/tap-win32.c) reads the connection name from
+// the registry with RegQueryValueExA, which returns it in the system ANSI code
+// page, and compares that with strcmp against the value from its command line,
+// which Go passes as UTF-8. A name with Japanese characters ("イーサネット 2",
+// "ローカル エリア接続") therefore never matches, QEMU prints
+// "tap: Could not open 'イーサネット 2'" and the appliance gets no network, even
+// though the adapter exists and its driver is fine. An ASCII name is the only
+// form both sides agree on.
+const DefaultAdapterName = "GuacWin-TAP"
+
 // Adapter is one TAP adapter Windows reports.
 type Adapter struct {
 	// Name is the connection name (NetConnectionID), which is what QEMU's
@@ -56,6 +69,92 @@ type Adapter struct {
 	DeviceID string `json:"deviceId,omitempty"`
 	// Status is "Up", "Disconnected", ... when Windows reports it.
 	Status string `json:"status,omitempty"`
+}
+
+// QEMUSafeName reports whether QEMU can open an adapter with this connection
+// name: printable ASCII only, and no comma (the -netdev option separates its
+// values with commas).
+func QEMUSafeName(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	if strings.Contains(name, ",") {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// NetworkReport is everything the single IP mode needs to know about the
+// Windows side: the TAP adapters, the network bridges, and which adapters are
+// inside a bridge.
+type NetworkReport struct {
+	// Adapters are the TAP adapters Windows has.
+	Adapters []Adapter `json:"adapters"`
+	// Bridges are the names of Windows "Network Bridge" adapters.
+	Bridges []string `json:"bridges,omitempty"`
+	// Members are the adapters Windows has bound to the bridge component
+	// (ms_bridge), i.e. the adapters a bridge is built from.
+	Members []string `json:"bridgeMembers,omitempty"`
+	// Problems lists parts Windows could not answer.
+	Problems []string `json:"problems,omitempty"`
+}
+
+// Bridged reports whether name is bound to a bridge. A TAP adapter that is not
+// in a bridge still lets QEMU start, but the appliance then has no way to the
+// LAN: DHCP gets no answer and no traffic crosses.
+func (r NetworkReport) Bridged(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, m := range r.Members {
+		if strings.EqualFold(strings.TrimSpace(m), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// ChooseAdapter picks the adapter the appliance should use.
+//
+// An adapter whose name QEMU can open wins; otherwise the first adapter is
+// returned with rename=true, and SuggestedAdapterName says what to rename it
+// to. An empty list returns nothing.
+func ChooseAdapter(adapters []Adapter) (name string, rename bool) {
+	if len(adapters) == 0 {
+		return "", false
+	}
+	for _, a := range adapters {
+		if QEMUSafeName(a.Name) {
+			return a.Name, false
+		}
+	}
+	return adapters[0].Name, true
+}
+
+// SuggestedAdapterName returns an ASCII connection name no adapter uses yet,
+// starting at DefaultAdapterName.
+func SuggestedAdapterName(adapters []Adapter) string {
+	used := map[string]bool{}
+	for _, a := range adapters {
+		used[strings.ToLower(strings.TrimSpace(a.Name))] = true
+	}
+	if !used[strings.ToLower(DefaultAdapterName)] {
+		return DefaultAdapterName
+	}
+	for i := 2; i < 100; i++ {
+		candidate := fmt.Sprintf("%s-%d", DefaultAdapterName, i)
+		if !used[strings.ToLower(candidate)] {
+			return candidate
+		}
+	}
+	return DefaultAdapterName
 }
 
 // Names renders the adapters as a comma separated list.
@@ -220,6 +319,80 @@ func WaitForAdapters(timeout time.Duration) ([]Adapter, error) {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// RenameResult is what the elevated rename helper writes for its parent.
+type RenameResult struct {
+	OK       bool      `json:"ok"`
+	Error    string    `json:"error,omitempty"`
+	Adapters []Adapter `json:"adapters,omitempty"`
+	Log      string    `json:"log,omitempty"`
+}
+
+// ParseNetworkReportJSON reads what the Windows report script prints: an object
+// with adapters, bridges and bridge members. PowerShell turns a one item array
+// into a single object, so both forms are accepted, and a plain adapter array
+// from Get-CimInstance is understood as well.
+func ParseNetworkReportJSON(data []byte) (NetworkReport, error) {
+	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(data)), "\ufeff"))
+	if text == "" || text == "null" {
+		return NetworkReport{}, nil
+	}
+	if strings.HasPrefix(text, "[") {
+		adapters, err := ParseAdaptersJSON([]byte(text))
+		if err != nil {
+			return NetworkReport{}, err
+		}
+		return NetworkReport{Adapters: adapters}, nil
+	}
+	var raw struct {
+		Adapters      json.RawMessage `json:"adapters"`
+		Bridges       json.RawMessage `json:"bridges"`
+		BridgeMembers json.RawMessage `json:"bridgeMembers"`
+	}
+	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+		return NetworkReport{}, err
+	}
+	report := NetworkReport{}
+	adapters, err := ParseAdaptersJSON(raw.Adapters)
+	if err != nil {
+		return NetworkReport{}, err
+	}
+	report.Adapters = adapters
+	if report.Bridges, err = parseStringList(raw.Bridges); err != nil {
+		return NetworkReport{}, err
+	}
+	if report.Members, err = parseStringList(raw.BridgeMembers); err != nil {
+		return NetworkReport{}, err
+	}
+	return report, nil
+}
+
+// parseStringList accepts a JSON string, an array of strings, or null.
+func parseStringList(data []byte) ([]string, error) {
+	text := strings.TrimSpace(string(data))
+	if text == "" || text == "null" {
+		return nil, nil
+	}
+	var list []string
+	if strings.HasPrefix(text, "[") {
+		if err := json.Unmarshal([]byte(text), &list); err != nil {
+			return nil, err
+		}
+	} else {
+		var one string
+		if err := json.Unmarshal([]byte(text), &one); err != nil {
+			return nil, err
+		}
+		list = []string{one}
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out, nil
 }
 
 // ParseAdaptersJSON reads the JSON Get-CimInstance prints. It accepts a single

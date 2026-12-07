@@ -39,6 +39,11 @@ type requestOrigin struct {
 	Client string
 	// Proxied is true when a forwarded header was honoured.
 	Proxied bool
+	// Published is true when the console was intentionally opened to another
+	// address: the all mode, or a request a trusted local reverse proxy
+	// forwarded. The null origin rule accepts such a host, because the console
+	// already accepts that anyone holding the address may reach it.
+	Published bool
 }
 
 // forwarded is the part of the proxy headers the console understands.
@@ -212,7 +217,7 @@ func (s *Server) resolveOrigin(r *http.Request) (requestOrigin, bool) {
 		// The port is published on purpose. A client on the LAN may send
 		// proxy headers, but they are not trusted: the browser's Host is what
 		// it actually opened.
-		return requestOrigin{Host: direct, Proto: "http", Client: r.RemoteAddr}, true
+		return requestOrigin{Host: direct, Proto: "http", Client: r.RemoteAddr, Published: true}, true
 
 	case config.ConsoleBindLoopbackProxy:
 		// Only a process on this machine may talk to the socket, which is
@@ -241,7 +246,7 @@ func (s *Server) resolveOrigin(r *http.Request) (requestOrigin, bool) {
 		if client == "" {
 			client = r.RemoteAddr
 		}
-		return requestOrigin{Host: host, Proto: proto, Client: client, Proxied: true}, true
+		return requestOrigin{Host: host, Proto: proto, Client: client, Proxied: true, Published: true}, true
 
 	default: // config.ConsoleBindLoopback
 		// No proxy may claim a different host in this mode. X-Forwarded-For
@@ -318,23 +323,79 @@ func safeMethod(method string) bool {
 	return false
 }
 
+// nullOrigin reports whether a browser sent no usable origin. A missing header
+// is what command line tools and the tray send; the literal "null" is what a
+// browser sends when the origin is opaque to it:
+//
+//   - a form post (a navigation) from a page whose Referrer-Policy is
+//     no-referrer, or a cross-origin form post under the same-origin policy,
+//   - a page opened from file://, a sandboxed iframe or an extension.
+//
+// Chrome and Edge send Origin: null for every plain form post from a page with
+// Referrer-Policy: no-referrer, which is why v1.1.4's equality check refused
+// every form button in the console while its fetch() buttons kept working.
+func nullOrigin(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || strings.EqualFold(value, "null")
+}
+
+// selfHosted reports whether the authority the browser used names this
+// computer: a loopback name, the machine name, or one of its addresses.
+func (o requestOrigin) selfHosted() bool {
+	if isLoopbackHostName(o.Host) {
+		return true
+	}
+	return selfNames()[normaliseName(hostWithoutPort(o.Host))]
+}
+
+// fetchSite is the Sec-Fetch-Site value of a request, lowercased. Browsers send
+// it to the console (127.0.0.1 and localhost count as trustworthy); command
+// line tools never do.
+func fetchSite(r *http.Request) string {
+	return strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+}
+
+// trustedNullOrigin decides a state changing request that carries no usable
+// Origin and no usable Referer.
+//
+// It is allowed only when the request is addressed to this computer and the
+// browser does not say it came from another site. A page on another site can
+// reach 127.0.0.1:38180 with a form post, but its request is cross-site: the
+// browsers that send Sec-Fetch-Site say so, and the per-run form token is still
+// required for anything that changes state. Denying "null" outright, as v1.1.4
+// did, refused the console's own form buttons instead.
+func (o requestOrigin) trustedNullOrigin(r *http.Request) bool {
+	if !o.selfHosted() && !o.Published {
+		return false
+	}
+	switch fetchSite(r) {
+	case "", "same-origin", "same-site", "none":
+		return true
+	}
+	return false
+}
+
 // originAllowed checks the Origin (or Referer) of a state changing request.
-// A request without either one is allowed: command line tools and the tray do
-// not send them, and the per-run token is still required. A browser always
-// sends Origin on cross-site and same-site POSTs, so a page on another site
-// cannot pass this check.
+//
+// The order is deliberate: a real Origin has to name this console; a real
+// Referer is the fallback when Origin is missing; and only when neither carries
+// a usable value does trustedNullOrigin decide. A cross-site request is refused
+// before any of that, because no page on another site has a reason to send a
+// POST to the management console.
 func (o requestOrigin) originAllowed(r *http.Request) bool {
 	if safeMethod(r.Method) {
 		return true
 	}
-	value := r.Header.Get("Origin")
-	if value == "" {
-		value = r.Header.Get("Referer")
+	if fetchSite(r) == "cross-site" {
+		return false
 	}
-	if value == "" {
-		return true
+	if origin := r.Header.Get("Origin"); !nullOrigin(origin) {
+		return o.sameOrigin(origin)
 	}
-	return o.sameOrigin(value)
+	if referer := r.Header.Get("Referer"); !nullOrigin(referer) {
+		return o.sameOrigin(referer)
+	}
+	return o.trustedNullOrigin(r)
 }
 
 // denyReason is the message shown when resolveOrigin refused a request.

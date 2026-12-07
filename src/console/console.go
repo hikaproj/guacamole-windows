@@ -181,6 +181,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/net-diag", s.handleNetDiag)
 	s.mux.HandleFunc("/api/tap-adapters", s.handleTapAdapters)
 	s.mux.HandleFunc("/api/tap-install", s.handleTapInstall)
+	s.mux.HandleFunc("/api/tap-rename", s.handleTapRename)
 	s.mux.HandleFunc("/api/guacd-probe", s.handleGuacdProbe)
 	s.mux.HandleFunc("/api/logs", s.handleLogStream)
 	s.mux.HandleFunc("/api/action", s.handleAction)
@@ -214,7 +215,12 @@ func (s *Server) handler() http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
+		// same-origin, not no-referrer: a browser sends Origin: null on a plain
+		// form post from a page whose policy is no-referrer (Chrome, Edge), and
+		// every form in the console (settings, connections, autostart) was then
+		// refused by the Origin check. same-origin still keeps the referrer
+		// inside this console and never sends it to another site.
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; form-action 'self'; frame-ancestors 'none'")
 		origin, ok := s.resolveOrigin(r)
@@ -228,13 +234,15 @@ func (s *Server) handler() http.Handler {
 			return
 		}
 		if !origin.originAllowed(r) {
-			sent := r.Header.Get("Origin")
-			if sent == "" {
-				sent = r.Header.Get("Referer")
-			}
-			s.bus.Addf("[guacwin] 管理コンソールの要求を拒否しました (理由=Origin 不一致, モード=%s, Host=%q, Origin/Referer=%q, RemoteAddr=%s)",
-				s.bindMode, r.Host, sent, r.RemoteAddr)
-			http.Error(w, originDeniedReason()+"\n受信した Host: "+r.Host+"\nOrigin/Referer: "+sent, http.StatusForbidden)
+			// Log every header the decision used, so the next report of a
+			// refused click says which one was wrong instead of "it said no".
+			s.bus.Addf("[guacwin] 管理コンソールの要求を拒否しました (理由=Origin 不一致, モード=%s, Host=%q, Origin=%q, Referer=%q, Sec-Fetch-Site=%q, RemoteAddr=%s)",
+				s.bindMode, r.Host, r.Header.Get("Origin"), r.Header.Get("Referer"), r.Header.Get("Sec-Fetch-Site"), r.RemoteAddr)
+			http.Error(w, originDeniedReason()+
+				"\n受信した Host: "+r.Host+
+				"\nOrigin: "+headerOrDash(r.Header.Get("Origin"))+
+				"\nReferer: "+headerOrDash(r.Header.Get("Referer"))+
+				"\nSec-Fetch-Site: "+headerOrDash(r.Header.Get("Sec-Fetch-Site")), http.StatusForbidden)
 			return
 		}
 		if origin.Proxied {
@@ -1897,6 +1905,15 @@ func (s *Server) handleSaveSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------------------------------------------------------------- helpers
+
+// headerOrDash renders a request header for a message, so a missing value is
+// visible as "(なし)" instead of an empty line.
+func headerOrDash(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "(なし)"
+	}
+	return v
+}
 
 // checkToken validates the per-run CSRF token from the header or the form.
 func (s *Server) checkToken(r *http.Request) bool {

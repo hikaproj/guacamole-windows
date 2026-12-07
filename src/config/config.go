@@ -467,6 +467,49 @@ func machineRoot() string {
 // writes the file back when it did not exist yet.
 func Load(root string) (*Config, error) { return load(root, "") }
 
+// LoadTolerantForExe loads the settings file the way the settings window needs
+// it: a value that does not pass Validate is reported instead of refused.
+//
+// The settings app is where a wrong value (an empty TAP adapter name, a broken
+// address, a missing GUI kernel path) gets corrected. Refusing to open while
+// the file holds one of them left the app unusable until a reinstall.
+func LoadTolerantForExe(root, exeDir string) (*Config, []string, error) {
+	c := Default(root)
+	path := FilePath(root)
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		var keys map[string]json.RawMessage
+		if json.Unmarshal(data, &keys) == nil {
+			if _, ok := keys["consoleBindMode"]; !ok {
+				c.ConsoleBindMode = ""
+			}
+		}
+		if err := json.Unmarshal(data, c); err != nil {
+			return nil, nil, fmt.Errorf("設定ファイルを読み取れません (%s): %w", path, err)
+		}
+	case errors.Is(err, os.ErrNotExist):
+		// keep defaults
+	default:
+		return nil, nil, fmt.Errorf("設定ファイルにアクセスできません (%s): %w", path, err)
+	}
+	c.Root = root
+	c.normalise()
+	if exeDir != "" {
+		c.AttachExe(exeDir)
+	}
+	var problems []string
+	if verr := c.Validate(); verr != nil {
+		problems = append(problems, verr.Error())
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if err := c.Save(); err != nil {
+			return nil, problems, err
+		}
+	}
+	return c, problems, nil
+}
+
 // LoadForExe is Load plus the knowledge of where guacwin.exe lives. Paths that
 // point into "runtime" are rebased onto <exeDir>\runtime when that folder
 // exists, which is how an installation below Program Files keeps its download

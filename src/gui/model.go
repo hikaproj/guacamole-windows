@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"guacwin/src/config"
 	"guacwin/src/platform"
@@ -117,6 +118,35 @@ func LoadConfig(root, exePath string) (*config.Config, error) {
 		exeDir = filepath.Dir(exePath)
 	}
 	return config.LoadForExe(root, exeDir)
+}
+
+// LoadConfigTolerant loads the settings even when a saved value does not pass
+// validation, returning the problems instead of failing. The window can then
+// open and the wrong value can be corrected in it.
+func LoadConfigTolerant(root, exePath string) (*config.Config, []string, error) {
+	exeDir := ""
+	if exePath != "" {
+		exeDir = filepath.Dir(exePath)
+	}
+	return config.LoadTolerantForExe(root, exeDir)
+}
+
+// QuarantineBrokenConfig moves a settings file that cannot be parsed out of the
+// way, so the window can start with defaults instead of refusing forever. It
+// returns the name the broken file was kept under.
+//
+// Nothing is deleted: the original bytes stay in the same folder with a
+// timestamp, and the repair is reported in the window's log.
+func QuarantineBrokenConfig(root string, now time.Time) (string, error) {
+	path := config.FilePath(root)
+	if _, err := os.Stat(path); err != nil {
+		return "", err
+	}
+	backup := path + ".broken-" + now.Format("20060102-150405")
+	if err := os.Rename(path, backup); err != nil {
+		return "", fmt.Errorf("壊れた設定ファイルを退避できません (%s): %w", path, err)
+	}
+	return backup, nil
 }
 
 // ModeIDs lists the four modes in the order the radio buttons show them.
@@ -274,6 +304,13 @@ func FormatStatus(cfg *config.Config, exePath string, st platform.AutoStartState
 		admin = "あり"
 	}
 	line("管理者権限", admin)
+	for i, problem := range st.Problems {
+		label := "読み取りの注意"
+		if i > 0 {
+			label = ""
+		}
+		line(label, problem)
+	}
 	return strings.TrimRight(b.String(), "\r\n")
 }
 

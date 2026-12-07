@@ -4,7 +4,7 @@
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.5" "-DPRODUCT_FILEVERSION=1.1.5.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.6" "-DPRODUCT_FILEVERSION=1.1.6.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
 ;
@@ -26,10 +26,10 @@ SetCompressor /SOLID lzma
 ; 64-bit view (SetRegView is called inside .onInit, WriteInstallRegistry and
 ; the uninstall section; the directive is not valid at file scope).
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.5"
+  !define PRODUCT_VERSION "1.1.6"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.5.0"
+  !define PRODUCT_FILEVERSION "1.1.6.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
@@ -1030,7 +1030,7 @@ Function NetworkPageLeave
     ${If} $1 == ""
       ${If} $7 == ${BST_CHECKED}
         Call TapInstallDriver
-        nsExec::ExecToStack '"$INSTDIR\guacwin.exe" network tap-adapters --first'
+        nsExec::ExecToStack '"$INSTDIR\guacwin.exe" network tap-adapters --first --rename'
         Pop $0
         Pop $1
       ${EndIf}
@@ -1062,7 +1062,10 @@ FunctionEnd
 ; so an empty field can be filled with the name QEMU's ifname= needs without
 ; asking the person to look it up in Windows.
 Function TapDetectAdapter
-  nsExec::ExecToStack '"$INSTDIR\guacwin.exe" network tap-adapters --first'
+  ; --rename changes a Japanese connection name ("イーサネット 2") to an ASCII
+  ; one: QEMU's TAP backend compares the name in the ANSI code page, so a
+  ; Japanese name can never match and the appliance would get no network.
+  nsExec::ExecToStack '"$INSTDIR\guacwin.exe" network tap-adapters --first --rename'
   Pop $0
   Pop $1
   ${If} $0 == 0
@@ -1100,6 +1103,13 @@ Function ApplySilentNetwork
     StrCpy $NetMode "nat"
   ${ElseIf} $R1 == "bridged"
     ${GetOptions} $R0 "/TAP=" $R2
+    ${If} $R2 == ""
+      ; A silent install without /TAP= uses the adapter Windows has, renamed to
+      ; an ASCII name when it was created with a Japanese one.
+      nsExec::ExecToStack '"$INSTDIR\guacwin.exe" network tap-adapters --first --rename'
+      Pop $0
+      Pop $R2
+    ${EndIf}
     ${GetOptions} $R0 "/IP_MODE=" $R3
     ${GetOptions} $R0 "/IP=" $R4
     ${GetOptions} $R0 "/PREFIX=" $R5

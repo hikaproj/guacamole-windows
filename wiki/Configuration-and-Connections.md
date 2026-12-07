@@ -98,14 +98,14 @@
 - どのモードでも、接続先 URL (トレイ、2 つ目のコンソール、サービス、ショートカット、
   `/api/status` の `consoleUrl`) は `http://127.0.0.1:38180/` のままです。
 
-## アプライアンスのネットワーク (v1.1.5)
+## アプライアンスのネットワーク (v1.1.6)
 
 `vm` の次の項目で、アプライアンスの繋ぎ方を選びます。
 
 | 項目 | 値 | 説明 |
 | --- | --- | --- |
 | `networkMode` | `nat` / `bridged` | `nat` は QEMU ユーザーモード (既定)。`bridged` は TAP アダプター経由で LAN の単独 IP |
-| `tapAdapter` | 例 `GuacWin TAP` | `bridged` で使う Windows の TAP アダプターの接続名 |
+| `tapAdapter` | 例 `GuacWin-TAP` | `bridged` で使う Windows の TAP アダプターの接続名 (**半角英数字**) |
 | `macAddress` | 例 `52:54:00:12:34:56` | `bridged` の MAC (省略時はこの値) |
 | `ipMode` | `dhcp` / `static` | `bridged` のアドレス取得方法 |
 | `ipAddress` | `192.168.1.50` | 静的 IP |
@@ -152,6 +152,40 @@ guacwin network tap-adapters --json
   同じ処理を行います。導入後は検出した接続名を TAP アダプター名に選べます。
 - `scripts\fetch-runtime.ps1 -InstallTapDriver` でも導入できます。
 
+### 接続名は半角にする (QEMU が日本語名を開けない理由)
+
+QEMU の Windows TAP バックエンドは、レジストリから接続名を `RegQueryValueExA` で ANSI
+コードページの文字列として読み、コマンド ラインの UTF-8 文字列と `strcmp` で比較します。
+そのため「イーサネット 2」「ローカル エリア接続」のような日本語の名前は決して一致せず、
+QEMU は `tap: Could not open 'イーサネット 2'` を出して **ネットワークなしで起動** します。
+GuacWin からは「DHCP のアドレスが取れない」ように見えていました。
+
+v1.1.6 はドライバ導入時に TAP アダプターを `GuacWin-TAP` (使用中なら `GuacWin-TAP-2` …) へ
+自動で変更します。既にある日本語名のアダプターは次で変更できます (UAC 昇格)。
+
+```
+guacwin network tap-rename                    # 検出した日本語名を GuacWin-TAP に変更
+guacwin network tap-rename --old "イーサネット 2" --new GuacWin-TAP
+guacwin network tap-adapters --first --rename # 必要なら変更してから接続名を出力
+```
+
+管理コンソール「設定」の「半角の名前に変更」も同じです。名前を変えてもアダプターの実体は
+同じなので、ブリッジ接続はそのまま使えます。
+
+### ブリッジ接続と起動前の点検
+
+TAP アダプターと物理 NIC を「ブリッジ接続」にしないと、QEMU は起動してもアプライアンスが
+LAN に出られず、DHCP の応答もありません。v1.1.6 は QEMU を起動する前に次を点検します。
+
+- TAP アダプター名が空でないか
+- その名前を QEMU が開けるか (半角英数字か)
+- その名前のアダプターが Windows にあるか
+- 「ネットワーク ブリッジ」に入っているか (`Get-NetAdapterBinding -ComponentID ms_bridge`)
+
+名前が使えない・見つからない場合は、DHCP の 5 分待ちをせずに理由と直し方を表示して停止します。
+ブリッジ未接続は警告として表示し、起動は続けます (`ncpa.cpl` で後からブリッジを作れば、
+アプライアンスを再起動するだけで使えます)。
+
 設定は `guacwin network` でも行えます。
 
 ```
@@ -160,7 +194,7 @@ guacwin network bridged --tap "GuacWin TAP" --ip-mode dhcp
 guacwin network bridged --tap "GuacWin TAP" --ip-mode static --ip 192.168.1.50 --prefix 24 --gateway 192.168.1.1 --dns 192.168.1.1,8.8.8.8
 ```
 
-## QEMU 内 SSH の設定 (v1.1.5)
+## QEMU 内 SSH の設定 (v1.1.6)
 
 `ssh` の次の項目で、一時 SSH の動きを決めます。
 

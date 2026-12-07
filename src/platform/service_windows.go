@@ -135,7 +135,13 @@ func setStatus(state, accepted, waitHint uint32) {
 // exists. A missing service makes sc.exe exit with a non-zero status, which is
 // the normal state for a first installation.
 func serviceInfo() (string, bool) {
-	out, err := Run("sc.exe", "query", ServiceName)
+	return serviceInfoWithin(Run)
+}
+
+// serviceInfoWithin is serviceInfo with a caller supplied command runner, so an
+// inspection with a budget can bound the query too.
+func serviceInfoWithin(run func(string, ...string) ([]byte, error)) (string, bool) {
+	out, err := run("sc.exe", "query", ServiceName)
 	return strings.TrimSpace(string(out)), err == nil
 }
 

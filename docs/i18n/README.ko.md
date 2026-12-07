@@ -32,7 +32,7 @@ GuacWin은 [Apache Guacamole](https://guacamole.apache.org/)을 Windows에서 �
 
 | | 관리자 설치 프로그램 | 사용자 설치 프로그램 | 포터블 |
 | --- | --- | --- | --- |
-| 파일 | `GuacWin-Setup-1.1.5.exe` | `GuacWin-Setup-User-1.1.5.exe` | `GuacWin-Portable-1.1.5.zip` |
+| 파일 | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
 | UAC | 필요 | **전혀 없음** | **없음** |
 | 프로그램 위치 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | 압축을 푼 폴더 |
 | 데이터 | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 폴더 안의 `data\` |
@@ -45,7 +45,7 @@ GuacWin은 [Apache Guacamole](https://guacamole.apache.org/)을 Windows에서 �
 
 ### 관리자 설치 프로그램
 
-1. `GuacWin-Setup-1.1.5.exe`를 실행하고 UAC에서 "예"를 누릅니다.
+1. `GuacWin-Setup-1.1.6.exe`를 실행하고 UAC에서 "예"를 누릅니다.
 2. 설치 언어(8개)를 고릅니다. 라이선스 페이지도 함께 바뀝니다.
 3. "자동 시작과 Windows 서비스" 페이지에서 시작 시점을 고릅니다: 현재 설정 유지,
    자동 시작 안 함, 로그온 전(서비스 자동 또는 지연 자동), 로그온 후(0/15/30/60/120초
@@ -60,22 +60,22 @@ GuacWin은 [Apache Guacamole](https://guacamole.apache.org/)을 Windows에서 �
 자동 설치:
 
 ```
-GuacWin-Setup-1.1.5.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.5.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.6.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/SKIP_RUNTIME`, `/CLEAN_RUNTIME`, `/REMOVE_DATA`도 사용할 수 있습니다.
 
 ### 사용자 설치 프로그램 (UAC 없음)
 
-1. `GuacWin-Setup-User-1.1.5.exe`를 실행합니다. 관리자 암호도 UAC도 없습니다.
+1. `GuacWin-Setup-User-1.1.6.exe`를 실행합니다. 관리자 암호도 UAC도 없습니다.
 2. 프로그램은 `%LOCALAPPDATA%\Programs\GuacWin`, 데이터는 `%LOCALAPPDATA%\GuacWin`에 설치됩니다.
 3. 자동 시작은 "로그온 후"만 선택할 수 있고 Windows 서비스는 등록하지 않습니다.
 4. 제거 시 HKCU 정보와 프로그램 폴더를 지우고 데이터 폴더를 남길지 묻습니다.
 
 ### 포터블
 
-1. `GuacWin-Portable-1.1.5.zip`을 원하는 폴더(USB 메모리 포함)에 풉니다.
+1. `GuacWin-Portable-1.1.6.zip`을 원하는 폴더(USB 메모리 포함)에 풉니다.
 2. `GuacWin-Portable.exe` 또는 `guacwin-tray.exe`를 실행합니다.
 3. 폴더 안에 `data\`, `runtime\`, `logs\`가 만들어집니다. 관리자 권한과 레지스트리가 필요 없습니다.
 4. 처음에는 `scripts\fetch-runtime.ps1`을 실행하거나 콘솔의 안내를 따릅니다.

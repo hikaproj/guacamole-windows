@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,8 +11,21 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
+
+// runTool runs a short lived Windows tool with a deadline. tasklist, netstat and
+// netsh take a moment on a busy machine, and a filter driver can hold them for
+// much longer; a status request must never wait for that.
+func runTool(timeout time.Duration, exe string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.SysProcAttr = sysProcAttr()
+	cmd.WaitDelay = 2 * time.Second
+	return cmd.CombinedOutput()
+}
 
 const processQueryLimitedInformation = 0x1000
 
@@ -110,7 +124,7 @@ func listProcesses() []ProcessInfo {
 	if len(procs) == 0 {
 		// A stripped image that does not answer the snapshot still has the task
 		// list; it is only used in that case.
-		out, err := exec.Command(systemExe("tasklist.exe"), "/FO", "CSV", "/NH").Output()
+		out, err := runTool(15*time.Second, systemExe("tasklist.exe"), "/FO", "CSV", "/NH")
 		if err != nil {
 			return nil
 		}
@@ -128,7 +142,7 @@ func listProcesses() []ProcessInfo {
 
 // tcpOwners lists TCP sockets with their owning process.
 func tcpOwners() []TCPOwner {
-	out, err := exec.Command(systemExe("netstat.exe"), "-ano", "-p", "tcp").Output()
+	out, err := runTool(15*time.Second, systemExe("netstat.exe"), "-ano", "-p", "tcp")
 	if err != nil {
 		return nil
 	}
@@ -171,7 +185,7 @@ func imageName(pid int) string {
 			return proc.Name
 		}
 	}
-	out, err := exec.Command(systemExe("tasklist.exe"), "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH").Output()
+	out, err := runTool(15*time.Second, systemExe("tasklist.exe"), "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH")
 	if err != nil {
 		return ""
 	}
@@ -188,7 +202,7 @@ func TerminateProcess(pid int) error {
 	if pid <= 0 {
 		return fmt.Errorf("無効な PID です: %d", pid)
 	}
-	if out, err := exec.Command(systemExe("taskkill.exe"), "/PID", strconv.Itoa(pid), "/T", "/F").CombinedOutput(); err != nil {
+	if out, err := runTool(20*time.Second, systemExe("taskkill.exe"), "/PID", strconv.Itoa(pid), "/T", "/F"); err != nil {
 		return fmt.Errorf("PID %d を終了できません: %v %s", pid, err, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -264,7 +278,7 @@ func DescribePort(port int) string {
 // reservedPortMessage explains an excluded port range when the port falls into
 // one (Hyper-V, WSL and Docker reserve blocks of ports at boot).
 func reservedPortMessage(port int) string {
-	out, err := exec.Command(systemExe("netsh.exe"), "int", "ipv4", "show", "excludedportrange", "protocol=tcp").Output()
+	out, err := runTool(15*time.Second, systemExe("netsh.exe"), "int", "ipv4", "show", "excludedportrange", "protocol=tcp")
 	if err != nil {
 		return ""
 	}

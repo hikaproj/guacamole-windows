@@ -110,6 +110,11 @@ func (c *ControlClient) Block(command string, timeout time.Duration) (string, er
 	}
 	var lines []string
 	for {
+		if len(lines) > 2000 {
+			// A report is a dozen lines. A guest that keeps talking must not
+			// keep this loop (and the console request behind it) going.
+			return strings.Join(lines, "\n"), fmt.Errorf("制御チャネルの応答が長すぎます (2000 行を超えました)")
+		}
 		line, err := c.line(timeout)
 		if err != nil {
 			return strings.Join(lines, "\n"), fmt.Errorf("制御チャネルの応答が途中で途切れました: %w", err)

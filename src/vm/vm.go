@@ -524,7 +524,11 @@ func ArgsWithToken(cfg *config.Config, accel, controlToken string) []string {
 		if mac == "" {
 			mac = DefaultMac
 		}
-		netdev = fmt.Sprintf("tap,id=net0,ifname=%s,script=no,downscript=no", cfg.VM.TapAdapter)
+		// -netdev separates its values with commas; QEMU's option parser reads
+		// a doubled comma as a literal one. A Windows connection name with a
+		// comma would otherwise be cut short and never match the adapter.
+		tapName := strings.ReplaceAll(cfg.VM.TapAdapter, ",", ",,")
+		netdev = fmt.Sprintf("tap,id=net0,ifname=%s,script=no,downscript=no", tapName)
 		netargs = []string{"-netdev", netdev, "-device", "virtio-net-pci,netdev=net0,mac=" + mac + ",romfile="}
 	}
 

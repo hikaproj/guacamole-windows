@@ -107,12 +107,15 @@ if [ "$SKIP_NSIS" -eq 0 ]; then
     else
         MAKENSIS=""
     fi
+    # -WX turns an NSIS warning into a failure; the release build uses it so a
+    # deprecated section flag or an unquoted path cannot slip into a release.
+    NSIS_FLAGS="${NSIS_FLAGS:--V2}"
     if [ -n "$MAKENSIS" ]; then
-        "$MAKENSIS" -V2 "-DPRODUCT_VERSION=$VERSION" "-DPRODUCT_FILEVERSION=$VERSION.0" installer/guacwin.nsi
+        "$MAKENSIS" $NSIS_FLAGS "-DPRODUCT_VERSION=$VERSION" "-DPRODUCT_FILEVERSION=$VERSION.0" installer/guacwin.nsi
         [ -f "$DIST/$SETUP" ] || die "dist/$SETUP が作られませんでした"
         log "dist/$SETUP を作成しました"
         log "ローカルユーザー用インストーラをコンパイルしています"
-        "$MAKENSIS" -V2 "-DPRODUCT_VERSION=$VERSION" "-DPRODUCT_FILEVERSION=$VERSION.0" installer/guacwin-user.nsi
+        "$MAKENSIS" $NSIS_FLAGS "-DPRODUCT_VERSION=$VERSION" "-DPRODUCT_FILEVERSION=$VERSION.0" installer/guacwin-user.nsi
         [ -f "$DIST/$SETUP_USER" ] || die "dist/$SETUP_USER が作られませんでした"
         log "dist/$SETUP_USER を作成しました"
     else

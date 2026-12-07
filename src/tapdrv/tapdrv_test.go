@@ -126,3 +126,95 @@ func TestMatchesTAP(t *testing.T) {
 		}
 	}
 }
+
+// TestQEMUSafeName covers the rule QEMU imposes: its Windows TAP backend reads
+// the connection name in the ANSI code page and compares it with strcmp against
+// a UTF-8 command line, so only printable ASCII can ever match.
+func TestQEMUSafeName(t *testing.T) {
+	safe := []string{"GuacWin-TAP", "Ethernet 3", "Local Area Connection", "tap0"}
+	for _, name := range safe {
+		if !QEMUSafeName(name) {
+			t.Fatalf("%q should be usable by QEMU", name)
+		}
+	}
+	unsafe := []string{"", "   ", "イーサネット 2", "ローカル エリア接続", "TAP,1", "TAPé", "TAP\t1"}
+	for _, name := range unsafe {
+		if QEMUSafeName(name) {
+			t.Fatalf("%q must not be treated as a name QEMU can open", name)
+		}
+	}
+}
+
+// TestChooseAdapterAndSuggestedName covers what the installer and the settings
+// page do when Windows created the adapter with a Japanese name.
+func TestChooseAdapterAndSuggestedName(t *testing.T) {
+	adapters := []Adapter{{Name: "イーサネット 2", Description: "TAP-Windows Adapter V9"}}
+	name, rename := ChooseAdapter(adapters)
+	if name != "イーサネット 2" || !rename {
+		t.Fatalf("ChooseAdapter = %q, %v; want the adapter with rename", name, rename)
+	}
+	if got := SuggestedAdapterName(adapters); got != DefaultAdapterName {
+		t.Fatalf("suggested = %q, want %q", got, DefaultAdapterName)
+	}
+
+	// An adapter QEMU can open wins over a Japanese one, so an existing
+	// working setup is never renamed for no reason.
+	mixed := []Adapter{{Name: "イーサネット 2"}, {Name: "GuacWin-TAP"}}
+	name, rename = ChooseAdapter(mixed)
+	if name != "GuacWin-TAP" || rename {
+		t.Fatalf("ChooseAdapter(mixed) = %q, %v", name, rename)
+	}
+
+	// A name that is taken gets a suffix.
+	taken := []Adapter{{Name: "イーサネット 2"}, {Name: DefaultAdapterName}}
+	if got := SuggestedAdapterName(taken); got != DefaultAdapterName+"-2" {
+		t.Fatalf("suggested = %q", got)
+	}
+
+	if name, _ := ChooseAdapter(nil); name != "" {
+		t.Fatalf("ChooseAdapter(nil) = %q", name)
+	}
+}
+
+// TestParseNetworkReportJSON covers the bridges and bridge members the single
+// IP mode needs, in both the array and the single object shapes PowerShell
+// prints.
+func TestParseNetworkReportJSON(t *testing.T) {
+	report, err := ParseNetworkReportJSON([]byte(`{
+		"adapters": [{"NetConnectionID":"GuacWin-TAP","Name":"TAP-Windows Adapter V9","Status":"Up"}],
+		"bridges": "Network Bridge",
+		"bridgeMembers": ["GuacWin-TAP","Ethernet"]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Adapters) != 1 || report.Adapters[0].Name != "GuacWin-TAP" {
+		t.Fatalf("adapters = %+v", report.Adapters)
+	}
+	if len(report.Bridges) != 1 || report.Bridges[0] != "Network Bridge" {
+		t.Fatalf("bridges = %+v", report.Bridges)
+	}
+	if !report.Bridged("GuacWin-TAP") {
+		t.Fatal("GuacWin-TAP should be reported as bridged")
+	}
+	if report.Bridged("Wi-Fi") {
+		t.Fatal("Wi-Fi is not a bridge member")
+	}
+
+	// A plain adapter array (the older Get-CimInstance fallback) still parses.
+	plain, err := ParseNetworkReportJSON([]byte(`[{"NetConnectionID":"GuacWin-TAP","Name":"TAP-Windows Adapter V9"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain.Adapters) != 1 || plain.Bridged("GuacWin-TAP") {
+		t.Fatalf("plain = %+v", plain)
+	}
+
+	empty, err := ParseNetworkReportJSON([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty.Adapters) != 0 || len(empty.Bridges) != 0 {
+		t.Fatalf("empty = %+v", empty)
+	}
+}

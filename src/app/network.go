@@ -34,6 +34,8 @@ func runNetwork(args []string) int {
 			return runInstallTap(args[1:])
 		case "tap-adapters", "tap-list", "list-tap":
 			return runTapAdapters(args[1:])
+		case "tap-rename", "tap-name", "rename-tap":
+			return runTapRename(args[1:])
 		}
 	}
 	root, asJSON, mode, opts, err := parseNetworkArgs(args)
@@ -120,6 +122,12 @@ func runNetwork(args []string) int {
 	} else if !errors.Is(err, tapdrv.ErrUnsupported) {
 		fmt.Printf("  検出した TAP  : %v\n", err)
 	}
+	if adapters, listErr := tapdrv.Adapters(); listErr == nil && len(adapters) > 0 {
+		if name, needsRename := tapdrv.ChooseAdapter(adapters); needsRename {
+			fmt.Printf("  注意          : TAP アダプター名 %q は日本語などの文字を含むため QEMU が開けません。"+
+				"'guacwin network tap-rename' で半角の名前に変更してください\n", name)
+		}
+	}
 	if cfg.Bridged() && cfg.IPModeValue() == config.IPModeStatic {
 		fmt.Printf("  IP: %s/%d ゲートウェイ %s DNS %s\n",
 			cfg.VM.IPAddress, cfg.VM.PrefixLength, orNone(cfg.VM.Gateway), orNone(cfg.VM.DNS))
@@ -139,18 +147,26 @@ type networkOption struct {
 // the installer call it to fill the adapter name instead of asking the person
 // to type a connection name they have to look up first.
 //
-//	guacwin network tap-adapters [--json] [--first]
+//	guacwin network tap-adapters [--json] [--first] [--rename]
+//
+// --first prints the connection name QEMU should use. --rename first renames an
+// adapter whose name QEMU cannot open (a Japanese connection name such as
+// "イーサネット 2") to an ASCII one, which is what the installer does so a
+// silent install does not end with a TAP adapter QEMU silently fails to open.
 func runTapAdapters(args []string) int {
 	asJSON := false
 	first := false
+	rename := false
 	for _, a := range args {
 		switch a {
 		case "--json":
 			asJSON = true
 		case "--first":
 			first = true
+		case "--rename":
+			rename = true
 		case "-h", "--help", "help":
-			fmt.Println("使い方: guacwin network tap-adapters [--json] [--first]")
+			fmt.Println("使い方: guacwin network tap-adapters [--json] [--first] [--rename]")
 			return 0
 		default:
 			if strings.HasPrefix(a, "-") {
@@ -159,7 +175,8 @@ func runTapAdapters(args []string) int {
 			}
 		}
 	}
-	adapters, err := tapdrv.Adapters()
+	report, err := tapdrv.Network()
+	adapters := report.Adapters
 	if err != nil && !errors.Is(err, tapdrv.ErrUnsupported) {
 		if asJSON {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -168,19 +185,34 @@ func runTapAdapters(args []string) int {
 		}
 		return 1
 	}
+	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
+	if first {
+		// The installer reads the name from stdout; a warning on the same
+		// stream would be taken as part of the name.
+		logf = func(string, ...any) {}
+	}
+	if rename {
+		adapters = renameForQEMU(adapters, logf)
+	}
+	chosen, chosenRename := tapdrv.ChooseAdapter(adapters)
 	if asJSON {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"ok":       true,
-			"adapters": adapters,
-			"names":    tapdrv.Names(adapters),
-			"driver":   tapDriverInfo(),
+			"ok":            true,
+			"adapters":      adapters,
+			"names":         tapdrv.Names(adapters),
+			"first":         chosen,
+			"qemuSafe":      !chosenRename,
+			"suggestedName": tapdrv.SuggestedAdapterName(adapters),
+			"bridges":       report.Bridges,
+			"bridgeMembers": report.Members,
+			"bridged":       report.Bridged(chosen),
+			"problems":      report.Problems,
+			"driver":        tapDriverInfo(),
 		})
 		return 0
 	}
 	if first {
-		if len(adapters) > 0 {
-			fmt.Print(adapters[0].Name)
-		}
+		fmt.Print(chosen)
 		return 0
 	}
 	if len(adapters) == 0 {
@@ -193,6 +225,166 @@ func runTapAdapters(args []string) int {
 		} else {
 			fmt.Println(a.Name)
 		}
+	}
+	for _, a := range adapters {
+		if !tapdrv.QEMUSafeName(a.Name) {
+			fmt.Printf("注意: %q は日本語などの文字を含むため QEMU が開けません。'guacwin network tap-rename' で %q に変更できます。\n",
+				a.Name, tapdrv.SuggestedAdapterName(adapters))
+		}
+	}
+	if chosen != "" && !report.Bridged(chosen) {
+		fmt.Printf("注意: %q は Windows のネットワーク ブリッジに入っていません。TAP アダプターと物理 NIC を「ブリッジ接続」でつながないと、アプライアンスは LAN に出られません (DHCP も応答しません)。\n", chosen)
+	}
+	return 0
+}
+
+// renameForQEMU renames the adapter QEMU cannot open to a free ASCII name and
+// returns the refreshed list.
+func renameForQEMU(adapters []tapdrv.Adapter, logf func(string, ...any)) []tapdrv.Adapter {
+	name, needsRename := tapdrv.ChooseAdapter(adapters)
+	if !needsRename {
+		return adapters
+	}
+	target := tapdrv.SuggestedAdapterName(adapters)
+	exe, err := os.Executable()
+	if err != nil {
+		logf("TAP アダプター名を変更できません: %v", err)
+		return adapters
+	}
+	if _, err := tapdrv.RenameElevated(context.Background(), exe, name, target, "", logf); err != nil {
+		if errors.Is(err, platform.ErrUACCancelled) {
+			logf("UAC がキャンセルされたため、TAP アダプター名は変更していません (QEMU は %q を開けません)", name)
+		} else {
+			logf("TAP アダプター名を変更できません: %v", err)
+		}
+		return adapters
+	}
+	refreshed, err := tapdrv.Adapters()
+	if err != nil {
+		return adapters
+	}
+	return refreshed
+}
+
+// runTapRename changes a TAP adapter's connection name to something QEMU can
+// open, through the UAC prompt when needed.
+//
+//	guacwin network tap-rename [--old NAME] [--new NAME] [--json]
+//	guacwin network tap-rename --apply --old NAME --new NAME [--result FILE]
+func runTapRename(args []string) int {
+	oldName, newName, resultPath := "", "", ""
+	apply, asJSON := false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name := a
+		if j := strings.IndexByte(a, '='); j > 0 {
+			name = a[:j]
+		}
+		value := func() (string, bool) {
+			if j := strings.IndexByte(a, '='); j > 0 {
+				return a[j+1:], true
+			}
+			if i+1 < len(args) {
+				i++
+				return args[i], true
+			}
+			return "", false
+		}
+		switch name {
+		case "--old":
+			oldName, _ = value()
+		case "--new":
+			newName, _ = value()
+		case "--result":
+			resultPath, _ = value()
+		case "--apply":
+			apply = true
+		case "--json":
+			asJSON = true
+		case "-h", "--help", "help":
+			fmt.Println("使い方: guacwin network tap-rename [--old NAME] [--new NAME] [--json]")
+			fmt.Println("  TAP アダプターの接続名を、QEMU が開ける半角の名前 (既定 " + tapdrv.DefaultAdapterName + ") に変更します。")
+			fmt.Println("  管理者でない場合は UAC の確認が開きます。")
+			return 0
+		default:
+			if strings.HasPrefix(a, "-") {
+				fmt.Fprintln(os.Stderr, "不明なオプションです: "+a)
+				return 2
+			}
+		}
+	}
+	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
+	report, listErr := tapdrv.Network()
+	if listErr != nil && !errors.Is(listErr, tapdrv.ErrUnsupported) {
+		logf("TAP アダプターを列挙できません: %v", listErr)
+	}
+	adapters := report.Adapters
+	if oldName == "" {
+		picked, needsRename := tapdrv.ChooseAdapter(adapters)
+		if picked == "" {
+			logf("TAP アダプターが見つかりません。'guacwin network install-tap' で公式ドライバを導入できます。")
+			return 1
+		}
+		if !needsRename {
+			if asJSON {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "changed": false, "name": picked, "adapters": adapters})
+			} else {
+				fmt.Printf("TAP アダプター %q は QEMU がそのまま開けます (名前の変更は不要です)。\n", picked)
+			}
+			return 0
+		}
+		oldName = picked
+	}
+	if newName == "" {
+		newName = tapdrv.SuggestedAdapterName(adapters)
+	}
+
+	if apply {
+		res := tapdrv.RenameResult{}
+		if err := tapdrv.RenameAdapter(oldName, newName); err != nil {
+			res.Error = err.Error()
+			logf("エラー: %v", err)
+		} else {
+			res.OK = true
+			res.Adapters, _ = tapdrv.Adapters()
+			logf("TAP アダプターの名前を %q から %q に変更しました", oldName, newName)
+		}
+		if werr := tapdrv.WriteRenameResult(resultPath, res); werr != nil {
+			logf("結果ファイルを書き込めません: %v", werr)
+		}
+		if !res.OK {
+			return 1
+		}
+		return 0
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	res, renameErr := tapdrv.RenameElevated(context.Background(), exe, oldName, newName, resultPath, logf)
+	if renameErr != nil {
+		if errors.Is(renameErr, platform.ErrUACCancelled) {
+			renameErr = errors.New("UAC がキャンセルされました。TAP アダプター名は変更していません")
+		}
+		if asJSON {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": renameErr.Error()})
+		} else {
+			fmt.Fprintln(os.Stderr, renameErr)
+		}
+		return 1
+	}
+	adapters, _ = tapdrv.Adapters()
+	if asJSON {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"ok": true, "changed": true, "oldName": oldName, "name": newName, "adapters": adapters,
+		})
+		return 0
+	}
+	fmt.Printf("TAP アダプターの名前を %q から %q に変更しました。設定画面の TAP アダプター名も確認してください。\n", oldName, newName)
+	if len(res.Adapters) > 0 && !report.Bridged(newName) {
+		fmt.Println("次に、TAP アダプターと物理 NIC を Windows の「ブリッジ接続」でつないでください。")
 	}
 	return 0
 }
@@ -261,7 +453,11 @@ func runInstallTap(args []string) int {
 			res.OK = false
 			res.Error = instErr.Error()
 		} else if adapters, listErr := tapdrv.WaitForAdapters(30 * time.Second); len(adapters) > 0 && listErr == nil {
-			res.Adapters = adapters
+			// This process is elevated, so the adapter Windows created with a
+			// Japanese connection name can be renamed here: QEMU cannot open
+			// such a name, and the installer would otherwise save a name that
+			// silently fails at start.
+			res.Adapters = renameForQEMU(adapters, logf)
 		}
 		if werr := tapdrv.WriteResult(resultPath, res); werr != nil {
 			logf("結果ファイルを書き込めません: %v", werr)
@@ -303,12 +499,28 @@ func runInstallTap(args []string) int {
 		}
 		return 1
 	}
-	adapters, _ := tapdrv.Adapters()
+	adapters := res.Adapters
+	if len(adapters) == 0 {
+		adapters, _ = tapdrv.Adapters()
+	}
+	// The elevated helper already renamed an adapter QEMU cannot open; if it
+	// could not (a cancelled prompt), try once more from here so the user sees
+	// the UAC question instead of a name that will not work.
+	if name, needsRename := tapdrv.ChooseAdapter(adapters); needsRename {
+		if exe, exeErr := os.Executable(); exeErr == nil {
+			if _, rerr := tapdrv.RenameElevated(context.Background(), exe, name, tapdrv.SuggestedAdapterName(adapters), "", logf); rerr == nil {
+				adapters, _ = tapdrv.Adapters()
+			} else if !errors.Is(rerr, platform.ErrUACCancelled) {
+				logf("TAP アダプター名を変更できません: %v", rerr)
+			}
+		}
+	}
 	if asJSON {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
 			"ok":       true,
 			"adapters": adapters,
 			"names":    tapdrv.Names(adapters),
+			"first":    func() string { n, _ := tapdrv.ChooseAdapter(adapters); return n }(),
 			"driver":   tapDriverInfo(),
 			"log":      res.Log,
 		})

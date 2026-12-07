@@ -32,6 +32,16 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 
+# Everything this script prints is read by GuacWin, which expects UTF-8. A
+# Japanese adapter name otherwise arrives as code page 932 bytes and is shown
+# as broken characters (and never matches what QEMU needs).
+try {
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+}
+catch {
+}
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
 $DriverVersion = "9.24.7-I601-Win10"
 $DriverFile = "tap-windows-" + $DriverVersion + ".exe"
 $DriverUrl = "https://build.openvpn.net/downloads/releases/" + $DriverFile
@@ -110,6 +120,66 @@ function Get-TapAdapters {
         Write-Say ("TAP アダプターを列挙できません: " + $_.Exception.Message)
     }
     return $names
+}
+
+# QEMU's Windows TAP backend reads the connection name in the ANSI code page
+# and compares it with strcmp against its UTF-8 command line, so only printable
+# ASCII names can be opened. A Japanese Windows names the adapter "ローカル
+# エリア接続" or "イーサネット 2", which QEMU then fails to open.
+function Test-AsciiName {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) {
+        return $false
+    }
+    if ($Name.Contains(",")) {
+        return $false
+    }
+    return ($Name -match "^[\x20-\x7E]+$")
+}
+
+function Get-AsciiTapName {
+    param([string[]]$Names)
+    $target = "GuacWin-TAP"
+    $taken = @($Names | ForEach-Object { $_.ToLowerInvariant() })
+    if ($taken -notcontains $target.ToLowerInvariant()) {
+        return $target
+    }
+    for ($i = 2; $i -lt 100; $i++) {
+        $candidate = $target + "-" + $i
+        if ($taken -notcontains $candidate.ToLowerInvariant()) {
+            return $candidate
+        }
+    }
+    return $target
+}
+
+# Renames the TAP adapter when its connection name cannot be used by QEMU and
+# returns the names Windows then reports. The driver is bound to the adapter,
+# not to its name, so an existing bridge keeps working across the rename.
+function Rename-TapAdapterIfNeeded {
+    $names = @(Get-TapAdapters)
+    if ($names.Count -eq 0) {
+        return $names
+    }
+    foreach ($name in $names) {
+        if (Test-AsciiName $name) {
+            return $names
+        }
+    }
+    $target = Get-AsciiTapName -Names $names
+    if (-not (Get-Command Rename-NetAdapter -ErrorAction SilentlyContinue)) {
+        Write-Say ("TAP アダプター名「" + $names[0] + "」は QEMU が開けません。Windows の「ネットワーク接続」で " + $target + " に変更してください。")
+        return $names
+    }
+    try {
+        Rename-NetAdapter -Name $names[0] -NewName $target -ErrorAction Stop
+        Write-Say ("TAP アダプター名を「" + $names[0] + "」から「" + $target + "」に変更しました (QEMU が開ける半角の名前)。")
+    }
+    catch {
+        Write-Say ("TAP アダプター名を変更できません: " + $_.Exception.Message)
+        Write-Say ("Windows の「ネットワーク接続」で " + $names[0] + " を " + $target + " に変更してください。")
+    }
+    return @(Get-TapAdapters)
 }
 
 function Get-Sha256 {
@@ -203,12 +273,25 @@ try {
     $existing = @(Get-TapAdapters)
     if (($existing.Count -gt 0) -and (-not $Force)) {
         Write-Say ("TAP アダプターは既にあります: " + ($existing -join ", "))
+        if (Test-IsAdmin) {
+            # An adapter installed by an earlier version may still carry a
+            # Japanese name that QEMU cannot open.
+            $existing = @(Rename-TapAdapterIfNeeded)
+            if ($existing.Count -gt 0) {
+                Write-Say ("使用する TAP アダプター: " + ($existing -join ", "))
+            }
+        }
         exit 0
     }
 
     if (-not (Test-IsAdmin)) {
         Write-Say "TAP ドライバの導入には管理者権限が必要です。UAC の確認で「はい」を押してください"
-        $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ("`"" + $PSCommandPath + "`""))
+        $scriptPath = $PSCommandPath
+        if ([string]::IsNullOrEmpty($scriptPath)) {
+            # Windows PowerShell 2.0 has no $PSCommandPath.
+            $scriptPath = $MyInvocation.MyCommand.Path
+        }
+        $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ("`"" + $scriptPath + "`""))
         if ($Force) {
             $arguments += "-Force"
         }
@@ -232,6 +315,7 @@ try {
         Start-Sleep -Seconds 2
     }
     if ($adapters.Count -gt 0) {
+        $adapters = @(Rename-TapAdapterIfNeeded)
         Write-Say ("TAP アダプター: " + ($adapters -join ", "))
         exit 0
     }

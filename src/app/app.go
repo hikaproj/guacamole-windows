@@ -833,11 +833,38 @@ func runDoctor(args []string) int {
 	fmt.Printf("ネットワーク     : %s\n", cfg.NetworkSummary())
 	if cfg.Bridged() {
 		fmt.Printf("  TAP アダプター  : %s\n", orNone(cfg.VM.TapAdapter))
-		if adapters, err := tapdrv.Adapters(); err == nil {
-			if len(adapters) == 0 {
+		if report, err := tapdrv.Network(); err == nil {
+			if len(report.Adapters) == 0 {
 				fmt.Println("  TAP の検出      : 見つかりません ('guacwin network install-tap' で導入できます)")
 			} else {
-				fmt.Printf("  TAP の検出      : %s\n", tapdrv.Names(adapters))
+				fmt.Printf("  TAP の検出      : %s\n", tapdrv.Names(report.Adapters))
+			}
+			configured := strings.TrimSpace(cfg.VM.TapAdapter)
+			found := false
+			for _, a := range report.Adapters {
+				if strings.EqualFold(strings.TrimSpace(a.Name), configured) {
+					found = true
+				}
+			}
+			switch {
+			case configured == "":
+				fmt.Println("  TAP の設定      : NG (TAP アダプター名が空です)")
+			case !found && len(report.Adapters) > 0:
+				fmt.Printf("  TAP の設定      : NG (設定の %q が見つかりません。検出した名前を設定してください)\n", configured)
+			case !tapdrv.QEMUSafeName(configured):
+				fmt.Printf("  TAP の設定      : NG (%q は日本語を含むため QEMU が開けません。'guacwin network tap-rename' で %q に変更してください)\n",
+					configured, tapdrv.SuggestedAdapterName(report.Adapters))
+			case found:
+				fmt.Println("  TAP の設定      : OK")
+			}
+			if configured != "" && !report.Bridged(configured) {
+				fmt.Printf("  TAP のブリッジ  : 未接続 (%q が Windows のネットワーク ブリッジに入っていません)\n", configured)
+				fmt.Println("                    ネットワーク接続 (ncpa.cpl) で TAP と物理 NIC を選び「ブリッジ接続」にしてください")
+			} else if configured != "" {
+				fmt.Println("  TAP のブリッジ  : OK")
+			}
+			for _, problem := range report.Problems {
+				fmt.Printf("  TAP の確認      : %s\n", problem)
 			}
 		} else {
 			fmt.Printf("  TAP の検出      : %v\n", err)
