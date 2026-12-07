@@ -154,7 +154,8 @@ def main() -> int:
         check("既定ポートの JSON", status_obj["guacamoleUrl"].endswith(":38080/guacamole/"), status_obj["guacamoleUrl"])
 
         pages = {
-            "/": ["ダッシュボード", "guacd (QEMU アプライアンス)", "実行環境の準備"],
+            "/": ["ダッシュボード", "guacd (QEMU アプライアンス)", "実行環境の準備",
+                  "QEMU 内デバッグ SSH", "アプライアンス内のネットワーク診断", "127.0.0.1:34823"],
             "/connections": ["接続を追加", "アカウント", "kubernetes"],
             "/properties": ["guacamole.properties", "guacd-hostname", "api-session-timeout"],
             "/xml": ["xml-editor", "user-mapping.xml", "XML の書き方"],
@@ -199,10 +200,29 @@ def main() -> int:
         status, _, headers = post(base + "/api/action", {"action": "bogus"}, token=token, content_type="application/json")
         check("不明な操作は 409", status == 409, str(status))
 
+        # Temporary guest SSH and the appliance network diagnostic: both talk to
+        # the running appliance over its control channel, so without QEMU they
+        # must report the failure instead of pretending to work.
+        status, _, _ = post(base + "/api/debug-ssh", {"action": "on"}, content_type="application/json")
+        check("一時 SSH はトークンなしでは拒否される", status == 403, str(status))
+        status, body, _ = post(base + "/api/debug-ssh", {"action": "on", "minutes": 15},
+                               token=token, content_type="application/json")
+        payload = json.loads(body)
+        check("一時 SSH はアプライアンス未起動を報告する",
+              status == 409 and payload.get("ok") is False and payload.get("debugSsh", {}).get("active") is False,
+              payload.get("error", "")[:70])
+        status, body, _ = post(base + "/api/net-diag", {"host": "10.0.2.2", "port": 3389},
+                               token=token, content_type="application/json")
+        payload = json.loads(body)
+        check("ネットワーク診断はアプライアンス未起動を報告する",
+              status == 409 and payload.get("ok") is False
+              and ("制御チャネル" in payload.get("error", "") or "起動していません" in payload.get("error", "")),
+              payload.get("error", "")[:70])
+
         # Settings round trip
         status, _, headers = post(
             base + "/settings/save",
-            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34833",
              "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
              "bindAddr": "127.0.0.1", "offlineGuacd": "on"},
         )
@@ -210,13 +230,13 @@ def main() -> int:
         with open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8") as fh:
             cfg = json.load(fh)
         check("設定が JSON に反映される",
-              cfg["tomcat"]["port"] == 38090 and cfg["vm"]["guacdPort"] == 34823 and cfg["vm"]["accel"] == "tcg")
+              cfg["tomcat"]["port"] == 38090 and cfg["vm"]["guacdPort"] == 34833 and cfg["vm"]["accel"] == "tcg")
 
         # Duplicate ports must be rejected
         before = open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8").read()
         status, _, _ = post(
             base + "/settings/save",
-            {"token": token, "tomcatPort": "38090", "shutdownPort": "38090", "guacdPort": "34823",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38090", "guacdPort": "34833",
              "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg", "bindAddr": "127.0.0.1"},
         )
         after = open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8").read()
@@ -227,7 +247,7 @@ def main() -> int:
         # registration is skipped with a notice instead of failing the save.
         status, _, headers = post(
             base + "/settings/save",
-            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34833",
              "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
              "bindAddr": "127.0.0.1", "offlineGuacd": "on",
              "autoStartMode": "after_logon", "autoStartDelaySeconds": "15"},
@@ -245,7 +265,7 @@ def main() -> int:
               and 'name="autoStartDelaySeconds"' in html and 'value="15"' in html)
         status, _, _ = post(
             base + "/settings/save",
-            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34833",
              "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
              "bindAddr": "127.0.0.1", "offlineGuacd": "on",
              "autoStartMode": "before_logon_delayed", "autoStartDelaySeconds": "30"},
@@ -256,7 +276,7 @@ def main() -> int:
               and autostart_cfg.get("autoStartDelaySeconds") == 30)
         status, _, _ = post(
             base + "/settings/save",
-            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34823",
+            {"token": token, "tomcatPort": "38090", "shutdownPort": "38095", "guacdPort": "34833",
              "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
              "bindAddr": "127.0.0.1", "offlineGuacd": "on",
              "autoStartMode": "after_logon", "autoStartDelaySeconds": "15"},
@@ -440,7 +460,7 @@ def main() -> int:
         # guacamole.properties round trip
         status, _, _ = post(
             base + "/properties/save",
-            {"token": token, "prop.guacd-hostname": "127.0.0.1", "prop.guacd-port": "34823",
+            {"token": token, "prop.guacd-hostname": "127.0.0.1", "prop.guacd-port": "34833",
              "prop.api-session-timeout": "90", "prop.log-level": "debug",
              "prop.case-sensitivity": "enabled", "extra": "my-extension: enabled"},
         )
@@ -448,7 +468,7 @@ def main() -> int:
         check("guacamole.properties を保存できる",
               status == 303 and "api-session-timeout: 90" in props and "my-extension: enabled" in props)
         check("guacd-port が JSON にも反映される",
-              json.load(open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8"))["vm"]["guacdPort"] == 34823)
+              json.load(open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8"))["vm"]["guacdPort"] == 34833)
 
         # XML editor API
         status, body = get(base + "/api/user-mapping-xml")

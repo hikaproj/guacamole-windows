@@ -195,7 +195,7 @@ out = os.path.join(dist, name)
 readme = """GuacWin guacd appliance (prebuilt) / GuacWin """ + version + """
 
   vmlinuz-virt               Alpine netboot kernel
-  guacd-initramfs.cpio.gz    Alpine RAM disk with guacamole-server baked in
+  guacd-initramfs.cpio.gz    Alpine RAM disk with guacamole-server and dropbear
 
 使い方: この 2 ファイルを GuacWin の runtime\\vm\\ に展開し、
         設定の「guacd を initramfs に同梱済み」を有効にしてください。
@@ -204,6 +204,9 @@ readme = """GuacWin guacd appliance (prebuilt) / GuacWin """ + version + """
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     zf.write(os.path.join(root, "runtime", "vm", "vmlinuz-virt"), "runtime/vm/vmlinuz-virt")
     zf.write(os.path.join(root, "runtime", "vm", "guacd-initramfs.cpio.gz"), "runtime/vm/guacd-initramfs.cpio.gz")
+    marker = os.path.join(root, "runtime", "vm", ".appliance")
+    if os.path.exists(marker):
+        zf.write(marker, "runtime/vm/.appliance")
     zf.writestr("README.txt", readme)
 print("    %-34s %6.1f MB" % (os.path.basename(out), os.path.getsize(out) / (1 << 20)))
 PY

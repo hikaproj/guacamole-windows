@@ -22,6 +22,7 @@
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
+VERSION="$(tr -d ' \t\r\n' < "$(cd "$(dirname "$0")/.." && pwd)/VERSION")"
 ALPINE_BRANCH="${ALPINE_BRANCH:-v3.25}"
 ALPINE_VERSION="${ALPINE_VERSION:-3.25.0}"
 MIRROR="${GUACWIN_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}"
@@ -119,11 +120,12 @@ if [ "$OFFLINE" -eq 1 ]; then
         --keys-dir "$KEYS" \
         --repository "${MIRROR}/${ALPINE_BRANCH}/main" \
         --repository "${MIRROR}/${ALPINE_BRANCH}/community" \
-        -U --no-scripts --no-cache add guacamole-server \
+        -U --no-scripts --no-cache add guacamole-server dropbear \
         || die "guacamole-server の導入に失敗しました"
 
     [ -x "${ROOTFS}/usr/sbin/guacd" ] || die "guacd が rootfs に入っていません"
     log "guacd: $(ls -l "${ROOTFS}/usr/sbin/guacd" | awk '{print $5}') バイト"
+    [ -x "${ROOTFS}/usr/sbin/dropbear" ] || log "注意: dropbear が入っていません (一時 SSH は使えません)"
 fi
 
 # --- 4. overlay: /init and the apk repository list ------------------------
@@ -144,10 +146,28 @@ mkdir -p "${ROOTFS}/etc/apk"
     printf 'built %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "${ROOTFS}/etc/guacwin-release"
 
+# /etc/guacwin-appliance is what the guest and the management console read: the
+# version decides whether an installed appliance is replaced on upgrade.
+BUILT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+{
+    printf 'version=%s\n' "$VERSION"
+    printf 'guacd=1.6.0\n'
+    printf 'alpine=%s\n' "$ALPINE_VERSION"
+    printf 'mode=%s\n' "$([ "$OFFLINE" -eq 1 ] && echo offline || echo netinstall)"
+    printf 'built=%s\n' "$BUILT"
+} > "${ROOTFS}/etc/guacwin-appliance"
+
 # --- 5. pack -------------------------------------------------------------
 OUT="${VM_DIR}/guacd-initramfs.cpio.gz"
 log "initramfs を作成しています (展開後 $(du -sh "$ROOTFS" | cut -f1))"
 python3 "${ROOT_DIR}/vm/cpio_tool.py" pack "$ROOTFS" "$OUT"
+
+# The marker next to the initramfs is what `guacwin vm prepare` compares with the
+# running version, so an older appliance is rebuilt instead of silently kept.
+{
+    printf 'version=%s built=%s alpine=%s guacamole=1.6.0 mode=%s\n' \
+        "$VERSION" "$BUILT" "$ALPINE_VERSION" "$([ "$OFFLINE" -eq 1 ] && echo offline || echo netinstall)"
+} > "${VM_DIR}/.appliance"
 
 ls -lh "$KERNEL" "$OUT"
 log "完了しました。'guacwin console' で起動できます。"

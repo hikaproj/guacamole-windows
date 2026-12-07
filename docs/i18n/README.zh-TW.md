@@ -25,12 +25,14 @@ GuacWin 讓 [Apache Guacamole](https://guacamole.apache.org/) 直接在 Windows 
 | 系統匣 | `guacwin-tray.exe`，純 Win32，檔案總管重新啟動後會自動重新註冊圖示 |
 | 嵌入式 Windows | 不使用 `wmic`；Go 使用 Win32 API，PowerShell 使用 `Get-CimInstance`；zip 解壓縮有三段備援 |
 | 相依性 | 僅 Go 標準函式庫（無 cgo、無外部 DLL） |
+| 臨時來賓 SSH | 預設關閉；主控台可用一次性密碼開啟 15/30/60 分鐘或 3 小時，僅監聽回環，並在 Guacamole 中加入指向該設備的 SSH 連線 |
+| 網路診斷 | 主控台讀取設備的 `ip addr`、路由與 DNS，並從來賓內部測試目標位址（10.0.2.2 是本機） |
 
 ## 三種版本
 
 | | 系統管理員安裝程式 | 目前使用者安裝程式 | 可攜版 |
 | --- | --- | --- | --- |
-| 檔案 | `GuacWin-Setup-1.1.2.exe` | `GuacWin-Setup-User-1.1.2.exe` | `GuacWin-Portable-1.1.2.zip` |
+| 檔案 | `GuacWin-Setup-1.1.3.exe` | `GuacWin-Setup-User-1.1.3.exe` | `GuacWin-Portable-1.1.3.zip` |
 | UAC | 需要 | **完全不需要** | **不需要** |
 | 程式位置 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | 解壓縮後的資料夾 |
 | 資料與設定 | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 資料夾內的 `data\` |
@@ -43,7 +45,7 @@ GuacWin 讓 [Apache Guacamole](https://guacamole.apache.org/) 直接在 Windows 
 
 ### 系統管理員安裝程式
 
-1. 執行 `GuacWin-Setup-1.1.2.exe`，在 UAC 提示中選「是」。
+1. 執行 `GuacWin-Setup-1.1.3.exe`，在 UAC 提示中選「是」。
 2. 選擇安裝語言（8 種），授權頁面也會跟著切換。
 3. 在「自動啟動與 Windows 服務」頁面選擇啟動時機：保持目前設定、不自動啟動、
    登入前（服務自動或延遲自動）、登入後（延遲 0/15/30/60/120 秒或任意秒數）。
@@ -56,22 +58,22 @@ GuacWin 讓 [Apache Guacamole](https://guacamole.apache.org/) 直接在 Windows 
 靜默安裝：
 
 ```
-GuacWin-Setup-1.1.2.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.2.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.3.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.3.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 也支援 `/SKIP_RUNTIME`、`/CLEAN_RUNTIME`、`/REMOVE_DATA`。
 
 ### 目前使用者安裝程式（免 UAC）
 
-1. 執行 `GuacWin-Setup-User-1.1.2.exe`，不需要系統管理員密碼，也不會出現 UAC。
+1. 執行 `GuacWin-Setup-User-1.1.3.exe`，不需要系統管理員密碼，也不會出現 UAC。
 2. 程式安裝到 `%LOCALAPPDATA%\Programs\GuacWin`，資料保存在 `%LOCALAPPDATA%\GuacWin`。
 3. 只能選擇「登入後」自動啟動，不註冊 Windows 服務。
 4. 解除安裝時會刪除 HKCU 登錄資訊與程式資料夾，並詢問是否保留資料資料夾。
 
 ### 可攜版
 
-1. 將 `GuacWin-Portable-1.1.2.zip` 解壓縮到任意資料夾（USB 隨身碟也可以）。
+1. 將 `GuacWin-Portable-1.1.3.zip` 解壓縮到任意資料夾（USB 隨身碟也可以）。
 2. 執行 `GuacWin-Portable.exe` 或 `guacwin-tray.exe`。
 3. 會在資料夾內建立 `data\`、`runtime\`、`logs\`，不需要系統管理員權限，也不寫登錄檔。
 4. 首次執行可用 `scripts\fetch-runtime.ps1` 或依主控台提示取得執行環境。

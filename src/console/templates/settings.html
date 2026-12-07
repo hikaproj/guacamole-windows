@@ -70,6 +70,14 @@
         <span>guacd ポート</span>
         <input type="number" name="guacdPort" min="1" max="65535" value="{{.Config.VM.GuacdPort}}">
       </label>
+      <label class="narrow">
+        <span>デバッグ SSH ポート (ループバック)</span>
+        <input type="number" name="sshPort" min="1" max="65535" value="{{.Config.VM.SSHPort}}">
+      </label>
+      <label class="narrow">
+        <span>制御チャネル ポート (ループバック)</span>
+        <input type="number" name="controlPort" min="1" max="65535" value="{{.Config.VM.ControlPort}}">
+      </label>
       <label>
         <span>待ち受けアドレス</span>
         <select name="bindAddr">
@@ -79,6 +87,7 @@
       </label>
     </div>
     <p class="hint">LAN に公開すると、同じネットワークの他の端末から Guacamole にアクセスできます。その場合は Windows ファイアウォールで Tomcat のポートを許可してください。</p>
+    <p class="hint">デバッグ SSH ポートと制御チャネル ポートは <code>127.0.0.1</code> のみで待ち受けます。デバッグ SSH は既定で停止しており、管理コンソールで一時的に有効にしたときだけ、この 2 つが使われます。</p>
 
     <h3 class="sub">guacd アプライアンス</h3>
     <div class="row">

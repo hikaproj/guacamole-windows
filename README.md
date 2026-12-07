@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.2">
+  <img src="assets/badges/version.svg" alt="version 1.1.3">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -55,7 +55,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.2.exe` | `GuacWin-Setup-User-1.1.2.exe` | `GuacWin-Portable-1.1.2.zip` |
+| ファイル | `GuacWin-Setup-1.1.3.exe` | `GuacWin-Setup-User-1.1.3.exe` | `GuacWin-Portable-1.1.3.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -98,18 +98,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.2)
+## 配布ファイル (v1.1.3)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.2.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.2.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.2.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.2.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.2.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.2.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.3.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.3.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.3.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.3.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.3.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.3.zip` | 完全なソースツリー |
 
 ---
 
@@ -117,7 +117,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.2.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.3.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
 3. 「管理コンソールの公開範囲」ページで、`127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` /
    `0.0.0.0` から選びます (既存の設定があるときは「現在の設定を変更しない」が既定)。
@@ -137,7 +137,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.2.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.3.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 「管理コンソールの公開範囲」も選べます。ただしこの版はファイアウォール規則を追加できないため、
    `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。
@@ -147,7 +147,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.2.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.3.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -211,8 +211,8 @@ Windows サービスは guacd と Tomcat だけでなく、**管理コンソー�
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.2.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.2.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.3.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.3.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/CONSOLE_BIND` は `loopback` / `loopback_proxy` / `all` (省略すると既存の `guacwin.json` を
@@ -367,6 +367,31 @@ QEMU のユーザーモードネットワーク (SLIRP, `10.0.2.0/24`) でつな
 `-netdev user` は `restrict=off` を明示しており、VM 内にファイアウォールや到達制限は
 ありません。`10.0.2.0/24` を LAN で実際に使っている場合だけ、そのセグメントの機器とは
 アドレスが重なるため、ホスト名か別のセグメントの IP を使ってください。
+
+### 繋がらないときは「アプライアンス内のネットワーク診断」
+
+ダッシュボードの「アプライアンス内のネットワーク診断」は、guacd が動いている Alpine の
+中で `ip addr` / `ip route` / `/etc/resolv.conf` を読み、指定した接続先へ TCP で届くかを
+確かめます。診断は QEMU のシリアル (制御チャネル) 経由なので、ゲストのネットワークが
+落ちていても動きます。
+
+- `iface=none` と出る: NIC ドライバか `-device` の問題です。ログの `[guacd-net]` 行を見てください。
+- アドレスはあるのに `NETTEST` が `unreachable`: ゲストから先 (ホストのルーティング、
+  LAN、相手側のファイアウォール) を確認してください。`10.0.2.2` は常にこの PC です。
+- `127.0.0.1` を入れた場合は、guacd から見たこの PC の `10.0.2.2` に読み替えて試します。
+
+### QEMU 内デバッグ SSH (既定 OFF)
+
+ダッシュボードの「QEMU 内デバッグ SSH」を有効にすると、guacd が動いている Alpine に
+`root` でログインできます。診断だけでは分からないときに使います。
+
+- 接続先は `127.0.0.1:34823` (この PC のループバックのみ) で、ゲスト内の 22 番に転送されます。
+  LAN には公開されません。
+- パスワードは有効にするたびに 14 文字のランダムな文字列を発行します。画面に表示されます。
+- 有効時間は 15 分 / 30 分 / 60 分 / 3 時間から選べます。時間が来るか、スタックを停止すると、
+  ゲスト側の `dropbear` が止まり、Guacamole の接続エントリも削除されます。
+- あわせて Guacamole に接続 `QEMU Debug SSH` が追加されます (プロトコル SSH、ホスト
+  `127.0.0.1`、ユーザー `root`、発行したパスワード)。Guacamole にログインし直すと一覧に出ます。
 
 ---
 

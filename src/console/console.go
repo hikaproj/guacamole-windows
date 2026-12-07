@@ -176,6 +176,8 @@ func (s *Server) routes() {
 	s.mux.Handle("/static/monaco/", http.StripPrefix("/static/monaco/", http.FileServer(http.FS(monacoFS))))
 	s.mux.HandleFunc("/icons/", s.handleIcon)
 	s.mux.HandleFunc("/api/status", s.handleStatus)
+	s.mux.HandleFunc("/api/debug-ssh", s.handleDebugSSH)
+	s.mux.HandleFunc("/api/net-diag", s.handleNetDiag)
 	s.mux.HandleFunc("/api/logs", s.handleLogStream)
 	s.mux.HandleFunc("/api/action", s.handleAction)
 	s.mux.HandleFunc("/api/open", s.handleOpen)
@@ -336,6 +338,12 @@ type pageData struct {
 	// Console describes where the management console listens and how this
 	// request reached it, for the settings card that picks the bind mode.
 	Console consoleView
+
+	// DebugSSH is the temporary SSH server state inside the appliance.
+	DebugSSH supervisor.DebugSSH
+	// ApplianceStale is true when the cached appliance was built by an older
+	// GuacWin and still runs the old guest init.
+	ApplianceStale bool
 }
 
 // consoleView feeds the "管理コンソールの公開範囲" card.
@@ -346,9 +354,9 @@ type consoleView struct {
 	RunningMode  string
 	RunningLabel string
 	Label        string
-	Listen      string
-	URL         string
-	LANURLs     []string
+	Listen       string
+	URL          string
+	LANURLs      []string
 	// RequestHost / RequestProto / Proxied describe this request: through a
 	// reverse proxy the browser's host differs from 127.0.0.1.
 	RequestHost  string
@@ -513,6 +521,7 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 			accountMinutes = rule.Normalize().Minutes
 		}
 	}
+	appliance := vm.Inspect(s.cfg)
 	return pageData{
 		Page:                    page,
 		Title:                   title,
@@ -521,7 +530,7 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		Commit:                  version.Commit,
 		Status:                  s.sup.Status(),
 		Config:                  s.cfg,
-		Appliance:               vm.Inspect(s.cfg),
+		Appliance:               appliance,
 		Mapping:                 m,
 		Account:                 account,
 		Accounts:                m.Users,
@@ -549,6 +558,8 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		AccountSessionMode:      accountMode,
 		AccountSessionMinutes:   accountMinutes,
 		Console:                 consoleInfo,
+		DebugSSH:                s.sup.DebugSSHStatus(),
+		ApplianceStale:          appliance.Stale,
 	}
 }
 
@@ -626,6 +637,9 @@ type statusDocument struct {
 	// script) see that a saved mode still waits for a restart.
 	ConsoleBind   string `json:"consoleBind"`
 	ConsoleListen string `json:"consoleListen"`
+	// DebugSSH is the temporary SSH state inside the appliance, so the page can
+	// show it live without reloading.
+	DebugSSH supervisor.DebugSSH `json:"debugSsh"`
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -636,6 +650,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Service:       s.service,
 		ConsoleBind:   s.bindMode,
 		ConsoleListen: s.cfg.ConsoleListenAddress(),
+		DebugSSH:      s.sup.DebugSSHStatus(),
 	})
 }
 
@@ -1428,6 +1443,8 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	atoi("tomcatPort", &c.Tomcat.Port)
 	atoi("shutdownPort", &c.Tomcat.ShutdownPort)
 	atoi("guacdPort", &c.VM.GuacdPort)
+	atoi("sshPort", &c.VM.SSHPort)
+	atoi("controlPort", &c.VM.ControlPort)
 	atoi("heapMB", &c.Tomcat.HeapMB)
 	atoi("memoryMB", &c.VM.MemoryMB)
 	atoi("cpus", &c.VM.CPUs)

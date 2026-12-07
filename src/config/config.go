@@ -28,10 +28,22 @@ const (
 	DefaultShutdownPort = 38005
 	DefaultGuacdPort    = 34822
 
+	// DefaultSSHPort is the loopback host port forwarded to the guest's SSH
+	// server (22) while the temporary debug SSH is switched on. Nothing listens
+	// on 22 in the guest unless the management console turns dropbear on.
+	DefaultSSHPort = 34823
+	// DefaultControlPort is the loopback host port of the appliance control
+	// channel (a QEMU serial chardev). GuacWin uses it to ask the guest for its
+	// network state, to test a connection target and to switch the temporary
+	// SSH on and off, which works even when the guest network is broken.
+	DefaultControlPort = 34824
+
 	// GuacdGuestPort is the port guacd listens on inside the Alpine appliance.
 	// QEMU forwards the host's DefaultGuacdPort to this guest port, so the host
 	// and guest numbers are intentionally different.
 	GuacdGuestPort = 4822
+	// SSHGuestPort is where dropbear listens inside the appliance.
+	SSHGuestPort = 22
 )
 
 // AutoStart modes chosen in the settings page.
@@ -127,6 +139,11 @@ type VMConfig struct {
 	CPUs     int `json:"cpus"`
 	// GuacdPort is the host port forwarded to the guest guacd.
 	GuacdPort int `json:"guacdPort"`
+	// SSHPort is the loopback host port forwarded to the guest's temporary SSH
+	// server. It stays bound but unused while the debug SSH is off.
+	SSHPort int `json:"sshPort"`
+	// ControlPort is the loopback host port of the appliance control channel.
+	ControlPort int `json:"controlPort"`
 	// Accel is "auto", "whpx" or "tcg".
 	Accel string `json:"accel"`
 	// Diskless installs guacamole-server at boot into the guest RAM disk. When
@@ -182,7 +199,7 @@ type Config struct {
 	ConsoleBindMode string `json:"consoleBindMode,omitempty"`
 	ConsolePort     int    `json:"consolePort"`
 	OpenBrowser     bool   `json:"openBrowser"`
-	AutoStart   bool   `json:"autoStart"`
+	AutoStart       bool   `json:"autoStart"`
 	// AutoStartMode is the OS-side registration chosen in the settings page.
 	// Empty means "not chosen yet": the console then reports the mode it
 	// detects from the service or the startup shortcut.
@@ -217,14 +234,16 @@ func Default(root string) *Config {
 		AutoStartMode:         "",
 		AutoStartDelaySeconds: 30,
 		VM: VMConfig{
-			Enabled:    true,
-			QemuExe:    filepath.Join("runtime", "qemu", "qemu-system-x86_64.exe"),
-			KernelPath: filepath.Join("runtime", "vm", "vmlinuz-virt"),
-			InitrdPath: filepath.Join("runtime", "vm", "guacd-initramfs.cpio.gz"),
-			MemoryMB:   512,
-			CPUs:       2,
-			GuacdPort:  DefaultGuacdPort,
-			Accel:      "auto",
+			Enabled:     true,
+			QemuExe:     filepath.Join("runtime", "qemu", "qemu-system-x86_64.exe"),
+			KernelPath:  filepath.Join("runtime", "vm", "vmlinuz-virt"),
+			InitrdPath:  filepath.Join("runtime", "vm", "guacd-initramfs.cpio.gz"),
+			MemoryMB:    512,
+			CPUs:        2,
+			GuacdPort:   DefaultGuacdPort,
+			SSHPort:     DefaultSSHPort,
+			ControlPort: DefaultControlPort,
+			Accel:       "auto",
 		},
 		Tomcat: TomcatConfig{
 			Home:         filepath.Join("runtime", "tomcat"),
@@ -515,6 +534,12 @@ func (c *Config) normalise() {
 	if c.VM.GuacdPort == 0 {
 		c.VM.GuacdPort = d.VM.GuacdPort
 	}
+	if c.VM.SSHPort == 0 {
+		c.VM.SSHPort = d.VM.SSHPort
+	}
+	if c.VM.ControlPort == 0 {
+		c.VM.ControlPort = d.VM.ControlPort
+	}
 	if c.VM.Accel == "" {
 		c.VM.Accel = d.VM.Accel
 	}
@@ -561,6 +586,8 @@ func (c *Config) Validate() error {
 		"Tomcat":     c.Tomcat.Port,
 		"Tomcat 停止用": c.Tomcat.ShutdownPort,
 		"guacd":      c.VM.GuacdPort,
+		"デバッグ SSH":   c.VM.SSHPort,
+		"制御チャネル":     c.VM.ControlPort,
 	}
 	for name, p := range ports {
 		if p < 1 || p > 65535 {
@@ -568,7 +595,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	seen := map[int]string{}
-	for _, name := range []string{"管理コンソール", "Tomcat", "Tomcat 停止用", "guacd"} {
+	for _, name := range []string{"管理コンソール", "Tomcat", "Tomcat 停止用", "guacd", "デバッグ SSH", "制御チャネル"} {
 		p := ports[name]
 		if other, dup := seen[p]; dup {
 			return fmt.Errorf("%s と %s が同じポート %d を使っています", other, name, p)

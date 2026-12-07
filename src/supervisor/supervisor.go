@@ -9,6 +9,7 @@
 package supervisor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -97,6 +98,16 @@ type Supervisor struct {
 	op      string
 	lastErr string
 	accel   string
+
+	// ctrlToken authenticates the appliance control channel of the current
+	// QEMU run. It is passed on the kernel command line and rotated per start.
+	ctrlToken string
+
+	// debug is the temporary SSH server state; debugMu keeps it apart from mu
+	// because the TTL timer and the console read it concurrently.
+	debugMu    sync.Mutex
+	debug      DebugSSH
+	debugTimer *time.Timer
 
 	// gw is the session gateway, present only while per-user session rules
 	// need it. It owns the public Tomcat port while Tomcat listens on the
@@ -225,6 +236,13 @@ func (s *Supervisor) fail(c *component, err error) {
 }
 
 func (s *Supervisor) startAll() {
+	// A temporary SSH connection left behind by a killed run must not survive
+	// into this one; the guest RAM disk no longer has the server, so the entry
+	// would only fail for the user later.
+	s.CleanupDebugSSH()
+	s.mu.Lock()
+	s.ctrlToken = vm.NewControlToken()
+	s.mu.Unlock()
 	s.bus.Addf("[guacwin] スタックを起動します")
 	if err := s.cfg.EnsureDirs(); err != nil {
 		s.fail(s.guacd, err)
@@ -385,6 +403,23 @@ func (s *Supervisor) startGuacd() error {
 		s.fail(s.guacd, err)
 		return err
 	}
+	// An appliance built by an older GuacWin still runs that version's guest
+	// init, so the network bring-up fixes and the temporary SSH would never
+	// reach the user. Rebuild it once, and keep the old image if that fails
+	// (offline machines can still start).
+	if st := vm.Inspect(cfg); st.Stale {
+		s.bus.Addf("[guacwin] アプライアンスが古いため作り直します (旧 %s / 新 %s)",
+			orUnknownVersion(st.Version), st.WantVersion)
+		s.setState(s.guacd, Starting, "guacd アプライアンスを更新しています")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		p := vm.Preparer{Cfg: cfg, Log: s.bus.Addf}
+		if err := p.Prepare(ctx); err != nil {
+			s.bus.Addf("[guacwin] アプライアンスの更新に失敗しました: %v (既存のイメージで続行します)", err)
+		} else {
+			s.bus.Addf("[guacwin] アプライアンスを更新しました (%s)", st.WantVersion)
+		}
+		cancel()
+	}
 	qemu := cfg.ResourcePath(cfg.VM.QemuExe)
 	if _, err := os.Stat(qemu); err != nil {
 		err := fmt.Errorf("QEMU が見つかりません: %s", qemu)
@@ -457,7 +492,10 @@ func (s *Supervisor) launchQemu(qemu, accel string) error {
 	s.setState(s.guacd, Starting, "QEMU を起動しています")
 
 	w := logbus.NewWriter(s.bus, "guacd | ")
-	args := vm.Args(cfg, accel)
+	s.mu.Lock()
+	token := s.ctrlToken
+	s.mu.Unlock()
+	args := vm.ArgsWithToken(cfg, accel, token)
 	p, err := platform.Start("qemu", cfg.VMDir(), os.Environ(), w, w, qemu, args...)
 	if err != nil {
 		s.fail(s.guacd, fmt.Errorf("QEMU を起動できません: %w", err))
@@ -653,6 +691,13 @@ func (s *Supervisor) watch(c *component, p *platform.Process, w *logbus.Writer) 
 
 func (s *Supervisor) stopAll() {
 	s.bus.Addf("[guacwin] スタックを停止します")
+	// Close the temporary SSH before QEMU goes away, so the guest password
+	// stops working and the Guacamole entry disappears with it.
+	if s.debugActive() {
+		if err := s.DisableDebugSSH(); err != nil {
+			s.bus.Addf("[guacwin] 一時 SSH の後処理で警告: %v", err)
+		}
+	}
 	// The gateway owns the public port; drop it first so a new start can bind
 	// it again immediately.
 	s.stopSessionGateway()

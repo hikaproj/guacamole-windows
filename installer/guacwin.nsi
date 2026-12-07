@@ -4,7 +4,7 @@
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.2" "-DPRODUCT_FILEVERSION=1.1.2.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.3" "-DPRODUCT_FILEVERSION=1.1.3.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
 ;
@@ -26,10 +26,10 @@ SetCompressor /SOLID lzma
 ; 64-bit view (SetRegView is called inside .onInit, WriteInstallRegistry and
 ; the uninstall section; the directive is not valid at file scope).
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.2"
+  !define PRODUCT_VERSION "1.1.3"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.2.0"
+  !define PRODUCT_FILEVERSION "1.1.3.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"

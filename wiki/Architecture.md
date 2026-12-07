@@ -75,7 +75,9 @@ Windows IoT / Embedded など) では起動に失敗します。GuacWin はそ�
 
 1. 設定を読み、`data\` `runtime\` `config\` の存在を確認する。
 2. QEMU を起動し、シリアルコンソールを管理コンソールのログに流す。
-3. ゲストの `/init` が virtio-net を読み込み、`10.0.2.15/24` を設定する。
+3. ゲストの `/init` が NIC ドライバ (virtio_net / e1000 / e1000e / vmxnet3) を読み込み、
+   インターフェースの出現を待ってから DHCP、失敗時は `10.0.2.15/24` と既定経路
+   `10.0.2.2` を設定し、`10.0.2.2` への ping で疎通を確認する。
 4. `guacd` が同梱されていなければ、Alpine のリポジトリから `guacamole-server` を導入する。
 5. ホストが `127.0.0.1:34822` の待ち受けを確認する (最大 300 秒)。
 6. Tomcat の `CATALINA_BASE` を用意し、`guacamole.war` をデプロイして java を起動する。
@@ -104,12 +106,38 @@ GuacWin はこの 1 点だけを仮想マシンで解決し、それ以外 (Web 
 | ファイル | 内容 |
 | --- | --- |
 | `vmlinuz-virt` | Alpine の netboot カーネル (約 13 MB) |
-| `guacd-initramfs.cpio.gz` | Alpine の `initramfs-virt` に `/init` と `etc/apk/repositories` を追加したもの (約 9.5 MB) |
+| `guacd-initramfs.cpio.gz` | Alpine の `initramfs-virt` に `/init`、`etc/apk/repositories`、`etc/guacwin-appliance` (バージョン) を追加したもの (約 9.5 MB) |
+| `.appliance` | その initramfs を作った GuacWin のバージョン。`guacwin vm prepare` が古いかどうかを判定する |
 
-`/init` は `vm\guacd-init.sh` です。proc/sys/dev をマウントし、virtio-net を読み込み、
-QEMU のユーザーモードネットワーク (`10.0.2.15/24`、GW `10.0.2.2`) を設定してから
-`guacd -f -b 0.0.0.0 -l 4822` を前面で実行します。ログはすべてシリアルコンソールに出るため、
-管理コンソールのログ欄にそのまま現れます。
+`/init` は `vm\guacd-init.sh` です。proc/sys/dev をマウントし、2 本目のシリアル
+(`/dev/ttyS1`) で制御チャネルを開き、NIC ドライバを読み込んでインターフェースを待ち、
+QEMU のユーザーモードネットワーク (`10.0.2.15/24`、GW `10.0.2.2`、DNS `10.0.2.3`) を
+設定してから `guacd -f -b 0.0.0.0 -l 4822` を前面で実行します。ログはすべてシリアル
+コンソールに出るため、管理コンソールのログ欄にそのまま現れます。
+
+### 制御チャネル (シリアル)
+
+QEMU の 2 本目のシリアルを `127.0.0.1:34824` の TCP で開き、ゲストの `/init` が
+`/dev/ttyS1` から 1 行ずつコマンドを読みます。起動ごとにランダムなトークンをカーネル
+コマンドライン (`guacwin.ctrl=...`) で渡し、一致しないコマンドは `ERR unauthorized` で
+拒否します。ネットワークが落ちていても使えるのが要点です。
+
+| コマンド | 返答 |
+| --- | --- |
+| `PING` | `RESULT ok <appliance version> <kernel>` |
+| `NET` | `NET-BEGIN` ... `NET-END` (ip addr / route / resolv.conf / ssh 状態) |
+| `PINGHOST <host>` | `RESULT ok|fail` |
+| `NETTEST <host> <port>` | `RESULT ok|fail` (ゲストからの TCP 接続) |
+| `DNS <name>` | `RESULT ok|fail` |
+| `SSH ON <user> <pw> <ttl>` | `RESULT ok 22 <ttl>` |
+| `SSH OFF` / `SSH STATUS` | `RESULT ok off` / `on|off` |
+
+### 一時 SSH
+
+オフライン版のアプライアンスには `dropbear` を同梱しています (netinstall 版は初回起動時に
+`guacamole-server` と一緒に導入します)。`dropbear` は既定では停止しており、制御チャネルで
+`SSH ON` を受けたときだけ、`/etc/shadow` に一時パスワードを書いて 22 番で起動します。
+`-P /run/dropbear.pid` で PID を残し、有効時間が来たらゲスト自身が `kill` します。
 
 オフライン版は `vm/build-guacd-image.sh --offline` (Linux) で作成します。
 `apk.static` を `--usermode` で使い、`guacamole-server` をあらかじめ rootfs に展開してから

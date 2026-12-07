@@ -18,15 +18,19 @@ package vm
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"guacwin/src/config"
+	"guacwin/src/version"
 	"guacwin/vm"
 )
 
@@ -43,6 +47,23 @@ const (
 // fileMarker records what the current initrd was built from, so `guacwin vm
 // prepare` can tell whether it has to rebuild.
 const fileMarker = ".appliance"
+
+// ApplianceVersion is the appliance version this build expects. An initramfs
+// prepared by an older GuacWin does not carry the current guest init (network
+// bring-up, control channel, temporary SSH), so it has to be replaced instead of
+// silently kept. The version is written into vm/.appliance by Prepare and by
+// vm/build-guacd-image.sh, and into /etc/guacwin-appliance inside the image.
+func ApplianceVersion() string { return version.Version }
+
+// NewControlToken returns the random token that protects the appliance control
+// channel for one QEMU run.
+func NewControlToken() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "guacwin"
+	}
+	return hex.EncodeToString(buf)
+}
 
 // URLs returns the mirror base, honouring GUACWIN_ALPINE_MIRROR.
 func mirror() string {
@@ -97,11 +118,24 @@ type Status struct {
 	KernelMB float64
 	InitrdMB float64
 	Built    string
+	// Version is the appliance version recorded next to the initramfs (empty
+	// when an older GuacWin produced it before versions were recorded).
+	Version string
+	// WantVersion is the version this GuacWin ships.
+	WantVersion string
+	// Stale is true when the files exist but were produced by an older GuacWin.
+	// Such an appliance keeps the old guest init, so the network fixes and the
+	// temporary SSH never reach the user until it is rebuilt.
+	Stale bool
 }
 
 // Inspect reports the appliance state without downloading anything.
 func Inspect(cfg *config.Config) Status {
-	st := Status{Kernel: cfg.ResourcePath(cfg.VM.KernelPath), Initrd: cfg.ResourcePath(cfg.VM.InitrdPath)}
+	st := Status{
+		Kernel:      cfg.ResourcePath(cfg.VM.KernelPath),
+		Initrd:      cfg.ResourcePath(cfg.VM.InitrdPath),
+		WantVersion: ApplianceVersion(),
+	}
 	if fi, err := os.Stat(st.Kernel); err == nil {
 		st.KernelMB = float64(fi.Size()) / (1 << 20)
 	}
@@ -109,18 +143,51 @@ func Inspect(cfg *config.Config) Status {
 		st.InitrdMB = float64(fi.Size()) / (1 << 20)
 	}
 	if data, err := os.ReadFile(filepath.Join(cfg.VMDir(), fileMarker)); err == nil {
-		st.Built = strings.TrimSpace(string(data))
+		marker := parseMarker(string(data))
+		st.Built = marker["built"]
+		st.Version = marker["version"]
 	}
 	st.Ready = Ready(cfg)
+	st.Stale = st.Ready && st.Version != st.WantVersion
 	return st
 }
 
+// parseMarker reads the key=value lines the appliance marker is made of. Older
+// versions wrote a single line of space separated pairs, so both are accepted.
+func parseMarker(text string) map[string]string {
+	out := map[string]string{}
+	for _, field := range strings.Fields(text) {
+		key, value, found := strings.Cut(field, "=")
+		if !found {
+			continue
+		}
+		out[strings.TrimSpace(key)] = strings.TrimSpace(value)
+	}
+	return out
+}
+
+// Stale reports that an existing appliance was produced by another GuacWin
+// version and should be rebuilt before use.
+func Stale(cfg *config.Config) bool { return Inspect(cfg).Stale }
+
 // Prepare downloads what is missing and assembles guacd-initramfs.cpio.gz.
+//
+// An existing appliance built by another GuacWin version is rebuilt, because it
+// still holds that version's guest init. That is what makes an upgrade actually
+// fix the network bring-up instead of leaving the old RAM disk in place.
 func (p Preparer) Prepare(ctx context.Context) error {
 	cfg := p.Cfg
 	dir := cfg.VMDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+
+	if !p.Force {
+		if st := Inspect(cfg); st.Stale {
+			p.logf("アプライアンスが古いため作り直します (検出 %s / このバージョン %s)",
+				orUnknown(st.Version), st.WantVersion)
+			p.Force = true
+		}
 	}
 
 	kernelDst := cfg.ResourcePath(cfg.VM.KernelPath)
@@ -153,10 +220,17 @@ func (p Preparer) Prepare(ctx context.Context) error {
 	//    libraries and the Alpine signing keys), so nothing else has to be
 	//    downloaded: the guest installs guacamole-server from the official
 	//    repository at boot unless the image was pre-baked offline.
+	//
+	//    The image carries /etc/guacwin-appliance so the guest and the console
+	//    can name the version, and the marker next to the initramfs records the
+	//    same version for the staleness check above.
 	base, err := os.ReadFile(baseDst)
 	if err != nil {
 		return err
 	}
+
+	appliance := fmt.Sprintf("version=%s\nguacd=%s\nalpine=%s\nmode=netinstall\nbuilt=%s\n",
+		ApplianceVersion(), GuacdVersion, AlpineVersion, time.Now().UTC().Format(time.RFC3339))
 
 	entries := []cpioEntry{
 		{Name: "init", Mode: 0o100755, Data: []byte(vmassets.InitScript)},
@@ -164,6 +238,7 @@ func (p Preparer) Prepare(ctx context.Context) error {
 			"%s/%s/main\n%s/%s/community\n", mirror(), AlpineBranch, mirror(), AlpineBranch))},
 		{Name: "etc/guacwin-release", Mode: 0o100644, Data: []byte(fmt.Sprintf(
 			"guacwin appliance\nAlpine %s\nGuacamole %s\n", AlpineVersion, GuacdVersion))},
+		{Name: "etc/guacwin-appliance", Mode: 0o100644, Data: []byte(appliance)},
 	}
 
 	p.logf("initramfs を組み立てています (展開後 約 %d MB)", len(base)/(1<<20))
@@ -176,8 +251,8 @@ func (p Preparer) Prepare(ctx context.Context) error {
 	}
 	p.logf("initramfs: %s (%.1f MB)", initrdDst, float64(len(merged))/(1<<20))
 
-	marker := fmt.Sprintf("built=%s alpine=%s guacamole=%s initrd_bytes=%d\n",
-		time.Now().Format(time.RFC3339), AlpineVersion, GuacdVersion, len(merged))
+	marker := fmt.Sprintf("version=%s built=%s alpine=%s guacamole=%s initrd_bytes=%d\n",
+		ApplianceVersion(), time.Now().Format(time.RFC3339), AlpineVersion, GuacdVersion, len(merged))
 	if err := writeFileAtomic(filepath.Join(dir, fileMarker), []byte(marker), 0o644); err != nil {
 		return err
 	}
@@ -263,6 +338,13 @@ func (p Preparer) get(ctx context.Context, url string) ([]byte, error) {
 func fileExists(path string, minSize int64) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Size() >= minSize
+}
+
+func orUnknown(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "unknown"
+	}
+	return v
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
@@ -367,8 +449,27 @@ func BiosDir(cfg *config.Config) string {
 	return ""
 }
 
-// Args builds the QEMU command line for the appliance.
+// Args builds the QEMU command line for the appliance. controlToken protects
+// the control channel on the second serial port; an empty token leaves the
+// channel unprotected (only used by tests).
 func Args(cfg *config.Config, accel string) []string {
+	return ArgsWithToken(cfg, accel, "")
+}
+
+// ArgsWithToken builds the QEMU command line with the per-run control token.
+func ArgsWithToken(cfg *config.Config, accel, controlToken string) []string {
+	appendLine := "console=ttyS0,115200 quiet loglevel=4"
+	if controlToken != "" {
+		appendLine += " guacwin.ctrl=" + controlToken
+	}
+	sshPort := cfg.VM.SSHPort
+	if sshPort == 0 {
+		sshPort = config.DefaultSSHPort
+	}
+	controlPort := cfg.VM.ControlPort
+	if controlPort == 0 {
+		controlPort = config.DefaultControlPort
+	}
 	args := []string{
 		"-name", "GuacWin-guacd",
 		"-machine", "q35",
@@ -383,14 +484,23 @@ func Args(cfg *config.Config, accel string) []string {
 		"-rtc", "base=utc",
 		"-kernel", cfg.ResourcePath(cfg.VM.KernelPath),
 		"-initrd", cfg.ResourcePath(cfg.VM.InitrdPath),
-		"-append", "console=ttyS0,115200 quiet loglevel=4",
+		"-append", appendLine,
 		// QEMU user-mode networking. restrict is explicitly off: guacd must be
 		// able to reach every address the host can reach (LAN 192.168/16,
 		// 10/8, 172.16/12, 169.254/16), and 10.0.2.2 must keep pointing at the
 		// host's loopback so a connection to "this PC" works.
-		"-netdev", fmt.Sprintf("user,id=net0,restrict=off,hostfwd=tcp:127.0.0.1:%d-:%d", cfg.VM.GuacdPort, config.GuacdGuestPort),
+		//
+		// The second hostfwd publishes the guest's temporary SSH server on
+		// loopback. dropbear is off by default, so the port refuses connections
+		// until the management console switches it on.
+		"-netdev", fmt.Sprintf("user,id=net0,restrict=off,hostfwd=tcp:127.0.0.1:%d-:%d,hostfwd=tcp:127.0.0.1:%d-:%d",
+			cfg.VM.GuacdPort, config.GuacdGuestPort, sshPort, config.SSHGuestPort),
 		"-device", "virtio-net-pci,netdev=net0,romfile=",
+		// serial0 is the guest console (guacd log). serial1 is the control
+		// channel the console talks to: it works even when the guest network is
+		// broken, which is exactly when a diagnosis is needed.
 		"-serial", "stdio",
+		"-serial", fmt.Sprintf("tcp:127.0.0.1:%d,server=on,wait=off,nodelay=on", controlPort),
 	}
 	if dir := BiosDir(cfg); dir != "" {
 		args = append(args, "-L", dir)
@@ -400,6 +510,24 @@ func Args(cfg *config.Config, accel string) []string {
 		args = append(args, cfg.VM.ExtraArgs...)
 	}
 	return args
+}
+
+// ControlAddress is the loopback address of the appliance control channel.
+func ControlAddress(cfg *config.Config) string {
+	port := cfg.VM.ControlPort
+	if port == 0 {
+		port = config.DefaultControlPort
+	}
+	return "127.0.0.1:" + strconv.Itoa(port)
+}
+
+// SSHAddress is the loopback address the temporary SSH server is published on.
+func SSHAddress(cfg *config.Config) string {
+	port := cfg.VM.SSHPort
+	if port == 0 {
+		port = config.DefaultSSHPort
+	}
+	return "127.0.0.1:" + strconv.Itoa(port)
 }
 
 // Summary is a one line description used in the console and in the CLI.

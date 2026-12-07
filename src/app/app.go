@@ -678,6 +678,9 @@ func runVM(args []string) int {
 		return 1
 	}
 	fmt.Println("guacd アプライアンスの準備が完了しました。")
+	if st := vm.Inspect(cfg); st.Ready {
+		fmt.Printf("  アプライアンスの版: %s\n", st.Version)
+	}
 	return 0
 }
 
@@ -711,6 +714,14 @@ func runDoctor(args []string) int {
 	check("QEMU ファームウェア", fileExists(filepath.Join(qemuDir, "bios-256k.bin")), filepath.Join(qemuDir, "bios-256k.bin"))
 	check("Alpine カーネル", fileExists(cfg.ResourcePath(cfg.VM.KernelPath)), cfg.ResourcePath(cfg.VM.KernelPath))
 	check("guacd initramfs", fileExists(cfg.ResourcePath(cfg.VM.InitrdPath)), cfg.ResourcePath(cfg.VM.InitrdPath))
+	if st := vm.Inspect(cfg); st.Ready {
+		if st.Stale {
+			fmt.Printf("  [!] アプライアンスの版: %s (このソフトは %s)。古い guest init のままなので 'guacwin vm prepare' で作り直してください\n",
+				orUnknownAppliance(st.Version), st.WantVersion)
+		} else {
+			fmt.Printf("  [OK] アプライアンスの版: %s\n", st.Version)
+		}
+	}
 	check("user-mapping.xml", fileExists(cfg.UserMappingPath()), cfg.UserMappingPath())
 	confXML := filepath.Join(cfg.TomcatBase(), "conf", "web.xml")
 	if _, err := os.Stat(confXML); err != nil {
@@ -998,4 +1009,13 @@ func signalContext() (context.Context, context.CancelFunc) {
 		}
 	}()
 	return ctx, cancel
+}
+
+// orUnknownAppliance keeps the doctor output readable when an appliance from an
+// older GuacWin did not record its version.
+func orUnknownAppliance(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "unknown"
+	}
+	return v
 }

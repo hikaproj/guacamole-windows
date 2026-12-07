@@ -73,6 +73,19 @@
   </div>
 </section>
 
+{{if .ApplianceStale}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>guacd アプライアンスを更新してください</h2>
+      <p class="muted small">今のアプライアンスは v{{.Appliance.Version}} で作られており、この v{{.Version}} のアプリ内ネットワーク修正と一時 SSH が入っていません。起動時に自動で作り直しますが、ここからでも実行できます</p>
+    </div>
+    <button class="btn" data-action="prepare-vm">{{icon "download"}}<span>アプライアンスを更新</span></button>
+  </header>
+</section>
+{{end}}
+
 {{if .NameIssues}}
 <section class="card attention">
   <header class="card-head">
@@ -119,6 +132,61 @@
   </ul>
 </section>
 {{end}}
+
+<section class="card" id="debug-ssh">
+  <header class="card-head">
+    <span class="icon-box">{{icon "terminal"}}</span>
+    <div>
+      <h2>QEMU 内デバッグ SSH</h2>
+      <p class="muted small">guacd が動いている Alpine に一時的にログインします。既定は OFF で、指定した時間が来るか停止すると自動で閉じます</p>
+    </div>
+    <span class="pill {{if .DebugSSH.Active}}ok{{else}}bad{{end}}" id="debug-ssh-state">{{if .DebugSSH.Active}}ON{{else}}OFF{{end}}</span>
+  </header>
+  <dl class="kv">
+    <dt>接続先 (この PC から)</dt><dd><code>127.0.0.1:{{.Config.VM.SSHPort}}</code> のループバックのみ</dd>
+    <dt>ユーザー</dt><dd>{{.DebugSSH.User}}</dd>
+    <dt>パスワード</dt><dd id="debug-ssh-password">{{if .DebugSSH.Active}}<code>{{.DebugSSH.Password}}</code>{{else}}有効にすると自動で発行されます{{end}}</dd>
+    {{if .DebugSSH.Active}}<dt>残り時間</dt><dd id="debug-ssh-remaining">{{.DebugSSH.Remaining}} 秒</dd>{{end}}
+    <dt>Guacamole の接続</dt><dd id="debug-ssh-conn">{{if .DebugSSH.Connection}}<code>{{.DebugSSH.Connection}}</code> を追加済み (Guacamole にログインし直すと表示されます){{else}}未追加{{end}}</dd>
+    <dt>状態</dt><dd id="debug-ssh-detail">{{if .DebugSSH.Detail}}{{.DebugSSH.Detail}}{{else}}停止しています{{end}}</dd>
+  </dl>
+  <div class="actions">
+    <label class="muted small" for="debug-ssh-ttl">有効時間</label>
+    <select id="debug-ssh-ttl" name="minutes">
+      <option value="15">15 分</option>
+      <option value="30" selected>30 分</option>
+      <option value="60">60 分</option>
+      <option value="180">3 時間</option>
+    </select>
+    <button class="btn primary" data-debug-ssh="on" {{if or (ne .Status.State "running") .DebugSSH.Active}}disabled{{end}}>{{icon "play"}}<span>一時的に ON</span></button>
+    <button class="btn" data-debug-ssh="off" {{if not .DebugSSH.Active}}disabled{{end}}>{{icon "stop"}}<span>OFF</span></button>
+    <a class="btn ghost" href="{{.Status.GuacamoleURL}}" target="_blank" rel="noopener">{{icon "open"}}<span>Guacamole を開く</span></a>
+    <span class="spacer"></span>
+    <span class="muted small" id="debug-ssh-result"></span>
+  </div>
+</section>
+
+<section class="card" id="net-diag">
+  <header class="card-head">
+    <span class="icon-box">{{icon "network"}}</span>
+    <div>
+      <h2>アプライアンス内のネットワーク診断</h2>
+      <p class="muted small">guacd から見た IP・経路・DNS と、接続先への疎通を確かめます。「つながらない」ときはまずここを見てください</p>
+    </div>
+  </header>
+  <div class="actions">
+    <label class="muted small" for="net-diag-host">接続先</label>
+    <input type="text" id="net-diag-host" name="host" placeholder="10.0.2.2 / 192.168.1.10" size="22">
+    <label class="muted small" for="net-diag-port">ポート</label>
+    <input type="text" id="net-diag-port" name="port" placeholder="3389" size="6">
+    <button class="btn" data-net-diag="1" {{if ne .Status.State "running"}}disabled{{end}}>{{icon "network"}}<span>診断する</span></button>
+    <span class="muted small">接続先を空にすると状態だけを表示します</span>
+  </div>
+  <p class="muted small">
+    <code>10.0.2.2</code> は guacd から見たこの PC です。<code>127.0.0.1</code> を指定すると <code>10.0.2.2</code> に読み替えます。LAN の IP (192.168.x.x / 10.x.x.x) は、この PC から届く範囲なら、そのまま guacd からも届きます
+  </p>
+  <pre class="log" id="net-diag-out">診断を実行すると、ここに結果が出ます</pre>
+</section>
 
 <section class="card">
   <header class="card-head">

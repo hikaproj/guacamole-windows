@@ -25,12 +25,14 @@ y ejecuta el `guacd` oficial dentro de un pequeño dispositivo Alpine Linux con 
 | Bandeja | `guacwin-tray.exe`, Win32 puro, vuelve a registrar el icono si se reinicia el Explorador |
 | Windows integrado | Sin `wmic`; API Win32 en Go y `Get-CimInstance` en PowerShell; tres alternativas para descomprimir |
 | Dependencias | Solo la biblioteca estándar de Go (sin cgo, sin DLL externas) |
+| SSH temporal en la invitada | Desactivado por defecto; la consola lo activa durante 15/30/60 minutos o 3 horas con una contraseña de un solo uso, solo en loopback, y agrega una conexión SSH de Guacamole al appliance |
+| Diagnóstico de red | La consola pide al appliance sus `ip addr`, rutas y DNS y prueba un destino desde la invitada (10.0.2.2 es este PC) |
 
 ## Las tres ediciones
 
 | | Instalador de administrador | Instalador por usuario | Portátil |
 | --- | --- | --- | --- |
-| Archivo | `GuacWin-Setup-1.1.2.exe` | `GuacWin-Setup-User-1.1.2.exe` | `GuacWin-Portable-1.1.2.zip` |
+| Archivo | `GuacWin-Setup-1.1.3.exe` | `GuacWin-Setup-User-1.1.3.exe` | `GuacWin-Portable-1.1.3.zip` |
 | UAC | Necesario | **Ninguno** | **Ninguno** |
 | Programa | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | la carpeta descomprimida |
 | Datos | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` en la carpeta |
@@ -43,7 +45,7 @@ y ejecuta el `guacd` oficial dentro de un pequeño dispositivo Alpine Linux con 
 
 ### Instalador de administrador
 
-1. Ejecute `GuacWin-Setup-1.1.2.exe` y responda Sí al UAC.
+1. Ejecute `GuacWin-Setup-1.1.3.exe` y responda Sí al UAC.
 2. Elija el idioma del instalador (8 idiomas); la licencia sigue esa elección.
 3. En la página "Inicio automático y servicio de Windows" elija el momento:
    mantener la configuración actual, no iniciar automáticamente, antes de iniciar
@@ -60,22 +62,22 @@ mismo lugar; una igual o más reciente se desinstala y se instala de nuevo, cons
 Instalación silenciosa:
 
 ```
-GuacWin-Setup-1.1.2.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.2.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.3.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.3.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 También se aceptan `/SKIP_RUNTIME`, `/CLEAN_RUNTIME` y `/REMOVE_DATA`.
 
 ### Instalador por usuario (sin UAC)
 
-1. Ejecute `GuacWin-Setup-User-1.1.2.exe`. Sin contraseña de administrador y sin UAC.
+1. Ejecute `GuacWin-Setup-User-1.1.3.exe`. Sin contraseña de administrador y sin UAC.
 2. El programa va a `%LOCALAPPDATA%\Programs\GuacWin` y los datos a `%LOCALAPPDATA%\GuacWin`.
 3. Solo se ofrece el inicio tras iniciar sesión; no se usa el servicio de Windows.
 4. El desinstalador borra la entrada HKCU y la carpeta del programa y pregunta si conservar los datos.
 
 ### Portátil
 
-1. Descomprima `GuacWin-Portable-1.1.2.zip` donde quiera, incluso en un USB.
+1. Descomprima `GuacWin-Portable-1.1.3.zip` donde quiera, incluso en un USB.
 2. Ejecute `GuacWin-Portable.exe` o `guacwin-tray.exe`.
 3. Se crean `data\`, `runtime\` y `logs\` dentro de la carpeta. Sin permisos de administrador
    y sin registro.
