@@ -244,7 +244,7 @@ func Run(args []string) int {
 
 	hInstance, _, _ := procGetModuleHandle.Call(0)
 	cls, _ := syscall.UTF16PtrFromString(className)
-	title, _ := syscall.UTF16PtrFromString("GuacWin 自動起動・サービス設定 " + version.Version)
+	title, _ := syscall.UTF16PtrFromString("GuacWin 自動起動設定 " + version.Version)
 
 	w.icon = loadAppIcon(cfg, 32)
 	w.font = createUIFont(w.scale)
@@ -299,7 +299,7 @@ func Run(args []string) int {
 	procShowWindow.Call(uintptr(w.hwnd), swShow)
 	procUpdateWindow.Call(uintptr(w.hwnd))
 	w.refreshStatus()
-	w.appendLog(fmt.Sprintf("GuacWin %s 自動起動・サービス設定", version.Version))
+	w.appendLog(fmt.Sprintf("GuacWin %s 自動起動設定", version.Version))
 	w.appendLog("インストール先: " + root)
 	if !platform.IsAdmin() {
 		w.appendLog("警告: 管理者権限がありません。サービス操作は失敗します。")

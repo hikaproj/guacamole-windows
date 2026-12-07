@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"guacwin/src/config"
 	"guacwin/src/guacxml"
 )
 
@@ -28,8 +29,15 @@ func (s *Server) handleDebugSSH(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Action string `json:"action"`
-		// Minutes is the lifetime the user picked. 0 keeps the default.
+		// Minutes is the lifetime the user picked. 0 keeps the saved default.
 		Minutes int `json:"minutes"`
+		// Indefinite opens the server without a lifetime (0 minutes is not
+		// enough to say that: leaving the field out keeps the saved default).
+		Indefinite bool `json:"indefinite"`
+		// Password and PasswordMode override the saved settings for this one
+		// request; empty means "use what is saved".
+		Password     string `json:"password"`
+		PasswordMode string `json:"passwordMode"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "リクエストが不正です"})
@@ -37,11 +45,19 @@ func (s *Server) handleDebugSSH(w http.ResponseWriter, r *http.Request) {
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {
 	case "on":
-		ttl := time.Duration(req.Minutes) * time.Minute
-		if ttl <= 0 {
-			ttl = 30 * time.Minute
+		ttl := s.cfg.SSHDuration()
+		if req.Indefinite {
+			ttl = 0
+		} else if req.Minutes > 0 {
+			ttl = time.Duration(req.Minutes) * time.Minute
 		}
-		st, err := s.sup.EnableDebugSSH(ttl)
+		password := s.cfg.FixedSSHPassword()
+		if strings.EqualFold(strings.TrimSpace(req.PasswordMode), config.SSHPasswordRandom) {
+			password = ""
+		} else if strings.TrimSpace(req.Password) != "" {
+			password = strings.TrimSpace(req.Password)
+		}
+		st, err := s.sup.EnableDebugSSH(ttl, password)
 		if err != nil {
 			writeJSONStatus(w, http.StatusConflict, map[string]any{
 				"ok": false, "error": err.Error(), "debugSsh": st,

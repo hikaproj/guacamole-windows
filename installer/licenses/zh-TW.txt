@@ -1,23 +1,56 @@
-MIT License (繁體中文說明)
+GuacWin 使用條款
 
-GuacWin 以 MIT 授權條款發布。本軟體不提供任何擔保；只要保留著作權聲明與
-本授權聲明，即可自由使用、複製、修改與再散布。
+安裝或使用 GuacWin（以下稱「本軟體」）即表示您同意本使用條款。如不同意，請取消
+安裝。
 
-GuacWin 在執行時會下載並使用以下第三方軟體。這些軟體不屬於 GuacWin 的 MIT
-授權範圍，仍依各自的授權條款。完整授權全文、版本與下載位置請見隨附的
-THIRD-PARTY-NOTICES.md。
+1. 適用範圍
+本軟體是在 Windows 上不需 WSL 或 Docker 即可執行 Apache Guacamole 的執行器。
+包含 guacwin.exe、guacwin-tray.exe、guacwin-autostart.exe、安裝程式、隨附的
+腳本與文件，以及在 QEMU 上執行的 guacd 虛擬機（以下稱「虛擬機」）。製作方為
+Hikaproj。
 
-  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
-  Apache Tomcat 9.0                           Apache License 2.0
-  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
-  QEMU                                        GPL v2
-  SDL3                                        zlib License
-  Alpine Linux 核心 / initramfs / BusyBox      GPL v2 等
-  Monaco Editor                               MIT License
+2. 授權
+本軟體以 MIT 授權條款提供。本條款與 MIT 授權條款不一致時，關於本軟體的使用、
+複製、修改與再散布，以 MIT 授權條款為準。MIT 授權條款原文列於本條款末尾。
 
+3. 使用條件
+1. 您須自行承擔使用本軟體的責任。
+2. 透過本軟體連線的對象（遠端桌面、SSH、VNC 等）必須是您有權存取的系統。
+3. 使用本軟體時，請遵守適用法律及您所屬組織的規定。
+4. 再散布本軟體時，請保留 MIT 授權條款的著作權聲明與授權聲明。
+
+4. 禁止事項
+1. 未經許可存取他人的電腦或網路，或協助他人如此做。
+2. 違反法律、公共秩序或侵害第三人權利的行為。
+3. 將修改後的本軟體冒充為 Hikaproj 所發布的版本。
+4. 在本軟體中加入惡意程式後散布。
+
+5. 第三方軟體
+本軟體會下載或隨附下列第三方軟體。它們不屬於本軟體 MIT 授權條款的範圍，各自
+依其授權條款。版本、全文與取得位置請見 THIRD-PARTY-NOTICES.md。
+
+  Apache Guacamole / guacamole-server   Apache License 2.0
+  Apache Tomcat 9                       Apache License 2.0
+  Eclipse Temurin JRE 21                GPL v2 with Classpath Exception
+  QEMU                                  GPL v2
+  SDL3                                  zlib License
+  Alpine Linux / BusyBox / dropbear     GPL v2 等
+  Monaco Editor                         MIT License
+
+6. 免責與無保證
+1. 本軟體依「現狀」提供，不作任何明示或默示的保證，包括對特定用途的適用性、
+   商品性與不侵權的保證。
+2. 對於因使用或無法使用本軟體而產生的任何直接、間接、偶然、特殊或懲罰性損害
+   （包括資料遺失、業務中斷與利潤損失），Hikaproj 不負責任。
+3. 本軟體依賴 QEMU 虛擬機、Java、Tomcat 與外部網路等外部元件。對於這些元件
+   或其變更所造成的故障，Hikaproj 不負責任。
+4. 本軟體可能在不另行通知的情況下變更規格或停止發布。
+
+7. 準據法
+本條款適用日本法律。有關本軟體的爭議，以 Hikaproj 所在地有管轄權的法院為第一
+審專屬管轄法院。
 
 ------------------------------------------------------------------------
-
 MIT License
 
 Copyright (c) 2026 Hikaproj

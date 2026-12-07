@@ -98,6 +98,53 @@
 - どのモードでも、接続先 URL (トレイ、2 つ目のコンソール、サービス、ショートカット、
   `/api/status` の `consoleUrl`) は `http://127.0.0.1:38180/` のままです。
 
+## アプライアンスのネットワーク (v1.1.4)
+
+`vm` の次の項目で、アプライアンスの繋ぎ方を選びます。
+
+| 項目 | 値 | 説明 |
+| --- | --- | --- |
+| `networkMode` | `nat` / `bridged` | `nat` は QEMU ユーザーモード (既定)。`bridged` は TAP アダプター経由で LAN の単独 IP |
+| `tapAdapter` | 例 `GuacWin TAP` | `bridged` で使う Windows の TAP アダプターの接続名 |
+| `macAddress` | 例 `52:54:00:12:34:56` | `bridged` の MAC (省略時はこの値) |
+| `ipMode` | `dhcp` / `static` | `bridged` のアドレス取得方法 |
+| `ipAddress` | `192.168.1.50` | 静的 IP |
+| `prefixLength` / `netmask` | `24` / `255.255.255.0` | サブネット (どちらか) |
+| `gateway` | `192.168.1.1` | デフォルトゲートウェイ。疎通確認の対象にもなります |
+| `dns` | `192.168.1.1,8.8.8.8` | DNS (カンマ区切り) |
+
+`nat` では `127.0.0.1:<guacdPort>` にポートフォワードし、`bridged` ではアプライアンスの
+アドレスの 22 / 4822 番へ直接つなぎます。起動時に `guacamole.properties` の
+`guacd-hostname` / `guacd-port` を実際の接続先へ合わせます (外部 guacd を指している
+ファイルは書き換えず、警告だけ出します)。
+
+設定は `guacwin network` でも行えます。
+
+```
+guacwin network nat
+guacwin network bridged --tap "GuacWin TAP" --ip-mode dhcp
+guacwin network bridged --tap "GuacWin TAP" --ip-mode static --ip 192.168.1.50 --prefix 24 --gateway 192.168.1.1 --dns 192.168.1.1,8.8.8.8
+```
+
+## QEMU 内 SSH の設定 (v1.1.4)
+
+`ssh` の次の項目で、一時 SSH の動きを決めます。
+
+| 項目 | 値 | 説明 |
+| --- | --- | --- |
+| `passwordMode` | `random` / `fixed` | 有効にするたびに発行するか、保存した固定パスワードか |
+| `fixedPassword` | 8 文字以上 (空白不可) | 固定パスワード |
+| `lifetimeMinutes` | `15` / `30` / `60` / `180` / `0` | `0` は無期限 |
+| `persist` | `true` / `false` | 起動のたびに自動で SSH を開く (PC 再起動後も維持) |
+
+```
+guacwin ssh set --password-mode fixed --password "Example-Pass-1234" --lifetime indefinite --persist on
+```
+
+`persist` が有効なら、起動時にゲスト側で `dropbear` が起動し、Guacamole の
+`QEMU Debug SSH` 接続も登録し直します。無期限 (`lifetimeMinutes: 0`) は、明示的に OFF に
+するかスタックを停止するまで開いたままです。
+
 ## 自動起動
 
 設定画面の「自動起動」で、Windows 起動時に GuacWin をどう開始するかを選べます。

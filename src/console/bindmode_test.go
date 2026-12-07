@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +120,65 @@ func standardMinutes(t *testing.T, cfg *config.Config) int {
 		t.Fatal(err)
 	}
 	return store.Standard.Normalize().Minutes
+}
+
+// TestLoopbackModeAcceptsEveryNameOfThisComputer covers the report that a
+// click in the console opened at http://127.0.0.1:38180 was refused as a
+// request from another site. The three names of this computer are the same
+// console: a browser tab opened on localhost, a bookmark on [::1], a local HTTP
+// filter that rewrites Host to the machine name, and a page whose Origin names
+// 127.0.0.1 while the Host header says localhost. All of them have to work, and
+// another port or another machine still must not.
+func TestLoopbackModeAcceptsEveryNameOfThisComputer(t *testing.T) {
+	srv, cfg, stop := testServerWithMode(t, config.ConsoleBindLoopback)
+	defer stop()
+
+	port := strconv.Itoa(cfg.ConsolePort)
+	hostname, _ := os.Hostname()
+	cases := []struct {
+		name    string
+		host    string
+		origin  string
+		headers map[string]string
+	}{
+		{"127.0.0.1 page", "127.0.0.1:" + port, "http://127.0.0.1:" + port, nil},
+		{"localhost page", "localhost:" + port, "http://localhost:" + port, nil},
+		{"localhost page posting to 127.0.0.1", "127.0.0.1:" + port, "http://localhost:" + port, nil},
+		{"127.0.0.1 page posting to localhost", "localhost:" + port, "http://127.0.0.1:" + port, nil},
+		{"IPv6 loopback", "[::1]:" + port, "http://[::1]:" + port, nil},
+		{"host name rewritten by a local filter", "127.0.0.1:" + port, "http://" + hostname + ":" + port, nil},
+		{"Host rewritten to the host name", hostname + ":" + port, "http://127.0.0.1:" + port, nil},
+		{"X-Forwarded-For alone", "127.0.0.1:" + port, "http://127.0.0.1:" + port, map[string]string{"X-Forwarded-For": "127.0.0.1"}},
+	}
+	for _, tc := range cases {
+		headers := map[string]string{"Origin": tc.origin}
+		for k, v := range tc.headers {
+			headers[k] = v
+		}
+		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", tc.host, headers, sessionForm(srv, "42"))
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s: POST = %d, want 303", tc.name, resp.StatusCode)
+		}
+		closeBody(t, resp)
+	}
+
+	// A different port on this computer is a different site, and so is another
+	// machine.
+	for _, origin := range []string{
+		"http://127.0.0.1:9",
+		"http://192.168.1.99:" + port,
+		"null",
+	} {
+		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
+			map[string]string{"Origin": origin}, sessionForm(srv, "15"))
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("Origin %q = %d, want 403", origin, resp.StatusCode)
+		}
+		closeBody(t, resp)
+	}
+	if got := standardMinutes(t, cfg); got == 15 {
+		t.Fatal("a refused request must not change the session timeout")
+	}
 }
 
 // TestLoopbackModeRefusesForeignHostAndProxyHeaders covers the strictest mode:

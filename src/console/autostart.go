@@ -202,11 +202,11 @@ func (s *Server) handleOpenAutoStartApp(w http.ResponseWriter, r *http.Request) 
 			redirect(w, r, "/settings", "UAC がキャンセルされました。設定アプリは開いていません", true)
 			return
 		}
-		redirect(w, r, "/settings", "自動起動・サービス設定を開けませんでした: "+err.Error(), true)
+		redirect(w, r, "/settings", "GuacWin 自動起動設定を開けませんでした: "+err.Error(), true)
 		return
 	}
-	s.bus.Addf("[guacwin] 自動起動・サービス設定アプリを開きました")
-	redirect(w, r, "/settings", "自動起動・サービス設定を開きました。UAC の確認が表示されたら「はい」を押してください", false)
+	s.bus.Addf("[guacwin] GuacWin 自動起動設定を開きました")
+	redirect(w, r, "/settings", "GuacWin 自動起動設定を開きました。UAC の確認が表示されたら「はい」を押してください", false)
 }
 
 // autoStartModeName is the Japanese label the settings page shows.

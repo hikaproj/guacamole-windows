@@ -21,19 +21,27 @@ const debugConnectionName = "QEMU Debug SSH"
 
 // DebugSSH is the public snapshot of the temporary SSH server inside the
 // appliance. It is off (and dropbear is not running) unless the management
-// console switches it on.
+// console switches it on or the saved "persist" setting opens it at start.
 type DebugSSH struct {
 	// Available reports that the control channel answered, so the toggle works.
 	Available bool   `json:"available"`
 	Active    bool   `json:"active"`
 	User      string `json:"user"`
 	Password  string `json:"password"`
-	// Port is the loopback port this PC connects to; GuestPort is the port
-	// dropbear listens on inside the appliance.
+	// PasswordMode is "random" or "fixed"; Persist is the saved setting that
+	// opens the server again after every start.
+	PasswordMode string `json:"passwordMode"`
+	Persist      bool   `json:"persist"`
+	// Indefinite means no lifetime: the server stays open until it is switched
+	// off or the stack stops.
+	Indefinite bool `json:"indefinite"`
+	// Port is the port this PC connects to; GuestPort is the port dropbear
+	// listens on inside the appliance.
 	Port      int    `json:"port"`
 	GuestPort int    `json:"guestPort"`
 	Host      string `json:"host"`
-	// ExpiresAt is when the guest closes the SSH server on its own.
+	// ExpiresAt is when the guest closes the SSH server on its own; zero when
+	// the lifetime is indefinite.
 	ExpiresAt time.Time `json:"expiresAt"`
 	Remaining int       `json:"remainingSeconds"`
 	// Connection is the Guacamole connection entry added for this session.
@@ -61,17 +69,22 @@ func (s *Supervisor) DebugSSHStatus() DebugSSH {
 	s.debugMu.Lock()
 	st := s.debug
 	s.debugMu.Unlock()
-	if st.Active {
+	if st.Active && !st.Indefinite {
 		remaining := int(time.Until(st.ExpiresAt).Seconds())
 		if remaining < 0 {
 			remaining = 0
 		}
 		st.Remaining = remaining
 	}
+	if st.Active && st.Indefinite {
+		st.Remaining = 0
+	}
 	if st.User == "" {
 		st.User = "root"
 	}
-	st.Host = "127.0.0.1"
+	st.Host, st.Port = s.SSHEndpoint()
+	st.PasswordMode = s.cfg.SSH.PasswordMode
+	st.Persist = s.cfg.SSH.Persist
 	return st
 }
 
@@ -114,15 +127,16 @@ func (s *Supervisor) RefreshDebugSSHStatus() DebugSSH {
 	return s.debug
 }
 
-// EnableDebugSSH switches the guest SSH server on with a fresh password and adds
-// a Guacamole connection that points at it.
+// EnableDebugSSH switches the guest SSH server on and adds a Guacamole
+// connection that points at it.
 //
-// The password is random, the listener is published on loopback only, and both
-// GuacWin and the guest close the server when ttl elapses (or when the stack is
-// stopped), so a forgotten toggle cannot stay open.
-func (s *Supervisor) EnableDebugSSH(ttl time.Duration) (DebugSSH, error) {
-	if ttl <= 0 {
-		ttl = 30 * time.Minute
+// password is the fixed password the user saved; an empty value generates a new
+// random one. ttl 0 means indefinite: neither the guest nor GuacWin closes the
+// server until it is switched off or the stack stops. The listener stays on
+// loopback in NAT mode (or on the appliance's own LAN address in bridged mode).
+func (s *Supervisor) EnableDebugSSH(ttl time.Duration, password string) (DebugSSH, error) {
+	if ttl < 0 {
+		ttl = 0
 	}
 	if ttl > 8*time.Hour {
 		ttl = 8 * time.Hour
@@ -133,9 +147,15 @@ func (s *Supervisor) EnableDebugSSH(ttl time.Duration) (DebugSSH, error) {
 	}
 	defer c.Close()
 
-	password := guacxml.RandomPassword()
+	mode := config.SSHPasswordRandom
+	if strings.TrimSpace(password) != "" {
+		mode = config.SSHPasswordFixed
+	} else {
+		password = guacxml.RandomPassword()
+	}
 	// The guest may have to install dropbear first when an older prebuilt
-	// appliance is in use, so the answer can take a while.
+	// appliance is in use, so the answer can take a while. A lifetime of 0 is
+	// passed as 0 and means indefinite on the guest side too.
 	answer, err := c.Result(fmt.Sprintf("SSH ON root %s %d", password, int(ttl.Seconds())), 120*time.Second)
 	if err != nil {
 		return s.DebugSSHStatus(), fmt.Errorf("ゲストの SSH を開始できません: %w", err)
@@ -146,7 +166,11 @@ func (s *Supervisor) EnableDebugSSH(ttl time.Duration) (DebugSSH, error) {
 			port = n
 		}
 	}
-	s.bus.Addf("[guacwin] QEMU 内の一時 SSH を有効にしました (root@127.0.0.1:%d, %s で自動停止)", s.cfg.VM.SSHPort, ttl)
+	if ttl == 0 {
+		s.bus.Addf("[guacwin] QEMU 内の SSH を有効にしました (%s, 無期限 / 停止するまで開きます)", s.SSHEndpointString())
+	} else {
+		s.bus.Addf("[guacwin] QEMU 内の一時 SSH を有効にしました (%s, %s で自動停止)", s.SSHEndpointString(), ttl)
+	}
 
 	name, addErr := s.addDebugConnection(password, port)
 	if addErr != nil {
@@ -155,28 +179,33 @@ func (s *Supervisor) EnableDebugSSH(ttl time.Duration) (DebugSSH, error) {
 
 	s.debugMu.Lock()
 	s.debug = DebugSSH{
-		Available:  true,
-		Active:     true,
-		User:       "root",
-		Password:   password,
-		Port:       s.cfg.VM.SSHPort,
-		GuestPort:  port,
-		Host:       "127.0.0.1",
-		ExpiresAt:  time.Now().Add(ttl),
-		Remaining:  int(ttl.Seconds()),
-		Connection: name,
-		Detail:     "ゲスト側で dropbear が動作しています",
+		Available:    true,
+		Active:       true,
+		User:         "root",
+		Password:     password,
+		PasswordMode: mode,
+		Persist:      s.cfg.SSH.Persist,
+		Indefinite:   ttl == 0,
+		Port:         port,
+		GuestPort:    port,
+		ExpiresAt:    expiresAt(ttl),
+		Remaining:    int(ttl.Seconds()),
+		Connection:   name,
+		Detail:       "ゲスト側で dropbear が動作しています",
 	}
 	if s.debugTimer != nil {
 		s.debugTimer.Stop()
+		s.debugTimer = nil
 	}
-	s.debugTimer = time.AfterFunc(ttl, func() {
-		if err := s.DisableDebugSSH(); err != nil {
-			s.bus.Addf("[guacwin] 一時 SSH の自動停止に失敗しました: %v", err)
-		} else {
-			s.bus.Addf("[guacwin] 一時 SSH を期限切れで停止しました")
-		}
-	})
+	if ttl > 0 {
+		s.debugTimer = time.AfterFunc(ttl, func() {
+			if err := s.DisableDebugSSH(); err != nil {
+				s.bus.Addf("[guacwin] 一時 SSH の自動停止に失敗しました: %v", err)
+			} else {
+				s.bus.Addf("[guacwin] 一時 SSH を期限切れで停止しました")
+			}
+		})
+	}
 	st := s.debug
 	s.debugMu.Unlock()
 
@@ -184,6 +213,31 @@ func (s *Supervisor) EnableDebugSSH(ttl time.Duration) (DebugSSH, error) {
 		st.Detail = "SSH は有効ですが、Guacamole 接続を追加できませんでした: " + addErr.Error()
 	}
 	return st, nil
+}
+
+// expiresAt returns the zero time for an indefinite lifetime.
+func expiresAt(ttl time.Duration) time.Time {
+	if ttl <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(ttl)
+}
+
+// restoreDebugSSH re-opens the guest SSH after a start when the user asked for
+// it to be kept across restarts. The saved password mode is used, so a fixed
+// password keeps working after a PC restart without opening the console.
+func (s *Supervisor) restoreDebugSSH() {
+	if !s.cfg.SSH.Persist {
+		return
+	}
+	if !s.cfg.VM.Enabled {
+		s.bus.Addf("[guacwin] 再起動後も SSH を維持する設定ですが、QEMU アプライアンスを使っていないため開きません")
+		return
+	}
+	s.bus.Addf("[guacwin] 設定によりゲスト SSH を開きます (再起動後も維持)")
+	if _, err := s.EnableDebugSSH(s.cfg.SSHDuration(), s.cfg.FixedSSHPassword()); err != nil {
+		s.bus.Addf("[guacwin] ゲスト SSH を開けませんでした: %v", err)
+	}
 }
 
 // DisableDebugSSH switches the guest SSH server off and removes the Guacamole

@@ -11,11 +11,18 @@
     </header>
     <dl class="kv">
       <dt>待ち受け</dt><dd>{{.Status.GuacdAddr}}</dd>
+      <dt>ネットワーク</dt><dd>{{.Network.Summary}}</dd>
+      {{if .Network.GuestAddress}}<dt>アプライアンスの IP</dt><dd>{{.Network.GuestAddress}}</dd>{{end}}
+      <dt>応答テスト</dt><dd id="guacd-probe">{{if .Status.GuacdProbe.Address}}{{if .Status.GuacdProbe.OK}}<span class="pill ok">応答あり</span>{{else}}<span class="pill bad">応答なし</span>{{end}} {{.Status.GuacdProbe.Detail}}{{else}}まだ実行していません{{end}}</dd>
       <dt>状態の詳細</dt><dd>{{.Status.Guacd.Detail}}</dd>
       {{if .Status.Guacd.PID}}<dt>PID</dt><dd>{{.Status.Guacd.PID}}</dd>{{end}}
       {{if .Status.Guacd.Uptime}}<dt>稼働時間</dt><dd>{{.Status.Guacd.Uptime}}</dd>{{end}}
       <dt>アクセラレータ</dt><dd>{{if .Status.Accel}}{{.Status.Accel}}{{else}}未起動{{end}}</dd>
     </dl>
+    <div class="actions">
+      <button class="btn small" data-guacd-probe="1">{{icon "network"}}<span>guacd の応答を確認</span></button>
+      <span class="muted small" id="guacd-probe-result"></span>
+    </div>
   </article>
 
   <article class="card">
@@ -48,7 +55,7 @@
       <dt>管理コンソール</dt><dd>{{.Status.ConsoleURL}}</dd>
       <dt>管理コンソールの公開範囲</dt><dd>{{.Console.Label}}{{if .Console.NeedsRestart}} <span class="pill bad">再起動で反映</span>{{end}}</dd>
       <dt>Guacamole</dt><dd>{{.Config.Tomcat.BindAddr}}:{{.Config.Tomcat.Port}}</dd>
-      <dt>guacd</dt><dd>127.0.0.1:{{.Config.VM.GuacdPort}} (ループバックのみ)</dd>
+      <dt>guacd</dt><dd>{{.Status.GuacdAddr}}</dd>
       <dt>認証</dt><dd>user-mapping.xml (XML 認証)</dd>
     </dl>
   </article>
@@ -143,10 +150,11 @@
     <span class="pill {{if .DebugSSH.Active}}ok{{else}}bad{{end}}" id="debug-ssh-state">{{if .DebugSSH.Active}}ON{{else}}OFF{{end}}</span>
   </header>
   <dl class="kv">
-    <dt>接続先 (この PC から)</dt><dd><code>127.0.0.1:{{.Config.VM.SSHPort}}</code> のループバックのみ</dd>
+    <dt>接続先 (この PC から)</dt><dd><code>{{.DebugSSH.Host}}:{{.DebugSSH.Port}}</code>{{if not .Network.Bridged}} のループバックのみ{{else}} (アプライアンスの LAN アドレス){{end}}</dd>
     <dt>ユーザー</dt><dd>{{.DebugSSH.User}}</dd>
     <dt>パスワード</dt><dd id="debug-ssh-password">{{if .DebugSSH.Active}}<code>{{.DebugSSH.Password}}</code>{{else}}有効にすると自動で発行されます{{end}}</dd>
-    {{if .DebugSSH.Active}}<dt>残り時間</dt><dd id="debug-ssh-remaining">{{.DebugSSH.Remaining}} 秒</dd>{{end}}
+    {{if .DebugSSH.Active}}<dt>有効期限</dt><dd id="debug-ssh-remaining">{{if .DebugSSH.Indefinite}}無期限 (OFF にするまで開きます){{else}}残り {{.DebugSSH.Remaining}} 秒{{end}}</dd>{{end}}
+    <dt>再起動後の扱い</dt><dd>{{if .DebugSSH.Persist}}<span class="pill ok">維持</span> 起動時に自動で開きます ({{if same .Config.SSH.PasswordMode "fixed"}}固定パスワード{{else}}ランダム{{end}}){{else}}維持しない{{end}}</dd>
     <dt>Guacamole の接続</dt><dd id="debug-ssh-conn">{{if .DebugSSH.Connection}}<code>{{.DebugSSH.Connection}}</code> を追加済み (Guacamole にログインし直すと表示されます){{else}}未追加{{end}}</dd>
     <dt>状態</dt><dd id="debug-ssh-detail">{{if .DebugSSH.Detail}}{{.DebugSSH.Detail}}{{else}}停止しています{{end}}</dd>
   </dl>
@@ -157,6 +165,7 @@
       <option value="30" selected>30 分</option>
       <option value="60">60 分</option>
       <option value="180">3 時間</option>
+      <option value="0">無期限</option>
     </select>
     <button class="btn primary" data-debug-ssh="on" {{if or (ne .Status.State "running") .DebugSSH.Active}}disabled{{end}}>{{icon "play"}}<span>一時的に ON</span></button>
     <button class="btn" data-debug-ssh="off" {{if not .DebugSSH.Active}}disabled{{end}}>{{icon "stop"}}<span>OFF</span></button>
@@ -171,7 +180,7 @@
     <span class="icon-box">{{icon "network"}}</span>
     <div>
       <h2>アプライアンス内のネットワーク診断</h2>
-      <p class="muted small">guacd から見た IP・経路・DNS と、接続先への疎通を確かめます。「つながらない」ときはまずここを見てください</p>
+      <p class="muted small">guacd から見た IP・経路・DNS と、接続先への疎通を確かめます。Guacamole が接続できないときは、まず上の「guacd の応答を確認」と、ここの診断を見てください</p>
     </div>
   </header>
   <div class="actions">

@@ -4,7 +4,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 
 	"guacwin/src/config"
 )
@@ -79,6 +81,63 @@ func parseForwarded(r *http.Request) forwarded {
 		f.proto = ""
 	}
 	return f
+}
+
+// selfNames is the set of names that address this computer: its host name,
+// every interface address and the loopback names. The Origin check accepts a
+// request whose Origin and Host both name this machine even when the browser
+// and a locally installed HTTP filter disagree on which of the names to use.
+// A DNS rebinding page cannot use them, because its own name is none of them.
+var (
+	selfNamesOnce sync.Once
+	selfNamesSet  map[string]bool
+)
+
+func selfNames() map[string]bool {
+	selfNamesOnce.Do(func() {
+		set := map[string]bool{
+			"127.0.0.1": true, "localhost": true, "::1": true,
+		}
+		if host, err := os.Hostname(); err == nil {
+			set[normaliseName(host)] = true
+		}
+		if addrs, err := net.InterfaceAddrs(); err == nil {
+			for _, a := range addrs {
+				if ipNet, ok := a.(*net.IPNet); ok {
+					set[normaliseName(ipNet.IP.String())] = true
+				}
+			}
+		}
+		selfNamesSet = set
+	})
+	return selfNamesSet
+}
+
+// normaliseName lowercases a host name and strips a trailing root dot.
+func normaliseName(name string) string {
+	name = strings.ToLower(strings.Trim(strings.TrimSpace(name), "[]"))
+	return strings.TrimSuffix(name, ".")
+}
+
+// splitAuthority separates host and port of an authority, using the scheme's
+// default port when the authority does not name one. The comparison must treat
+// "guac.example.com" and "guac.example.com:443" as the same site.
+func splitAuthority(authority, proto string) (host, port string) {
+	authority = strings.TrimSpace(authority)
+	if authority == "" {
+		return "", ""
+	}
+	if h, p, err := net.SplitHostPort(authority); err == nil {
+		return normaliseName(h), p
+	}
+	host = normaliseName(authority)
+	switch strings.ToLower(proto) {
+	case "https":
+		port = "443"
+	default:
+		port = "80"
+	}
+	return host, port
 }
 
 // headerFirst returns the first element of a comma separated header.
@@ -185,12 +244,15 @@ func (s *Server) resolveOrigin(r *http.Request) (requestOrigin, bool) {
 		return requestOrigin{Host: host, Proto: proto, Client: client, Proxied: true}, true
 
 	default: // config.ConsoleBindLoopback
-		// No proxy is allowed in this mode: a request carrying forwarding
-		// headers did not come from a browser on this computer.
-		if f.present {
+		// No proxy may claim a different host in this mode. X-Forwarded-For
+		// alone is ignored rather than refused: a local HTTP filter (an
+		// antivirus web shield) adds it to loopback traffic, and it cannot
+		// change which site the browser used. Refusing it made every click in
+		// the console fail on such a machine.
+		if f.host != "" || f.proto != "" {
 			return requestOrigin{}, false
 		}
-		if !isLoopbackHostName(direct) {
+		if !isLoopbackHostName(direct) && !selfNames()[normaliseName(hostWithoutPort(direct))] {
 			return requestOrigin{}, false
 		}
 		return requestOrigin{Host: direct, Proto: "http", Client: r.RemoteAddr}, true
@@ -219,12 +281,32 @@ func validAuthority(a string) bool {
 // sameOrigin reports whether an Origin / Referer value names the host the
 // browser used. The scheme is not compared because a TLS terminating proxy
 // speaks http to the console while the browser saw https.
+//
+// Besides the exact authority, the names that all mean "this computer" are
+// accepted as equal: http://127.0.0.1:38180, http://localhost:38180 and
+// http://[::1]:38180 are the same console, and a locally installed HTTP filter
+// (an antivirus web shield, a proxy add-on) that rewrites Host to the machine
+// name must not turn the user's own click into a cross-site request. The port
+// always has to match, so another listener on this PC is still a different
+// site.
 func (o requestOrigin) sameOrigin(value string) bool {
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" {
 		return false
 	}
-	return strings.EqualFold(u.Host, o.Host)
+	if strings.EqualFold(u.Host, o.Host) {
+		return true
+	}
+	originHost, originPort := splitAuthority(u.Host, u.Scheme)
+	selfHost, selfPort := splitAuthority(o.Host, o.Proto)
+	if originHost == "" || selfHost == "" || originPort != selfPort {
+		return false
+	}
+	if originHost == selfHost {
+		return true
+	}
+	names := selfNames()
+	return names[originHost] && names[selfHost]
 }
 
 // safeMethod reports whether a method cannot change state.

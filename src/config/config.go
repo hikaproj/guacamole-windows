@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Default TCP ports. They stay away from the ports developers usually occupy on
@@ -45,6 +46,67 @@ const (
 	// SSHGuestPort is where dropbear listens inside the appliance.
 	SSHGuestPort = 22
 )
+
+// VM network modes. The appliance normally uses QEMU user-mode networking
+// (SLIRP): it reaches the host as 10.0.2.2 and GuacWin reaches guacd through a
+// host forward on loopback. A bridged appliance instead owns an address on the
+// LAN itself (192.168.x.x and so on) through a TAP adapter, so every device on
+// the network can reach the appliance and the appliance appears as its own
+// machine.
+//
+//	NetworkNAT     QEMU user-mode, host forward, no driver required (default)
+//	NetworkBridged TAP adapter, own LAN address (static or DHCP)
+const (
+	NetworkNAT     = "nat"
+	NetworkBridged = "bridged"
+)
+
+// IP assignment in bridged mode.
+const (
+	IPModeDHCP   = "dhcp"
+	IPModeStatic = "static"
+)
+
+// SSH password modes for the temporary guest SSH.
+//
+//	SSHPasswordRandom a fresh password is generated every time it is enabled
+//	SSHPasswordFixed  the password the user saved, reused across restarts
+const (
+	SSHPasswordRandom = "random"
+	SSHPasswordFixed  = "fixed"
+)
+
+// SSHConfig holds how the temporary SSH server inside the appliance is opened.
+type SSHConfig struct {
+	// PasswordMode is SSHPasswordRandom (default) or SSHPasswordFixed.
+	PasswordMode string `json:"passwordMode,omitempty"`
+	// FixedPassword is the saved password for SSHPasswordFixed. It is written
+	// into the guest's shadow file on every start; it never leaves this PC.
+	FixedPassword string `json:"fixedPassword,omitempty"`
+	// LifetimeMinutes is how long the server stays open. 0 means indefinite:
+	// it stays open until the user switches it off or the stack stops.
+	LifetimeMinutes int `json:"lifetimeMinutes"`
+	// Persist turns the SSH server on again automatically after every start
+	// (including a PC restart), with the saved password mode, so the fixed
+	// password keeps working without opening the console.
+	Persist bool `json:"persist,omitempty"`
+}
+
+// SSHDuration is the configured lifetime; 0 means indefinite.
+func (c *Config) SSHDuration() time.Duration {
+	if c.SSH.LifetimeMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(c.SSH.LifetimeMinutes) * time.Minute
+}
+
+// FixedSSHPassword returns the saved password when the fixed mode is chosen.
+func (c *Config) FixedSSHPassword() string {
+	if strings.EqualFold(strings.TrimSpace(c.SSH.PasswordMode), SSHPasswordFixed) {
+		return c.SSH.FixedPassword
+	}
+	return ""
+}
 
 // AutoStart modes chosen in the settings page.
 //
@@ -152,6 +214,27 @@ type VMConfig struct {
 	OfflineGuacd bool `json:"offlineGuacd"`
 	// ExtraArgs are appended to the QEMU command line verbatim.
 	ExtraArgs []string `json:"extraArgs"`
+
+	// NetworkMode is "nat" (QEMU user-mode networking, the default) or
+	// "bridged" (the appliance gets its own address on the LAN through a TAP
+	// adapter).
+	NetworkMode string `json:"networkMode,omitempty"`
+	// TapAdapter is the Windows TAP adapter's connection name, for example
+	// "GuacWin TAP". QEMU binds the appliance to that adapter; the adapter is
+	// bridged with the physical network card in Windows.
+	TapAdapter string `json:"tapAdapter,omitempty"`
+	// MacAddress is the MAC given to the appliance in bridged mode. Empty uses
+	// 52:54:00:12:34:56, a locally administered address QEMU also uses.
+	MacAddress string `json:"macAddress,omitempty"`
+	// IPMode is "dhcp" or "static" for bridged mode.
+	IPMode string `json:"ipMode,omitempty"`
+	// IPAddress, PrefixLength/Netmask, Gateway and DNS configure a static
+	// address in bridged mode. DNS is a comma or space separated list.
+	IPAddress    string `json:"ipAddress,omitempty"`
+	PrefixLength int    `json:"prefixLength,omitempty"`
+	Netmask      string `json:"netmask,omitempty"`
+	Gateway      string `json:"gateway,omitempty"`
+	DNS          string `json:"dns,omitempty"`
 }
 
 // TomcatConfig points at the bundled Servlet container and the JRE.
@@ -211,6 +294,7 @@ type Config struct {
 	VM     VMConfig     `json:"vm"`
 	Tomcat TomcatConfig `json:"tomcat"`
 	Guac   GuacConfig   `json:"guac"`
+	SSH    SSHConfig    `json:"ssh,omitempty"`
 
 	// listenPort moves Tomcat to an internal port for this run while the
 	// session gateway owns the public one. It is never serialised: it is
@@ -260,6 +344,10 @@ func Default(root string) *Config {
 			HomeDir:     filepath.Join("data", "guacamole"),
 			Hostname:    "127.0.0.1",
 			SSL:         false,
+		},
+		SSH: SSHConfig{
+			PasswordMode:    SSHPasswordRandom,
+			LifetimeMinutes: 30,
 		},
 	}
 	return c
@@ -543,6 +631,32 @@ func (c *Config) normalise() {
 	if c.VM.Accel == "" {
 		c.VM.Accel = d.VM.Accel
 	}
+	if c.SSH.PasswordMode == "" {
+		c.SSH.PasswordMode = d.SSH.PasswordMode
+	}
+	c.SSH.PasswordMode = strings.ToLower(strings.TrimSpace(c.SSH.PasswordMode))
+	if c.SSH.LifetimeMinutes < 0 {
+		c.SSH.LifetimeMinutes = 0
+	}
+	c.VM.NetworkMode = strings.ToLower(strings.TrimSpace(c.VM.NetworkMode))
+	if c.VM.NetworkMode == "" {
+		c.VM.NetworkMode = NetworkNAT
+	}
+	c.VM.IPMode = strings.ToLower(strings.TrimSpace(c.VM.IPMode))
+	if c.VM.IPMode == "" {
+		c.VM.IPMode = IPModeDHCP
+	}
+	c.VM.TapAdapter = strings.TrimSpace(c.VM.TapAdapter)
+	c.VM.IPAddress = strings.TrimSpace(c.VM.IPAddress)
+	c.VM.Gateway = strings.TrimSpace(c.VM.Gateway)
+	c.VM.DNS = strings.TrimSpace(c.VM.DNS)
+	c.VM.Netmask = strings.TrimSpace(c.VM.Netmask)
+	if c.VM.PrefixLength == 0 && c.VM.Netmask != "" {
+		c.VM.PrefixLength = prefixFromNetmask(c.VM.Netmask)
+	}
+	if c.VM.PrefixLength == 0 {
+		c.VM.PrefixLength = 24
+	}
 	if c.Tomcat.Home == "" {
 		c.Tomcat.Home = d.Tomcat.Home
 	}
@@ -581,6 +695,9 @@ func (c *Config) normalise() {
 
 // Validate checks the values a typo could break.
 func (c *Config) Validate() error {
+	if c.VM.PrefixLength == 0 && c.VM.Netmask != "" {
+		c.VM.PrefixLength = prefixFromNetmask(c.VM.Netmask)
+	}
 	ports := map[string]int{
 		"管理コンソール":    c.ConsolePort,
 		"Tomcat":     c.Tomcat.Port,
@@ -622,6 +739,26 @@ func (c *Config) Validate() error {
 	case "", AutoStartNone, AutoStartBeforeLogon, AutoStartBeforeLogonDelayed, AutoStartAfterLogon:
 	default:
 		return fmt.Errorf("自動起動の種類が不正です: %q", c.AutoStartMode)
+	}
+	if err := c.validateNetwork(); err != nil {
+		return err
+	}
+	switch c.SSH.PasswordMode {
+	case "", SSHPasswordRandom, SSHPasswordFixed:
+	default:
+		return fmt.Errorf("SSH のパスワード方式は %s / %s のいずれかです: %q", SSHPasswordRandom, SSHPasswordFixed, c.SSH.PasswordMode)
+	}
+	if c.SSH.PasswordMode == SSHPasswordFixed {
+		pw := c.SSH.FixedPassword
+		if len(pw) < 8 {
+			return errors.New("固定パスワードは 8 文字以上で指定してください")
+		}
+		if strings.ContainsAny(pw, " \t\r\n") {
+			return errors.New("固定パスワードに空白は使えません")
+		}
+	}
+	if c.SSH.LifetimeMinutes < 0 || c.SSH.LifetimeMinutes > 525600 {
+		return fmt.Errorf("SSH の有効期限は 0 (無期限)〜525600 分で指定してください: %d", c.SSH.LifetimeMinutes)
 	}
 	if c.AutoStartDelaySeconds < 0 || c.AutoStartDelaySeconds > 86400 {
 		return fmt.Errorf("自動起動の遅延時間は 0〜86400 秒の範囲で指定してください: %d", c.AutoStartDelaySeconds)
@@ -854,6 +991,142 @@ func dirWritable(dir string) bool {
 	_ = f.Close()
 	_ = os.Remove(name)
 	return true
+}
+
+// NetworkModeValue is the effective network mode, never empty.
+func (c *Config) NetworkModeValue() string {
+	if strings.EqualFold(strings.TrimSpace(c.VM.NetworkMode), NetworkBridged) {
+		return NetworkBridged
+	}
+	return NetworkNAT
+}
+
+// Bridged reports whether the appliance owns a LAN address through a TAP
+// adapter instead of using QEMU user-mode networking.
+func (c *Config) Bridged() bool { return c.NetworkModeValue() == NetworkBridged }
+
+// IPModeValue is "dhcp" or "static" (bridged mode only).
+func (c *Config) IPModeValue() string {
+	if strings.EqualFold(strings.TrimSpace(c.VM.IPMode), IPModeStatic) {
+		return IPModeStatic
+	}
+	return IPModeDHCP
+}
+
+// StaticGuestAddress is the configured appliance address, or empty when the
+// appliance asks for one over DHCP.
+func (c *Config) StaticGuestAddress() string {
+	if !c.Bridged() || c.IPModeValue() != IPModeStatic {
+		return ""
+	}
+	return strings.TrimSpace(c.VM.IPAddress)
+}
+
+// DNSServers splits the configured DNS list.
+func (c *Config) DNSServers() []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(c.VM.DNS, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+	}) {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// NetworkSummary is the one line description shown in the pages and the log.
+func (c *Config) NetworkSummary() string {
+	if !c.Bridged() {
+		return "NAT (QEMU ユーザーモード, guacd は 127.0.0.1:" + strconv.Itoa(c.VM.GuacdPort) + " から)"
+	}
+	if c.IPModeValue() == IPModeStatic {
+		return fmt.Sprintf("単独 IP (静的 %s/%d, ゲートウェイ %s)", c.VM.IPAddress, c.VM.PrefixLength, c.VM.Gateway)
+	}
+	return "単独 IP (DHCP)"
+}
+
+// PrefixFromNetmask is prefixFromNetmask for the console form, which accepts a
+// dotted mask as an alternative to a prefix length.
+func PrefixFromNetmask(mask string) int { return prefixFromNetmask(mask) }
+
+// prefixFromNetmask converts a dotted IPv4 netmask into its prefix length, or
+// 0 when the value is not a contiguous mask.
+func prefixFromNetmask(mask string) int {
+	ip := net.ParseIP(strings.TrimSpace(mask)).To4()
+	if ip == nil {
+		return 0
+	}
+	bits := 0
+	seenZero := false
+	for _, b := range ip {
+		for i := 7; i >= 0; i-- {
+			if b&(1<<uint(i)) != 0 {
+				if seenZero {
+					return 0
+				}
+				bits++
+			} else {
+				seenZero = true
+			}
+		}
+	}
+	return bits
+}
+
+// validateNetwork checks the single IP settings a typo could break. It is called
+// by Validate so an invalid address never reaches QEMU or the guest.
+func (c *Config) validateNetwork() error {
+	switch strings.ToLower(strings.TrimSpace(c.VM.NetworkMode)) {
+	case "", NetworkNAT, NetworkBridged:
+	default:
+		return fmt.Errorf("ネットワークモードは %s / %s のいずれかです: %q", NetworkNAT, NetworkBridged, c.VM.NetworkMode)
+	}
+	if !c.Bridged() {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(c.VM.IPMode)) {
+	case "", IPModeDHCP, IPModeStatic:
+	default:
+		return fmt.Errorf("IP の割り当ては %s / %s のいずれかです: %q", IPModeDHCP, IPModeStatic, c.VM.IPMode)
+	}
+	if strings.TrimSpace(c.VM.TapAdapter) == "" {
+		return errors.New("単独 IP モードでは TAP アダプター名を指定してください")
+	}
+	if c.IPModeValue() != IPModeStatic {
+		return nil
+	}
+	ip := net.ParseIP(c.StaticGuestAddress())
+	if ip == nil || ip.To4() == nil {
+		return fmt.Errorf("静的 IP アドレスが不正です: %q", c.VM.IPAddress)
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {
+		return fmt.Errorf("静的 IP アドレスに使えない値です: %q", c.VM.IPAddress)
+	}
+	prefix := c.VM.PrefixLength
+	if prefix == 0 && c.VM.Netmask != "" {
+		prefix = prefixFromNetmask(c.VM.Netmask)
+	}
+	if prefix < 8 || prefix > 30 {
+		return fmt.Errorf("プレフィックス長は 8〜30 で指定してください: %d", prefix)
+	}
+	if c.VM.Gateway != "" {
+		gw := net.ParseIP(c.VM.Gateway)
+		if gw == nil || gw.To4() == nil {
+			return fmt.Errorf("ゲートウェイが不正です: %q", c.VM.Gateway)
+		}
+	}
+	for _, dns := range c.DNSServers() {
+		if net.ParseIP(dns).To4() == nil {
+			return fmt.Errorf("DNS が不正です: %q", dns)
+		}
+	}
+	if c.VM.MacAddress != "" {
+		if _, err := net.ParseMAC(c.VM.MacAddress); err != nil {
+			return fmt.Errorf("MAC アドレスが不正です: %q", c.VM.MacAddress)
+		}
+	}
+	return nil
 }
 
 // FindFreePort returns an unused TCP port at or above start.

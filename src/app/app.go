@@ -59,6 +59,8 @@ const usage = `GuacWin - Windows ネイティブ Apache Guacamole ランナー
   guacwin firewall console-add|console-remove
                                 管理コンソールのポートの規則を操作します
   guacwin console-bind [MODE]   管理コンソールの公開範囲を表示・変更します
+  guacwin network [nat|bridged] guacd アプライアンスのネットワークを表示・変更します
+  guacwin ssh [set] [options]   QEMU 内 SSH のパスワード方式・有効期限を表示・変更します
   guacwin service <command>     Windows サービスを操作します
   guacwin autostart <command>   自動起動の OS 登録を確認・適用します
   guacwin version               バージョンを表示します
@@ -117,6 +119,10 @@ func Main(args []string) int {
 		return runDoctor(rest)
 	case "firewall":
 		return runFirewall(rest)
+	case "network", "net":
+		return runNetwork(rest)
+	case "ssh":
+		return runSSH(rest)
 	case "console-bind", "console_bind", "consolebind":
 		return runConsoleBind(rest)
 	case "service":

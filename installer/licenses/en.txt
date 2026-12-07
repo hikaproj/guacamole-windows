@@ -1,17 +1,68 @@
-MIT License
+GuacWin Terms of Use
 
-GuacWin is released under the MIT License. It comes without warranty; you may
-use, copy, modify and redistribute it as long as the copyright notice and this
-permission notice are kept.
+By installing or using GuacWin (the "Software") you agree to these terms. If
+you do not agree, cancel the installation.
 
-GuacWin downloads and uses the following third-party software at run time.
-They are not covered by GuacWin's MIT license and remain under their own
-licenses. THIRD-PARTY-NOTICES.md, shipped with GuacWin, lists the full texts,
-versions and download locations.
+1. Scope
+The Software is a runner that makes Apache Guacamole work on Windows without
+WSL or Docker. It includes the programs guacwin.exe, guacwin-tray.exe and
+guacwin-autostart.exe, the installers, the bundled scripts and documentation,
+and the guacd appliance that runs on QEMU (the "Appliance"). It is made by
+Hikaproj.
 
+2. License
+The Software is released under the MIT License. Where these terms differ from
+the MIT License, the MIT License governs the use, copying, modification and
+redistribution of the Software. The original MIT text is reproduced at the end
+of these terms.
+
+3. Conditions of use
+1. You use the Software at your own responsibility.
+2. You must be authorised to access every system you connect to through the
+   Software (remote desktop, SSH, VNC and others).
+3. You must comply with the laws that apply to you and with the rules of any
+   organisation you work for.
+4. If you redistribute the Software, you must keep the MIT copyright notice and
+   permission notice.
+
+4. Prohibited use
+1. Accessing other people's computers or networks without permission, or using
+   the Software to help someone do so.
+2. Any use that breaks the law, public order or the rights of a third party.
+3. Presenting a modified version of the Software as if Hikaproj had released it.
+4. Distributing the Software with malware added.
+
+5. Third-party software
+The Software downloads or bundles the following third-party software. It is not
+covered by the MIT License of the Software and remains under its own license.
+THIRD-PARTY-NOTICES.md lists the versions, full texts and download locations.
+
+  Apache Guacamole / guacamole-server   Apache License 2.0
+  Apache Tomcat 9                       Apache License 2.0
+  Eclipse Temurin JRE 21                GPL v2 with Classpath Exception
+  QEMU                                  GPL v2
+  SDL3                                  zlib License
+  Alpine Linux / BusyBox / dropbear     GPL v2 and others
+  Monaco Editor                         MIT License
+
+6. Disclaimer and no warranty
+1. The Software is provided "as is", without warranty of any kind, express or
+   implied, including but not limited to the warranties of merchantability,
+   fitness for a particular purpose and noninfringement.
+2. Hikaproj is not liable for any direct, indirect, incidental, special or
+   punitive damages arising from the use or inability to use the Software,
+   including loss of data, interruption of business and lost profits.
+3. The Software depends on external components such as the QEMU virtual
+   machine, Java, Tomcat and external networks. Hikaproj is not liable for
+   failures caused by those components or by changes to them.
+4. The Software may change or stop being distributed without notice.
+
+7. Governing law
+These terms are governed by the laws of Japan. Disputes about the Software are
+subject to the exclusive jurisdiction of the court with jurisdiction over the
+place of business of Hikaproj as the court of first instance.
 
 ------------------------------------------------------------------------
-
 MIT License
 
 Copyright (c) 2026 Hikaproj

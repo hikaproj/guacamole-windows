@@ -3,6 +3,87 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.1.4] - 2026-12-07
+
+`127.0.0.1` から操作しているのに「別のサイトからの操作は拒否しました」と出る問題を直しました。
+原因は、管理コンソールの Origin 照合が `http://127.0.0.1:38180` / `http://localhost:38180` /
+`http://[::1]:38180` を別のサイトとして扱っていたことです。ブラウザのタブを localhost で開いた、
+ブックマークが [::1] だった、ローカルの HTTP フィルター (ウイルス対策の Web シールドなど) が
+Host を PC 名に書き換えた、といっただけで操作がすべて弾かれていました。
+
+あわせて、「まだ Guacamole に繋がらない」原因を特定して直しました。QEMU の hostfwd は QEMU が
+起動した時点で TCP を受け付けるため、これまではゲストがまだ guacd を起動していなくても
+「guacd が応答しました」と判定して Tomcat を起動していました。現在は Guacamole プロトコルの
+ハンドシェイク (`select`) が返るまで待ちます。
+
+さらに、アプライアンスに LAN の単独 IP (`192.168.x.x` など) を持たせるモード、インストーラーの
+利用規約画面 (MIT の翻訳ではなく利用規約 + MIT 原文)、自動起動設定ツールの名前、QEMU 内 SSH の
+固定パスワード・無期限・再起動後の維持を追加しました。
+
+### 修正
+
+- **管理コンソールの Origin 照合 (`127.0.0.1` なのに別サイト扱い)**
+  - `127.0.0.1` / `localhost` / `[::1]` を「この PC」の同じサイトとして扱います。ポートが
+    違う場合は別サイトのままです。
+  - PC 名や LAN の IP も「この PC」として扱うため、ローカルの HTTP フィルターが Host を
+    書き換えても操作できます。
+  - `X-Forwarded-For` だけが付いた要求は拒否しないようにしました (Host を変えないため)。
+    `X-Forwarded-Host` / `Forwarded` はこれまでどおり loopback モードでは拒否します。
+  - 拒否したときは Host / Origin / モードをログに残すので、ダッシュボードの「ログ」で
+    何が起きたか分かります。
+- **guacd の応答判定 (「まだ繋がらへん」)**
+  - 起動時の待機を TCP 接続ではなく Guacamole ハンドシェイク (`6.select,3.ssh;` に
+    `4.args` / `5.error` が返るか) で行います。hostfwd が受け付けただけの空接続では
+    「応答あり」になりません。
+  - ダッシュボードに「guacd の応答を確認」ボタンを追加し、`/api/guacd-probe` で
+    いつでも実際のハンドシェイクを試せます。
+  - `guacamole.properties` の `guacd-hostname` / `guacd-port` を起動時に実際の
+    アプライアンスへ合わせます (単独 IP に変えたときに古い 127.0.0.1 を向いたままに
+    ならないように)。外部 guacd を意図して設定しているファイルは書き換えず警告します。
+  - ダッシュボードの guacd カードに待ち受け先・ネットワーク・応答テストを表示します。
+
+### 追加
+
+- **アプライアンスの単独 IP (ブリッジ / TAP)**
+  - `guacwin.json` の `vm` に `networkMode` (`nat` / `bridged`)、`tapAdapter`、`macAddress`、
+    `ipMode` (`dhcp` / `static`)、`ipAddress`、`prefixLength` / `netmask`、`gateway`、`dns`
+    を追加しました。
+  - `guacwin network [nat|bridged] --tap NAME --ip-mode dhcp|static --ip ... --prefix ...
+    --gateway ... --dns ...` で設定できます。
+  - 管理コンソールの「設定」にネットワークのカードを追加し、インストーラー (管理者用・
+    ユーザー用) にもネットワークのページを追加しました。サイレントインストールは
+    `/NETWORK= /TAP= /IP_MODE= /IP= /PREFIX= /GATEWAY= /DNS=` を使います。
+  - QEMU は `-netdev tap,ifname=<TAP アダプター>,script=no,downscript=no` で起動し、
+    ゲストはカーネルコマンドライン (`guacwin.net=static ...`) からアドレスを設定します。
+    DHCP は `udhcpc` の自前スクリプトで設定し、取得したアドレスを管理コンソールが表示します。
+  - 疎通確認の対象も `10.0.2.2` 固定ではなく、設定されたゲートウェイ (または最初の DNS)
+    になりました。
+- **インストーラーの利用規約**
+  - 8 言語すべてで、MIT ライセンスの翻訳ではなく「GuacWin 利用規約」(対象ソフトウェア、
+    利用条件、禁止事項、外部ソフトウェア、免責・無保証、準拠法) を表示し、その下に
+    MIT ライセンス原文とサードパーティ表記を掲載するようにしました。
+- **GuacWin 自動起動設定**
+  - `guacwin-autostart.exe` のウィンドウタイトル、アプリ名、バージョン情報、スタートメニュー、
+    管理コンソールの表記を、すべて `GuacWin` で始まる名前に統一しました
+    (日本語 `GuacWin 自動起動設定` / 英語 `GuacWin Autostart Settings`)。
+- **QEMU 内 SSH の固定パスワード・無期限・再起動後の維持**
+  - `guacwin.json` の `ssh` に `passwordMode` (`random` / `fixed`)、`fixedPassword`、
+    `lifetimeMinutes` (0 = 無期限)、`persist` を追加しました。
+  - `guacwin ssh set --password-mode fixed --password PW --lifetime indefinite --persist on`
+    で設定できます (固定パスワードは 8 文字以上、空白不可)。
+  - 管理コンソールの「設定」で方式・パスワード・有効期限 (15/30/60 分、3 時間、無期限)・
+    再起動後の維持を選べます。ダッシュボードの SSH カードにも「無期限」を追加しました。
+  - `persist` が有効なら、起動のたびに (PC 再起動後も) 自動で SSH を開き、Guacamole の
+    `QEMU Debug SSH` 接続も登録し直します。ゲスト側は無期限 (`SSH ON ... 0`) を受け付け、
+    明示的な OFF かスタック停止まで開いたままにします。
+  - 単独 IP モードでは SSH の接続先もアプライアンスの LAN アドレスになります。
+
+### 改善
+
+- 設定画面の保存で、ネットワークモードを変えたときに「再起動が必要」と表示します。
+- `guacwin network` / `guacwin ssh` は `--json` で機械可読な出力を返します (インストーラーと
+  スクリプト用)。
+
 ## [1.1.3] - 2026-12-07
 
 QEMU 内の guacd から `10.0.2.2` や LAN の `192.168.x.x` / `10.x.x.x` に繋がらない問題を、

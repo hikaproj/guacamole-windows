@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.3">
+  <img src="assets/badges/version.svg" alt="version 1.1.4">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -42,6 +42,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 | 公式ソフトウェア | Guacamole 1.6.0、guacd 1.6.0 (Alpine の公式パッケージ)、Tomcat 9、Temurin JRE 21、Alpine 3.25、QEMU、SDL3 |
 | 管理コンソール | 状態表示、起動・停止・再起動、複数アカウントと接続 (RDP/VNC/SSH/Telnet/Kubernetes) の編集、Guacamole 設定、Monaco XML エディタ、ライブログ、GuacWin 設定、自動起動の詳細設定 |
 | 自動起動 | 専用 GUI (`guacwin-autostart.exe`)、管理コンソールのボタン、通知領域のメニュー、インストーラの専用ページの 4 か所から同じ設定を操作 |
+| ネットワーク | 標準は QEMU のユーザーモード (NAT)。TAP アダプターを使えばアプライアンスに `192.168.x.x` などの単独 IP を持たせられます (DHCP / 静的 IP、インストーラー・設定画面・`guacwin.json`・CLI から設定) |
 | 通知領域 | `guacwin-tray.exe` (Win32 API 直叩き、追加ランタイム不要)。Explorer 再起動後もアイコンを登録し直します |
 | 組み込み Windows | `wmic` を使いません。プロセスは Win32 API、PowerShell は `Get-CimInstance` / `Get-Process`。zip 展開は 3 段階フォールバック |
 | 絵文字 | 0 個。すべて 24x24 の自作 SVG アイコンと生成した `.ico` |
@@ -55,7 +56,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.3.exe` | `GuacWin-Setup-User-1.1.3.exe` | `GuacWin-Portable-1.1.3.zip` |
+| ファイル | `GuacWin-Setup-1.1.4.exe` | `GuacWin-Setup-User-1.1.4.exe` | `GuacWin-Portable-1.1.4.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -72,7 +73,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 GuacWin\
   guacwin.exe                管理コンソール / ランチャー (コマンドライン)
   guacwin-tray.exe           通知領域のアイコン
-  guacwin-autostart.exe      自動起動・サービス設定 (管理者用のみ。UAC あり)
+  guacwin-autostart.exe      GuacWin 自動起動設定 (管理者用のみ。UAC あり)
   assets\                    アイコン (SVG / .ico)
   scripts\                   fetch-runtime.ps1 / verify-install.ps1 / build-launcher.ps1
   vm\                        guacd アプライアンスのビルドと起動スクリプト
@@ -98,18 +99,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.3)
+## 配布ファイル (v1.1.4)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.3.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.3.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.3.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.3.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.3.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.3.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.4.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.4.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.4.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.4.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.4.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.4.zip` | 完全なソースツリー |
 
 ---
 
@@ -117,7 +118,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.3.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.4.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
 3. 「管理コンソールの公開範囲」ページで、`127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` /
    `0.0.0.0` から選びます (既存の設定があるときは「現在の設定を変更しない」が既定)。
@@ -137,7 +138,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.3.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.4.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 「管理コンソールの公開範囲」も選べます。ただしこの版はファイアウォール規則を追加できないため、
    `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。
@@ -147,7 +148,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.3.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.4.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -170,9 +171,9 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 開き方は 3 通りあります。
 
-- スタートメニューの「自動起動・サービス設定」
-- 管理コンソールの「設定」画面にある「自動起動・サービス設定アプリを開く」ボタン
-- 通知領域の GuacWin アイコンを右クリック → 「自動起動・サービス設定...」
+- スタートメニューの「GuacWin 自動起動設定」
+- 管理コンソールの「設定」画面にある「GuacWin 自動起動設定を開く」ボタン
+- 通知領域の GuacWin アイコンを右クリック → 「GuacWin 自動起動設定...」
 
 `--root` と `--config` を受け付けます (`--config` は `guacwin.json` かインストール先フォルダー)。
 
@@ -211,8 +212,8 @@ Windows サービスは guacd と Tomcat だけでなく、**管理コンソー�
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.3.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.3.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.4.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.4.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/CONSOLE_BIND` は `loopback` / `loopback_proxy` / `all` (省略すると既存の `guacwin.json` を
@@ -234,7 +235,7 @@ GuacWin-Setup-User-1.1.3.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DE
 | Guacamole 設定 | `guacamole.properties` の標準項目を日本語の説明付きで編集 |
 | XML エディタ | `user-mapping.xml` を Monaco Editor で編集 (構文強調、整形、保存前検証、`.bak` 作成) |
 | ログ | guacd と Tomcat のライブログ (Server-Sent Events) |
-| 設定 | ポート、管理コンソールの公開範囲 (3 モード)、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、ログインセッションの期限 (標準)、パス、自動起動・サービス設定アプリを開くボタン |
+| 設定 | ポート、管理コンソールの公開範囲 (3 モード)、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、ログインセッションの期限 (標準)、パス、GuacWin 自動起動設定を開くボタン |
 | このアプリについて | バージョン、ビルド、制作元 (Hikaproj)、ライセンス (MIT)、構成コンポーネント |
 
 ポートを変えた場合は、保存後に「再起動」で反映されます。管理コンソールは Host ヘッダー、
@@ -310,7 +311,7 @@ guacwin firewall console-add|console-remove
 guacwin console-bind [MODE]   管理コンソールの公開範囲を表示・変更します (loopback / loopback_proxy / all)
 guacwin service <command>     Windows サービスを操作します (install / uninstall / start / stop / status / run)
 guacwin autostart <command>   自動起動の OS 登録を確認・適用します (status / apply)
-guacwin-autostart.exe         自動起動・サービス設定の GUI (UAC あり)
+guacwin-autostart.exe         GuacWin 自動起動設定の GUI (UAC あり)
 ```
 
 共通オプション: `--root DIR` / `--port N` / `--console-bind MODE` / `--no-browser` / `--no-autostart` / `--json`。
@@ -382,16 +383,59 @@ QEMU のユーザーモードネットワーク (SLIRP, `10.0.2.0/24`) でつな
 
 ### QEMU 内デバッグ SSH (既定 OFF)
 
-ダッシュボードの「QEMU 内デバッグ SSH」を有効にすると、guacd が動いている Alpine に
-`root` でログインできます。診断だけでは分からないときに使います。
+ダッシュボードの「QEMU 内 SSH」を有効にすると、guacd が動いている Alpine に `root` で
+ログインできます。診断だけでは分からないときに使います。
 
-- 接続先は `127.0.0.1:34823` (この PC のループバックのみ) で、ゲスト内の 22 番に転送されます。
-  LAN には公開されません。
-- パスワードは有効にするたびに 14 文字のランダムな文字列を発行します。画面に表示されます。
-- 有効時間は 15 分 / 30 分 / 60 分 / 3 時間から選べます。時間が来るか、スタックを停止すると、
-  ゲスト側の `dropbear` が止まり、Guacamole の接続エントリも削除されます。
+- 接続先は、標準 NAT では `127.0.0.1:34823` (この PC のループバックのみ)、単独 IP モードでは
+  アプライアンスの LAN アドレスの 22 番です。
+- パスワードは「ランダム」(有効にするたびに 14 文字を発行) と「固定」(設定画面で決めた値を
+  保存して使い回す) から選べます。
+- 有効期限は 15 分 / 30 分 / 60 分 / 3 時間 / **無期限** から選べます。時間が来るか、スタックを
+  停止すると `dropbear` が止まり、Guacamole の接続エントリも削除されます。
+- 設定画面の「再起動後も維持する」を有効にすると、GuacWin や PC を再起動しても起動時に
+  自動で SSH が開き、固定パスワードでそのまま入れます。
 - あわせて Guacamole に接続 `QEMU Debug SSH` が追加されます (プロトコル SSH、ホスト
   `127.0.0.1`、ユーザー `root`、発行したパスワード)。Guacamole にログインし直すと一覧に出ます。
+
+CLI でも設定できます。
+
+```
+guacwin ssh set --password-mode fixed --password "Example-Pass-1234" --lifetime indefinite --persist on
+```
+
+### guacd が応答しているかを確かめる
+
+「Guacamole に繋がらない」ときは、ダッシュボードの guacd カードにある
+「guacd の応答を確認」を押してください。この PC から guacd へ Guacamole プロトコルの
+ハンドシェイクを行い、結果を表示します (`POST /api/guacd-probe`)。TCP が開いただけでは
+判定しないので、ゲストがまだ guacd を起動していない場合は「応答なし」になります。
+
+---
+
+## 単独 IP (ブリッジ / TAP) モード
+
+標準の NAT では、アプライアンスは QEMU の中の `10.0.2.15` で、Windows からは
+`127.0.0.1:34822` に見えます。単独 IP モードでは、TAP 仮想アダプターを通して
+アプライアンス自身が LAN 上の 1 台 (`192.168.x.x` など) になります。
+
+準備:
+
+1. Windows に TAP 仮想アダプターを用意します (OpenVPN の TAP-Windows など)。
+2. そのアダプターと物理 NIC を Windows の「ブリッジ接続」でつなぎます。
+3. アダプターの「接続名」(例: `GuacWin TAP`) を覚えておきます。
+
+設定 (どれでも同じ `guacwin.json` を更新します):
+
+- インストーラーの「guacd アプライアンスのネットワーク」ページ
+- 管理コンソールの「設定」→「アプライアンスのネットワーク」
+- `guacwin network bridged --tap "GuacWin TAP" --ip-mode static --ip 192.168.1.50 --prefix 24 --gateway 192.168.1.1 --dns 192.168.1.1,8.8.8.8`
+- `guacwin.json` の `vm.networkMode` / `tapAdapter` / `ipMode` / `ipAddress` / `prefixLength` / `gateway` / `dns`
+
+DHCP を選ぶと、起動時にルーターからアドレスを取得し、そのアドレスを管理コンソールが表示します
+(取得したアドレスは制御チャネル経由で確認します)。反映にはスタックの再起動が必要です。
+
+サイレントインストールでは `/NETWORK=bridged /TAP="GuacWin TAP" /IP_MODE=static /IP=192.168.1.50
+/PREFIX=24 /GATEWAY=192.168.1.1 /DNS=192.168.1.1,8.8.8.8` を使います。
 
 ---
 
@@ -399,6 +443,8 @@ QEMU のユーザーモードネットワーク (SLIRP, `10.0.2.0/24`) でつな
 
 | 症状 | 確認すること |
 | --- | --- |
+| 「別のサイトからの操作は拒否しました」と出る | v1.1.4 で `127.0.0.1` / `localhost` / `[::1]` と PC 名を同じサイトとして扱うよう直しました。古い版では、ローカルの HTTP フィルターが Host を書き換えたり、localhost のタブから操作したりすると出ます。拒否の理由 (Host / Origin) は「ログ」に出ます |
+| 起動しても Guacamole から接続できない | ダッシュボードの「guacd の応答を確認」を押す。応答なしなら guacd が起動していません。「アプライアンス内のネットワーク診断」でゲスト側の IP・経路を確認 |
 | 管理コンソールが開かない | `guacwin status` で状態を確認。ポート 38180 が他のプログラムに使われていないか |
 | 「実行環境が未取得です」 | `scripts\fetch-runtime.ps1` を実行するか、インストーラの「実行環境の取得を再実行」 |
 | QEMU がすぐ終了する | `runtime\qemu` に `SDL3.dll`、`bios-256k.bin`、`linuxboot_dma.bin` があるか。`guacwin doctor` が点検します |
@@ -416,7 +462,7 @@ QEMU のユーザーモードネットワーク (SLIRP, `10.0.2.0/24`) でつな
 ## セキュリティ
 
 - 管理コンソールは `127.0.0.1` でのみ待ち受け、Host ヘッダーとフォームトークンで保護します。
-- guacd は `127.0.0.1` にのみポートフォワードされます。LAN から直接 guacd に接続することはできません。
+- guacd は標準 NAT では `127.0.0.1` にのみポートフォワードされます。LAN から直接 guacd に接続することはできません。単独 IP モードは、利用者が TAP アダプターを用意して明示的に有効にしたときだけ使われます。
 - Guacamole の待ち受けアドレスは既定で `127.0.0.1` です。LAN 公開は設定画面で明示的に切り替えます。
 - `user-mapping.xml` はデータフォルダー内に作成され、権限は現在のユーザーのみです。
 - リモート先のパスワードは、必要に応じて SHA-256 ハッシュで保存できます。
@@ -432,7 +478,7 @@ src\
   cmd\        guacwin / guacwin-tray / guacwin-autostart の main
   config\     guacwin.json の読み書き、ルート解決 (.installed / .userinstall)
   console\    管理コンソール (HTTP、テンプレート、静的ファイル、Monaco)
-  gui\        自動起動・サービス設定の Win32 GUI
+  gui\        GuacWin 自動起動設定の Win32 GUI
   guacxml\    guacamole.properties と user-mapping.xml
   platform\   Win32 API (プロセス、サービス、自動起動、UAC、ポート)
   supervisor\ guacd と Tomcat の起動・停止・監視 (アクセラレータのフォールバック)

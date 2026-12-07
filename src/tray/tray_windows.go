@@ -370,7 +370,7 @@ func showMenu() {
 	appendItem(idStop, "停止", running && !busy)
 	appendItem(idRestart, "再起動", !busy)
 	separator()
-	appendItem(idAutoStart, "自動起動・サービス設定...", true)
+	appendItem(idAutoStart, "GuacWin 自動起動設定...", true)
 	separator()
 	appendItem(idQuit, "終了 (Guacamole も停止)", true)
 

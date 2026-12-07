@@ -178,6 +178,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/status", s.handleStatus)
 	s.mux.HandleFunc("/api/debug-ssh", s.handleDebugSSH)
 	s.mux.HandleFunc("/api/net-diag", s.handleNetDiag)
+	s.mux.HandleFunc("/api/guacd-probe", s.handleGuacdProbe)
 	s.mux.HandleFunc("/api/logs", s.handleLogStream)
 	s.mux.HandleFunc("/api/action", s.handleAction)
 	s.mux.HandleFunc("/api/open", s.handleOpen)
@@ -215,11 +216,22 @@ func (s *Server) handler() http.Handler {
 			"default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; form-action 'self'; frame-ancestors 'none'")
 		origin, ok := s.resolveOrigin(r)
 		if !ok {
-			http.Error(w, denyReason(s.bindMode), http.StatusForbidden)
+			// Show and log what was refused. Without this line a denial on a
+			// machine with an HTTP filter was indistinguishable from a bad
+			// token, and the user could only report "it said no".
+			s.bus.Addf("[guacwin] 管理コンソールの要求を拒否しました (理由=接続元の確認, モード=%s, Host=%q, X-Forwarded-Host=%q, RemoteAddr=%s)",
+				s.bindMode, r.Host, r.Header.Get("X-Forwarded-Host"), r.RemoteAddr)
+			http.Error(w, denyReason(s.bindMode)+"\n受信した Host: "+r.Host, http.StatusForbidden)
 			return
 		}
 		if !origin.originAllowed(r) {
-			http.Error(w, originDeniedReason(), http.StatusForbidden)
+			sent := r.Header.Get("Origin")
+			if sent == "" {
+				sent = r.Header.Get("Referer")
+			}
+			s.bus.Addf("[guacwin] 管理コンソールの要求を拒否しました (理由=Origin 不一致, モード=%s, Host=%q, Origin/Referer=%q, RemoteAddr=%s)",
+				s.bindMode, r.Host, sent, r.RemoteAddr)
+			http.Error(w, originDeniedReason()+"\n受信した Host: "+r.Host+"\nOrigin/Referer: "+sent, http.StatusForbidden)
 			return
 		}
 		if origin.Proxied {
@@ -341,9 +353,31 @@ type pageData struct {
 
 	// DebugSSH is the temporary SSH server state inside the appliance.
 	DebugSSH supervisor.DebugSSH
+	// SSNetwork describes the
+	// appliance's network mode (NAT or a single LAN address) for the settings
+	// and dashboard cards.
+	Network networkView
 	// ApplianceStale is true when the cached appliance was built by an older
 	// GuacWin and still runs the old guest init.
 	ApplianceStale bool
+}
+
+// networkView feeds the "guacd アプライアンスのネットワーク" card.
+type networkView struct {
+	Mode         string
+	Bridged      bool
+	Summary      string
+	IPMode       string
+	TapAdapter   string
+	IPAddress    string
+	PrefixLength int
+	Netmask      string
+	Gateway      string
+	DNS          string
+	MacAddress   string
+	GuacdAddr    string
+	GuestAddress string
+	SSHEndpoint  string
 }
 
 // consoleView feeds the "管理コンソールの公開範囲" card.
@@ -559,7 +593,23 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		AccountSessionMinutes:   accountMinutes,
 		Console:                 consoleInfo,
 		DebugSSH:                s.sup.DebugSSHStatus(),
-		ApplianceStale:          appliance.Stale,
+		Network: networkView{
+			Mode:         s.cfg.NetworkModeValue(),
+			Bridged:      s.cfg.Bridged(),
+			Summary:      s.cfg.NetworkSummary(),
+			IPMode:       s.cfg.IPModeValue(),
+			TapAdapter:   s.cfg.VM.TapAdapter,
+			IPAddress:    s.cfg.VM.IPAddress,
+			PrefixLength: s.cfg.VM.PrefixLength,
+			Netmask:      s.cfg.VM.Netmask,
+			Gateway:      s.cfg.VM.Gateway,
+			DNS:          s.cfg.VM.DNS,
+			MacAddress:   s.cfg.VM.MacAddress,
+			GuacdAddr:    s.sup.GuacdEndpoint(),
+			GuestAddress: s.sup.GuestAddress(),
+			SSHEndpoint:  s.sup.SSHEndpointString(),
+		},
+		ApplianceStale: appliance.Stale,
 	}
 }
 
@@ -640,6 +690,12 @@ type statusDocument struct {
 	// DebugSSH is the temporary SSH state inside the appliance, so the page can
 	// show it live without reloading.
 	DebugSSH supervisor.DebugSSH `json:"debugSsh"`
+	// NetworkMode, GuestAddress and GuacdProbe describe how Guacamole reaches
+	// guacd in the running mode.
+	NetworkMode  string                `json:"networkMode"`
+	GuestAddress string                `json:"guestAddress,omitempty"`
+	SSHEndpoint  string                `json:"sshEndpoint"`
+	GuacdProbe   supervisor.GuacdProbe `json:"guacdProbe"`
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -651,6 +707,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		ConsoleBind:   s.bindMode,
 		ConsoleListen: s.cfg.ConsoleListenAddress(),
 		DebugSSH:      s.sup.DebugSSHStatus(),
+		NetworkMode:   s.cfg.NetworkModeValue(),
+		GuestAddress:  s.sup.GuestAddress(),
+		SSHEndpoint:   s.sup.SSHEndpointString(),
+		GuacdProbe:    s.sup.LastGuacdProbe(),
 	})
 }
 
@@ -679,6 +739,22 @@ func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "url": s.cfg.GuacamoleURL()})
+}
+
+// handleGuacdProbe answers with a real Guacamole handshake against the guacd
+// endpoint, so "Guacamole につながらない" has a visible cause: either guacd
+// answers (and the problem is elsewhere) or the dashboard shows why it does not.
+func (s *Server) handleGuacdProbe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.checkToken(r) {
+		http.Error(w, "invalid token", http.StatusForbidden)
+		return
+	}
+	probe := s.sup.ProbeGuacdNow()
+	writeJSON(w, map[string]any{"ok": probe.OK, "guacdProbe": probe, "guacdAddr": s.sup.GuacdEndpoint()})
 }
 
 func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
@@ -1433,6 +1509,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	c := *s.cfg // copy so a validation error leaves the live config untouched
 	prevAutoMode, prevAutoDelay := s.cfg.AutoStartMode, s.cfg.AutoStartDelaySeconds
 	prevBindMode := s.cfg.ConsoleBindModeValue()
+	prevNetwork := s.cfg.NetworkModeValue()
 	atoi := func(key string, dst *int) {
 		if v := strings.TrimSpace(r.FormValue(key)); v != "" {
 			if n, err := strconv.Atoi(v); err == nil {
@@ -1461,6 +1538,69 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := r.FormValue("accel"); v != "" {
 		c.VM.Accel = v
+	}
+	// The network card mode and the single IP settings. The hidden formVersion
+	// field says the page carried the whole form; a page that predates these
+	// fields (or a script posting only ports) leaves the saved values alone.
+	if r.FormValue("formVersion") != "" {
+		if v := strings.TrimSpace(r.FormValue("networkMode")); v != "" {
+			c.VM.NetworkMode = v
+		}
+		c.VM.TapAdapter = strings.TrimSpace(r.FormValue("tapAdapter"))
+		c.VM.MacAddress = strings.TrimSpace(r.FormValue("macAddress"))
+		if v := strings.TrimSpace(r.FormValue("ipMode")); v != "" {
+			c.VM.IPMode = v
+		}
+		c.VM.IPAddress = strings.TrimSpace(r.FormValue("ipAddress"))
+		c.VM.Gateway = strings.TrimSpace(r.FormValue("gateway"))
+		c.VM.DNS = strings.TrimSpace(r.FormValue("dns"))
+		if v := strings.TrimSpace(r.FormValue("netmask")); v != "" {
+			c.VM.Netmask = v
+			if n := config.PrefixFromNetmask(v); n > 0 {
+				c.VM.PrefixLength = n
+			} else {
+				redirect(w, r, "/settings", "サブネットマスクは 255.255.255.0 の形式か、プレフィックス長 (24) で入力してください", true)
+				return
+			}
+		} else if v := strings.TrimSpace(r.FormValue("prefixLength")); v != "" {
+			c.VM.Netmask = ""
+			if n, err := strconv.Atoi(v); err == nil {
+				c.VM.PrefixLength = n
+			}
+		}
+		// SSH: the password field is only overwritten when it is filled in, so
+		// opening the settings page and saving does not wipe a saved password.
+		if v := strings.TrimSpace(r.FormValue("sshPasswordMode")); v != "" {
+			c.SSH.PasswordMode = v
+		}
+		if v := strings.TrimSpace(r.FormValue("sshPassword")); v != "" {
+			c.SSH.FixedPassword = v
+		}
+		if r.FormValue("sshClearPassword") == "on" {
+			c.SSH.FixedPassword = ""
+		}
+		c.SSH.Persist = r.FormValue("sshPersist") == "on"
+		if v := strings.TrimSpace(r.FormValue("sshLifetime")); v != "" {
+			switch v {
+			case "indefinite":
+				c.SSH.LifetimeMinutes = 0
+			default:
+				if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+					c.SSH.LifetimeMinutes = n
+				}
+			}
+		}
+	}
+	if c.SSH.PasswordMode == config.SSHPasswordFixed && c.SSH.FixedPassword == "" && r.FormValue("sshClearPassword") != "on" {
+		// Keep the saved password when the mode stays fixed and the field was
+		// left empty; only a fresh installation can have none, and then the
+		// validation below asks for one.
+		c.SSH.FixedPassword = s.cfg.SSH.FixedPassword
+	}
+	if r.FormValue("sshClearPassword") == "on" && c.SSH.FixedPassword == "" {
+		// Clearing the password without giving a new one: fall back to the
+		// random mode instead of failing the whole save.
+		c.SSH.PasswordMode = config.SSHPasswordRandom
 	}
 	// 自動起動: the select is always present in the settings form. An empty
 	// value (an older client posting only ports) leaves the saved mode alone.
@@ -1498,8 +1638,17 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if props, err := guacxml.LoadProperties(s.cfg.PropertiesPath()); err == nil {
-		props.Set("guacd-port", strconv.Itoa(s.cfg.VM.GuacdPort))
-		_ = props.Save()
+		if s.cfg.VM.Enabled {
+			host, port := s.sup.GuacdHostPort()
+			if changed, warning := tomcat.SyncGuacdEndpoint(s.cfg, host, port); warning != "" {
+				s.bus.Addf("[guacwin] 警告: %s", warning)
+			} else if changed {
+				s.bus.Addf("[guacwin] guacamole.properties の guacd 接続先を %s:%d に更新しました", host, port)
+			}
+		} else {
+			props.Set("guacd-port", strconv.Itoa(s.cfg.VM.GuacdPort))
+			_ = props.Save()
+		}
 	}
 	bindNote := ""
 	bindChanged := s.cfg.ConsoleBindModeValue() != prevBindMode
@@ -1512,6 +1661,11 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		s.bus.Addf("[guacwin] 設定を保存しました (ポート変更は再起動後に反映されます)")
+	}
+	if s.cfg.NetworkModeValue() != prevNetwork {
+		note := "guacd アプライアンスのネットワークを「" + s.cfg.NetworkSummary() + "」に変更しました。反映にはスタックの再起動が必要です。"
+		bindNote += note
+		s.bus.Addf("[guacwin] ネットワークモードを %s に変更しました (再起動で反映)", s.cfg.NetworkSummary())
 	}
 	// Re-register the OS side only when the choice actually changed. Saving an
 	// unrelated setting must not stop the service and kill a running stack.

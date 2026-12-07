@@ -508,7 +508,17 @@
     var minutes = ttl ? parseInt(ttl.value, 10) : 30;
     say(action === "on" ? "有効にしています..." : "停止しています...", false);
     btn.disabled = true;
-    postJSON("/api/debug-ssh", { action: action, minutes: minutes })
+    var body = { action: action };
+    if (action === "on") {
+      // 0 is the "無期限" option: say so explicitly, because a missing minutes
+      // field means "use the saved default".
+      if (minutes === 0) {
+        body.indefinite = true;
+      } else {
+        body.minutes = minutes;
+      }
+    }
+    postJSON("/api/debug-ssh", body)
       .then(function (data) {
         paint(data.debugSsh);
         if (data.ok) {
@@ -573,5 +583,46 @@
         if (out) { out.textContent = "診断できませんでした: " + String(err); }
       })
       .then(function () { btn.disabled = false; });
+  });
+})();
+
+/* ------------------------------------------------------- guacd answer test */
+/* A failed Guacamole connection is most often guacd not answering at all. The
+ * button performs the Guacamole handshake against guacd from this PC, so the
+ * dashboard shows the real cause instead of "connection refused" inside the
+ * client. */
+(function () {
+  "use strict";
+
+  var meta = document.querySelector('meta[name="guacwin-token"]');
+  var TOKEN = meta ? meta.getAttribute("content") : "";
+  var out = document.getElementById("guacd-probe-result");
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest("[data-guacd-probe]");
+    if (!btn || btn.disabled) { return; }
+    ev.preventDefault();
+    btn.disabled = true;
+    if (out) { out.textContent = "確認しています..."; }
+    fetch("/api/guacd-probe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-GuacWin-Token": TOKEN },
+      body: "{}"
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; });
+    }).then(function (data) {
+      var p = data.guacdProbe || {};
+      var where = data.guacdAddr ? " (" + data.guacdAddr + ")" : "";
+      if (out) {
+        out.textContent = (p.ok ? "応答あり" : "応答なし") + where + ": " + (p.detail || "");
+        out.style.color = p.ok ? "var(--muted)" : "var(--bad)";
+      }
+      var cell = document.getElementById("guacd-probe");
+      if (cell) {
+        cell.textContent = (p.ok ? "応答あり" : "応答なし") + where + " " + (p.detail || "");
+      }
+    }).catch(function (err) {
+      if (out) { out.textContent = "確認できませんでした: " + String(err); }
+    }).then(function () { btn.disabled = false; });
   });
 })();

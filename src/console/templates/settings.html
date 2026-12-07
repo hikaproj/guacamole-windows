@@ -9,6 +9,7 @@
   </header>
   <form class="form" method="post" action="/settings/save">
     <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="formVersion" value="2">
 
     <h3 class="sub">管理コンソールの公開範囲</h3>
     <div class="options">
@@ -113,6 +114,122 @@
       </label>
     </div>
     <p class="hint">WHPX を使うには Windows の機能「Windows ハイパーバイザー プラットフォーム」が有効になっている必要があります。無効でも TCG で動作します (初回起動がやや遅くなります)。</p>
+
+    <h3 class="sub">アプライアンスのネットワーク</h3>
+    <div class="options">
+      <label class="option">
+        <input type="radio" name="networkMode" value="nat" {{if not .Network.Bridged}}checked{{end}}>
+        <span>
+          <strong>NAT (標準 / QEMU ユーザーモード)</strong>
+          <span class="muted small">ドライバーの追加なしで動きます。アプライアンスは <code>10.0.2.15</code> を持ち、この PC からは <code>127.0.0.1:{{.Config.VM.GuacdPort}}</code> で guacd に届きます。LAN 上のほかの端末は、接続先としてこの PC の IP を指定すれば Guacamole 経由で使えます。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="networkMode" value="bridged" {{if .Network.Bridged}}checked{{end}}>
+        <span>
+          <strong>単独 IP (ブリッジ / TAP アダプター)</strong>
+          <span class="muted small">TAP アダプターを経由して、アプライアンス自身が <code>192.168.x.x</code> などの LAN アドレスを持ちます。guacd はそのアドレスへ直接届き、DHCP か静的 IP を選べます。Windows 側で TAP アダプターを物理 NIC とブリッジしておく必要があります。</span>
+        </span>
+      </label>
+    </div>
+    <div class="row">
+      <label class="grow">
+        <span>TAP アダプター名 (Windows の接続名)</span>
+        <input type="text" name="tapAdapter" value="{{.Network.TapAdapter}}" placeholder="GuacWin TAP" list="tap-adapters">
+        <datalist id="tap-adapters"><option value="GuacWin TAP"></option><option value="Local Area Connection"></option></datalist>
+      </label>
+      <label class="narrow">
+        <span>MAC アドレス (任意)</span>
+        <input type="text" name="macAddress" value="{{.Network.MacAddress}}" placeholder="52:54:00:12:34:56">
+      </label>
+    </div>
+    <div class="row">
+      <label class="narrow">
+        <span>IP の割り当て</span>
+        <select name="ipMode">
+          <option value="dhcp" {{if same .Network.IPMode "dhcp"}}selected{{end}}>DHCP (ルーターから取得)</option>
+          <option value="static" {{if same .Network.IPMode "static"}}selected{{end}}>静的 IP (ここで指定)</option>
+        </select>
+      </label>
+      <label class="narrow">
+        <span>IP アドレス</span>
+        <input type="text" name="ipAddress" value="{{.Network.IPAddress}}" placeholder="192.168.1.50">
+      </label>
+      <label class="narrow">
+        <span>サブネットマスク</span>
+        <input type="text" name="netmask" value="{{.Network.Netmask}}" placeholder="255.255.255.0">
+      </label>
+      <label class="narrow">
+        <span>プレフィックス長 (マスクが空のとき)</span>
+        <input type="number" name="prefixLength" min="8" max="30" value="{{.Network.PrefixLength}}">
+      </label>
+    </div>
+    <div class="row">
+      <label class="narrow">
+        <span>デフォルトゲートウェイ</span>
+        <input type="text" name="gateway" value="{{.Network.Gateway}}" placeholder="192.168.1.1">
+      </label>
+      <label class="grow">
+        <span>DNS (カンマ区切り)</span>
+        <input type="text" name="dns" value="{{.Network.DNS}}" placeholder="192.168.1.1, 8.8.8.8">
+      </label>
+    </div>
+    <p class="hint">
+      単独 IP モードでは、Windows 側に TAP 仮想アダプター (TAP-Windows / OpenVPN の TAP ドライバー) を作り、名前を上の欄に書いてください。そのアダプターと物理的なネットワークカードを Windows の「ブリッジ接続」でつなぐと、アプライアンスが LAN 上の 1 台として扱われます。DHCP ではルーターからアドレスを取得し、取得できたアドレスを管理コンソールが表示します。反映にはスタックの再起動が必要です。
+    </p>
+    <table class="table">
+      <tbody>
+        <tr><th>設定</th><td>{{.Network.Summary}}</td></tr>
+        <tr><th>Guacamole が接続する guacd</th><td><code>{{.Network.GuacdAddr}}</code></td></tr>
+        <tr><th>アプライアンスのアドレス</th><td>{{if .Network.GuestAddress}}<code>{{.Network.GuestAddress}}</code>{{else}}NAT の内部アドレス (10.0.2.15){{end}}</td></tr>
+        <tr><th>一時 SSH の接続先</th><td><code>{{.Network.SSHEndpoint}}</code></td></tr>
+      </tbody>
+    </table>
+
+    <h3 class="sub">QEMU 内 SSH</h3>
+    <div class="options">
+      <label class="option">
+        <input type="radio" name="sshPasswordMode" value="random" {{if not (same .Config.SSH.PasswordMode "fixed")}}checked{{end}}>
+        <span>
+          <strong>ランダムな一時パスワード</strong>
+          <span class="muted small">有効にするたびに新しいパスワードを発行します。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="sshPasswordMode" value="fixed" {{if same .Config.SSH.PasswordMode "fixed"}}checked{{end}}>
+        <span>
+          <strong>固定パスワード</strong>
+          <span class="muted small">ここで決めたパスワードで、再起動後もログインできます (「再起動後も維持」と組み合わせてください)。</span>
+        </span>
+      </label>
+    </div>
+    <div class="row">
+      <label class="grow">
+        <span>固定パスワード (空欄なら保存済みの値を維持)</span>
+        <input type="password" name="sshPassword" value="" autocomplete="new-password" placeholder="{{if .Config.SSH.FixedPassword}}保存済み (変更するときだけ入力){{else}}8 文字以上{{end}}">
+      </label>
+      <label class="check">
+        <span>保存済みの固定パスワードを消す</span>
+        <input type="checkbox" name="sshClearPassword">
+      </label>
+      <label class="narrow">
+        <span>有効期限</span>
+        <select name="sshLifetime">
+          <option value="15" {{if same .Config.SSH.LifetimeMinutes 15}}selected{{end}}>15 分</option>
+          <option value="30" {{if same .Config.SSH.LifetimeMinutes 30}}selected{{end}}>30 分</option>
+          <option value="60" {{if same .Config.SSH.LifetimeMinutes 60}}selected{{end}}>60 分</option>
+          <option value="180" {{if same .Config.SSH.LifetimeMinutes 180}}selected{{end}}>3 時間</option>
+          <option value="indefinite" {{if same .Config.SSH.LifetimeMinutes 0}}selected{{end}}>無期限</option>
+        </select>
+      </label>
+      <label class="check">
+        <span>再起動後も維持する</span>
+        <input type="checkbox" name="sshPersist" {{if .Config.SSH.Persist}}checked{{end}}>
+      </label>
+    </div>
+    <p class="hint">
+      「再起動後も維持する」を有効にすると、GuacWin や PC を再起動しても、起動時に自動で SSH が開き、設定したパスワードで入れます。無期限を選ぶと、明示的に OFF にするかスタックを停止するまで開いたままです。接続先は上の表のとおりで、NAT では <code>127.0.0.1</code> のループバック、単独 IP ではアプライアンスのアドレスです。
+    </p>
 
     <h3 class="sub">Tomcat</h3>
     <div class="row">
@@ -259,7 +376,7 @@
   <header class="card-head">
     <span class="icon-box">{{icon "settings"}}</span>
     <div>
-      <h2>自動起動・サービス設定アプリ</h2>
+      <h2>GuacWin 自動起動設定</h2>
       <p class="muted small">サービスと自動起動を、専用のデスクトップ画面でまとめて操作できます</p>
     </div>
   </header>
@@ -268,7 +385,7 @@
   </p>
   <form class="actions" method="post" action="/settings/autostart/app">
     <input type="hidden" name="token" value="{{.Token}}">
-    <button class="btn" type="submit">{{icon "settings"}}<span>自動起動・サービス設定アプリを開く</span></button>
+    <button class="btn" type="submit">{{icon "settings"}}<span>GuacWin 自動起動設定を開く</span></button>
     <span class="muted small">ポータブル版には付属しません。</span>
   </form>
 </section>

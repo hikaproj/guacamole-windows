@@ -56,8 +56,8 @@ CGO を使わないので MinGW は不要です。
 src/
   cmd/guacwin/          エントリポイント (CLI)
   cmd/guacwin-tray/     通知領域版のエントリポイント
-  cmd/guacwin-autostart/ 自動起動・サービス設定のエントリポイント
-  gui/                  自動起動・サービス設定の Win32 GUI
+  cmd/guacwin-autostart/ GuacWin 自動起動設定のエントリポイント
+  gui/                  GuacWin 自動起動設定の Win32 GUI
   app/                  CLI の組み立て、各モード、サービスのホスト
   console/              管理コンソール (HTTP、テンプレート、静的ファイル)
   supervisor/           guacd と Tomcat の起動・停止・監視

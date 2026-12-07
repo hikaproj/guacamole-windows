@@ -1,26 +1,72 @@
-MIT License (Erklärung auf Deutsch)
+GuacWin - Nutzungsbedingungen
 
-GuacWin wird unter der MIT-Lizenz veröffentlicht. Die Software wird ohne
-Gewährleistung bereitgestellt; Sie dürfen sie verwenden, kopieren, ändern und
-weitergeben, solange der Urheberrechtshinweis und dieser Erlaubnishinweis
-erhalten bleiben.
+Mit der Installation oder Nutzung von GuacWin (die "Software") stimmen Sie
+diesen Bedingungen zu. Wenn Sie nicht zustimmen, brechen Sie die Installation
+ab.
 
-GuacWin lädt zur Laufzeit die folgenden Fremdkomponenten herunter und verwendet
-sie. Sie unterliegen nicht der MIT-Lizenz von GuacWin, sondern ihren eigenen
-Lizenzen. THIRD-PARTY-NOTICES.md, das mit GuacWin ausgeliefert wird, enthält
-die vollständigen Texte, Versionen und Download-Adressen.
+1. Gegenstand
+Die Software ist ein Starter, der Apache Guacamole unter Windows ohne WSL oder
+Docker ausfuehrt. Sie umfasst guacwin.exe, guacwin-tray.exe,
+guacwin-autostart.exe, die Installationsprogramme, die mitgelieferten Skripte
+und die Dokumentation sowie die guacd-VM, die auf QEMU laeuft (die "VM"). Sie
+wird von Hikaproj erstellt.
 
-  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
-  Apache Tomcat 9.0                           Apache License 2.0
-  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
-  QEMU                                        GPL v2
-  SDL3                                        zlib License
-  Alpine Linux kernel / initramfs / BusyBox   GPL v2 und andere
-  Monaco Editor                               MIT License
+2. Lizenz
+Die Software wird unter der MIT-Lizenz bereitgestellt. Weichen diese
+Bedingungen von der MIT-Lizenz ab, gilt fuer Nutzung, Vervielfaeltigung,
+Aenderung und Weitergabe der Software die MIT-Lizenz. Der Originaltext der
+MIT-Lizenz steht am Ende.
 
+3. Nutzungsbedingungen
+1. Sie nutzen die Software auf eigene Verantwortung.
+2. Sie muessen berechtigt sein, auf jedes System zuzugreifen, mit dem sich die
+   Software verbindet (Remotedesktop, SSH, VNC und andere).
+3. Sie muessen die fuer Sie geltenden Gesetze und die Regeln Ihrer Organisation
+   einhalten.
+4. Bei einer Weitergabe muessen Sie den Urheberrechts- und den
+   Erlaubnishinweis der MIT-Lizenz beibehalten.
+
+4. Verbotene Nutzung
+1. Unbefugter Zugriff auf fremde Computer oder Netze, auch als Unterstutzung.
+2. Jede Nutzung, die gegen Gesetze, die oeffentliche Ordnung oder Rechte
+   Dritter verstoesst.
+3. Eine geaenderte Fassung der Software so darstellen, als haette Hikaproj sie
+   veroeffentlicht.
+4. Die Software mit hinzugefuegter Schadsoftware verbreiten.
+
+5. Software Dritter
+Die Software laedt folgende Software Dritter herunter oder enthaelt sie. Sie
+faellt nicht unter die MIT-Lizenz der Software und unterliegt ihrer eigenen
+Lizenz. Versionen, vollstaendige Texte und Bezugsquellen stehen in
+THIRD-PARTY-NOTICES.md.
+
+  Apache Guacamole / guacamole-server   Apache License 2.0
+  Apache Tomcat 9                       Apache License 2.0
+  Eclipse Temurin JRE 21                GPL v2 with Classpath Exception
+  QEMU                                  GPL v2
+  SDL3                                  zlib License
+  Alpine Linux / BusyBox / dropbear     GPL v2 u. a.
+  Monaco Editor                         MIT License
+
+6. Gewaehrleistungsausschluss und Haftungsbeschraenkung
+1. Die Software wird "wie besehen" bereitgestellt, ohne jede ausdrueckliche
+   oder stillschweigende Gewaehrleistung, einschliesslich Marktgängigkeit,
+   Eignung fuer einen bestimmten Zweck und Nichtverletzung von Rechten.
+2. Hikaproj haftet nicht fuer direkte, indirekte, zufaellige, besondere oder
+   Straf-Schaeden aus der Nutzung oder Nichtnutzbarkeit der Software,
+   einschliesslich Datenverlust, Betriebsunterbrechung und entgangenem Gewinn.
+3. Die Software haengt von externen Komponenten wie der QEMU-VM, Java, Tomcat
+   und externen Netzen ab. Hikaproj haftet nicht fuer Stoerungen, die durch
+   diese Komponenten oder deren Aenderungen verursacht werden.
+4. Die Software kann ohne Ankuendigung geaendert oder nicht mehr vertrieben
+   werden.
+
+7. Anwendbares Recht
+Diese Bedingungen unterliegen japanischem Recht. Streitigkeiten ueber die
+Software unterliegen in erster Instanz der ausschliesslichen Zustaendigkeit des
+Gerichts am Sitz von Hikaproj.
 
 ------------------------------------------------------------------------
-
 MIT License
 
 Copyright (c) 2026 Hikaproj

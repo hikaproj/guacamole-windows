@@ -4,7 +4,7 @@
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.3" "-DPRODUCT_FILEVERSION=1.1.3.0" installer/guacwin-user.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.4" "-DPRODUCT_FILEVERSION=1.1.4.0" installer/guacwin-user.nsi
 ;
 ; Output: dist/GuacWin-Setup-User-<version>.exe
 ;
@@ -23,10 +23,10 @@ Unicode true
 SetCompressor /SOLID lzma
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.3"
+  !define PRODUCT_VERSION "1.1.4"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.3.0"
+  !define PRODUCT_FILEVERSION "1.1.4.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
@@ -89,6 +89,17 @@ Var RadioConsoleLoopback
 Var RadioConsoleProxy
 Var RadioConsoleAll
 Var ConsoleHint
+Var NetMode
+Var RadioNetKeep
+Var RadioNetNAT
+Var RadioNetBridged
+Var NetTap
+Var NetStatic
+Var NetIP
+Var NetPrefix
+Var NetGateway
+Var NetDNS
+Var NetHint
 
 VIProductVersion "${PRODUCT_FILEVERSION}"
 VIAddVersionKey /LANG=0 "ProductName"     "${PRODUCT_NAME}"
@@ -104,6 +115,7 @@ VIAddVersionKey /LANG=0 "OriginalFilename" "GuacWin-Setup-User-${PRODUCT_VERSION
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 Page custom ConsolePageShow ConsolePageLeave
+Page custom NetworkPageShow NetworkPageLeave
 Page custom AutoStartPageShow AutoStartPageLeave
 Page custom RuntimeNoteShow RuntimeNoteLeave
 !insertmacro MUI_PAGE_FINISH
@@ -440,6 +452,12 @@ Section "-ApplySilentConsoleBind"
   console_silent_done:
 SectionEnd
 
+; Applies the /NETWORK=... arguments of a silent install. The interactive install
+; runs the same command from the network page.
+Section "-ApplySilentNetwork"
+  Call ApplySilentNetwork
+SectionEnd
+
 ; Silent install: /AUTOSTART=none|logon|keep /AUTOSTART_DELAY=seconds
 Section "-ApplySilentAutoStart"
   ${IfNot} ${Silent}
@@ -618,6 +636,165 @@ Function ConsolePageLeave
   Pop $0
   ${If} $0 != 0
     MessageBox MB_ICONEXCLAMATION|MB_OK "$(CONSOLE_APPLY_FAILED)"
+  ${EndIf}
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Network page: standard NAT (QEMU user-mode networking) or a single LAN
+; address for the appliance through a TAP adapter.
+;
+; The page only writes the choice: `guacwin network ...` validates it and saves
+; guacwin.json, so the WebUI and the installers always agree.
+; ---------------------------------------------------------------------------
+Function NetworkPageShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "$(NET_PAGE_TITLE)" "$(NET_PAGE_SUBTITLE)"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateGroupBox} 0 0 100% 62u "$(NET_GROUP)"
+  Pop $0
+
+  ${NSD_CreateRadioButton} 8u 12u 92% 11u "$(NET_MODE_KEEP)"
+  Pop $RadioNetKeep
+
+  ${NSD_CreateRadioButton} 8u 24u 92% 11u "$(NET_MODE_NAT)"
+  Pop $RadioNetNAT
+
+  ${NSD_CreateRadioButton} 8u 36u 92% 11u "$(NET_MODE_BRIDGED)"
+  Pop $RadioNetBridged
+
+  ; An existing guacwin.json decides the default: an upgrade keeps what the
+  ; person chose before, a fresh install starts with NAT.
+  ${If} ${FileExists} "$LOCALAPPDATA\GuacWin\config\guacwin.json"
+    ${NSD_SetState} $RadioNetKeep ${BST_CHECKED}
+  ${Else}
+    ${NSD_SetState} $RadioNetNAT ${BST_CHECKED}
+  ${EndIf}
+
+  ${NSD_CreateLabel} 8u 52u 90% 9u "$(NET_MODE_BRIDGED_HINT)"
+  Pop $0
+
+  ${NSD_CreateLabel} 0 68u 100% 10u "$(NET_LABEL_TAP)"
+  Pop $0
+  ${NSD_CreateText} 0 78u 60% 12u ""
+  Pop $NetTap
+
+  ${NSD_CreateCheckBox} 0 94u 100% 11u "$(NET_LABEL_STATIC)"
+  Pop $NetStatic
+
+  ${NSD_CreateLabel} 0 108u 22% 10u "$(NET_LABEL_IP)"
+  Pop $0
+  ${NSD_CreateText} 22% 108u 26% 12u ""
+  Pop $NetIP
+
+  ${NSD_CreateLabel} 50% 108u 20% 10u "$(NET_LABEL_PREFIX)"
+  Pop $0
+  ${NSD_CreateText} 70% 108u 30% 12u "24"
+  Pop $NetPrefix
+
+  ${NSD_CreateLabel} 0 124u 22% 10u "$(NET_LABEL_GATEWAY)"
+  Pop $0
+  ${NSD_CreateText} 22% 124u 26% 12u ""
+  Pop $NetGateway
+
+  ${NSD_CreateLabel} 50% 124u 20% 10u "$(NET_LABEL_DNS)"
+  Pop $0
+  ${NSD_CreateText} 70% 124u 30% 12u ""
+  Pop $NetDNS
+
+  ${NSD_CreateLabel} 0 140u 100% 24u "$(NET_HINT)"
+  Pop $NetHint
+
+  nsDialogs::Show
+FunctionEnd
+
+Function NetworkPageLeave
+  StrCpy $NetMode ""
+
+  ${NSD_GetState} $RadioNetNAT $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $NetMode "nat"
+  ${EndIf}
+  ${NSD_GetState} $RadioNetBridged $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $NetMode "bridged"
+  ${EndIf}
+
+  ${If} $NetMode == ""
+    Return
+  ${EndIf}
+
+  ${NSD_GetText} $NetTap $1
+  ${NSD_GetText} $NetIP $2
+  ${NSD_GetText} $NetPrefix $3
+  ${NSD_GetText} $NetGateway $4
+  ${NSD_GetText} $NetDNS $5
+  ${NSD_GetState} $NetStatic $6
+
+  ${If} $NetMode == "bridged"
+    ${If} $1 == ""
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(NET_NEED_TAP)"
+      Abort
+    ${EndIf}
+    ${If} $6 == ${BST_CHECKED}
+      ${If} $2 == ""
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$(NET_NEED_IP)"
+        Abort
+      ${EndIf}
+      StrCpy $NetMode "bridged --tap $\"$1$\" --ip-mode static --ip $2 --prefix $3 --gateway $4 --dns $5"
+    ${Else}
+      StrCpy $NetMode "bridged --tap $\"$1$\" --ip-mode dhcp --gateway $4 --dns $5"
+    ${EndIf}
+  ${EndIf}
+
+  DetailPrint "$(NET_APPLYING)"
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" network $NetMode'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION|MB_OK "$(NET_APPLY_FAILED)"
+  ${EndIf}
+FunctionEnd
+
+; Silent install: /NETWORK=nat|bridged /TAP=NAME /IP_MODE=dhcp|static /IP=...
+; /PREFIX=24 /GATEWAY=... /DNS=...
+Function ApplySilentNetwork
+  ${IfNot} ${Silent}
+    Return
+  ${EndIf}
+  StrCpy $NetMode ""
+  ${GetParameters} $R0
+  ${GetOptions} $R0 "/NETWORK=" $R1
+  ${If} $R1 == "nat"
+    StrCpy $NetMode "nat"
+  ${ElseIf} $R1 == "bridged"
+    ${GetOptions} $R0 "/TAP=" $R2
+    ${GetOptions} $R0 "/IP_MODE=" $R3
+    ${GetOptions} $R0 "/IP=" $R4
+    ${GetOptions} $R0 "/PREFIX=" $R5
+    ${GetOptions} $R0 "/GATEWAY=" $R6
+    ${GetOptions} $R0 "/DNS=" $R7
+    ${If} $R3 == "static"
+      StrCpy $NetMode "bridged --tap $\"$R2$\" --ip-mode static --ip $R4 --prefix $R5 --gateway $R6 --dns $R7"
+    ${Else}
+      StrCpy $NetMode "bridged --tap $\"$R2$\" --ip-mode dhcp --gateway $R6 --dns $R7"
+    ${EndIf}
+  ${EndIf}
+  ${If} $NetMode == ""
+    Return
+  ${EndIf}
+  DetailPrint "$(NET_APPLYING)"
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" network $NetMode'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "$(NET_APPLY_FAILED)"
   ${EndIf}
 FunctionEnd
 

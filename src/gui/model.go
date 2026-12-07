@@ -66,7 +66,7 @@ func ParseArgs(args []string) (Options, error) {
 var ErrHelp = errors.New("help")
 
 // Usage is the text shown for --help.
-const Usage = `GuacWin 自動起動・サービス設定
+const Usage = `GuacWin 自動起動設定
 
 使い方:
   guacwin-autostart.exe [--root DIR] [--config FILE]

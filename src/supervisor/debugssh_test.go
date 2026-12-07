@@ -148,7 +148,7 @@ func TestDebugSSHStatusDefaultsToOff(t *testing.T) {
 // running.
 func TestEnableDebugSSHNeedsTheAppliance(t *testing.T) {
 	sup, _ := debugTestSupervisor(t)
-	if _, err := sup.EnableDebugSSH(0); err == nil {
+	if _, err := sup.EnableDebugSSH(0, ""); err == nil {
 		t.Fatal("enabling the debug SSH without a running appliance must fail")
 	}
 	if _, err := sup.NetworkReport(t.Context()); err == nil {

@@ -7,7 +7,7 @@
   "RT_MANIFEST": {
     "#1": {
       "0409": {
-        "description": "GuacWin Auto-Start & Service Manager",
+        "description": "GuacWin Autostart Settings",
         "minimum-os": "win7",
         "execution-level": "administrator",
         "ui-access": false,
@@ -23,9 +23,9 @@
       "0409": {
         "info": {
           "0409": {
-            "Comments": "GuacWin automatic start and Windows service settings",
+            "Comments": "GuacWin autostart and Windows service settings",
             "CompanyName": "Hikaproj",
-            "FileDescription": "GuacWin Auto-Start & Service Manager",
+            "FileDescription": "GuacWin Autostart Settings",
             "FileVersion": "1.1.0",
             "InternalName": "guacwin-autostart",
             "LegalCopyright": "Copyright (c) 2026 Hikaproj",
@@ -37,7 +37,7 @@
           "0411": {
             "Comments": "GuacWin の自動起動と Windows サービスの設定",
             "CompanyName": "Hikaproj",
-            "FileDescription": "GuacWin 自動起動・サービス設定",
+            "FileDescription": "GuacWin 自動起動設定",
             "FileVersion": "1.1.0",
             "InternalName": "guacwin-autostart",
             "LegalCopyright": "Copyright (c) 2026 Hikaproj",

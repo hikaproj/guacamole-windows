@@ -17,6 +17,7 @@
 package vm
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -238,10 +239,10 @@ func (p Preparer) Prepare(ctx context.Context) error {
 	// that downloads guacamole-server on every boot.
 	dropbear := false
 	if existing, readErr := os.ReadFile(initrdDst); readErr == nil && len(existing) > 1<<20 {
-		if archiveContains(existing, "usr/sbin/guacd") {
+		if archiveHasEntry(existing, "usr/sbin/guacd") {
 			base = existing
 			mode = "offline"
-			dropbear = archiveContains(existing, "usr/sbin/dropbear")
+			dropbear = archiveHasEntry(existing, "usr/sbin/dropbear")
 			p.logf("同梱済みの guacd を残したまま /init だけを入れ替えます")
 			if !dropbear {
 				p.logf("このイメージには dropbear が入っていないため、一時 SSH は使えません")
@@ -477,10 +478,29 @@ func Args(cfg *config.Config, accel string) []string {
 }
 
 // ArgsWithToken builds the QEMU command line with the per-run control token.
+//
+// The network part depends on the configured mode. NAT (the default) uses QEMU
+// user-mode networking and forwards two loopback ports. Bridged hands the
+// appliance a TAP adapter and its own LAN address, which the guest reads from
+// the kernel command line.
 func ArgsWithToken(cfg *config.Config, accel, controlToken string) []string {
 	appendLine := "console=ttyS0,115200 quiet loglevel=4"
 	if controlToken != "" {
 		appendLine += " guacwin.ctrl=" + controlToken
+	}
+	if cfg.Bridged() {
+		if cfg.IPModeValue() == config.IPModeStatic {
+			appendLine += fmt.Sprintf(" guacwin.net=static guacwin.ip=%s guacwin.prefix=%d",
+				cfg.VM.IPAddress, cfg.VM.PrefixLength)
+			if gw := strings.TrimSpace(cfg.VM.Gateway); gw != "" {
+				appendLine += " guacwin.gw=" + gw
+			}
+			if dns := cfg.DNSServers(); len(dns) > 0 {
+				appendLine += " guacwin.dns=" + strings.Join(dns, ",")
+			}
+		} else {
+			appendLine += " guacwin.net=dhcp"
+		}
 	}
 	sshPort := cfg.VM.SSHPort
 	if sshPort == 0 {
@@ -490,6 +510,24 @@ func ArgsWithToken(cfg *config.Config, accel, controlToken string) []string {
 	if controlPort == 0 {
 		controlPort = config.DefaultControlPort
 	}
+
+	// The network backend. Both modes use the same NIC model, so the guest init
+	// only has to know how it was given its address.
+	netdev := fmt.Sprintf("user,id=net0,restrict=off,hostfwd=tcp:127.0.0.1:%d-:%d,hostfwd=tcp:127.0.0.1:%d-:%d",
+		cfg.VM.GuacdPort, config.GuacdGuestPort, sshPort, config.SSHGuestPort)
+	netargs := []string{"-netdev", netdev, "-device", "virtio-net-pci,netdev=net0,romfile="}
+	if cfg.Bridged() {
+		// A TAP adapter gives the appliance its own address on the LAN. The
+		// adapter is the one Windows bridges with the physical card; QEMU must
+		// not run a script (there is none on Windows).
+		mac := strings.TrimSpace(cfg.VM.MacAddress)
+		if mac == "" {
+			mac = DefaultMac
+		}
+		netdev = fmt.Sprintf("tap,id=net0,ifname=%s,script=no,downscript=no", cfg.VM.TapAdapter)
+		netargs = []string{"-netdev", netdev, "-device", "virtio-net-pci,netdev=net0,mac=" + mac + ",romfile="}
+	}
+
 	args := []string{
 		"-name", "GuacWin-guacd",
 		"-machine", "q35",
@@ -505,23 +543,23 @@ func ArgsWithToken(cfg *config.Config, accel, controlToken string) []string {
 		"-kernel", cfg.ResourcePath(cfg.VM.KernelPath),
 		"-initrd", cfg.ResourcePath(cfg.VM.InitrdPath),
 		"-append", appendLine,
-		// QEMU user-mode networking. restrict is explicitly off: guacd must be
-		// able to reach every address the host can reach (LAN 192.168/16,
-		// 10/8, 172.16/12, 169.254/16), and 10.0.2.2 must keep pointing at the
-		// host's loopback so a connection to "this PC" works.
-		//
-		// The second hostfwd publishes the guest's temporary SSH server on
-		// loopback. dropbear is off by default, so the port refuses connections
-		// until the management console switches it on.
-		"-netdev", fmt.Sprintf("user,id=net0,restrict=off,hostfwd=tcp:127.0.0.1:%d-:%d,hostfwd=tcp:127.0.0.1:%d-:%d",
-			cfg.VM.GuacdPort, config.GuacdGuestPort, sshPort, config.SSHGuestPort),
-		"-device", "virtio-net-pci,netdev=net0,romfile=",
+	}
+	// QEMU user-mode networking. restrict is explicitly off: guacd must be
+	// able to reach every address the host can reach (LAN 192.168/16,
+	// 10/8, 172.16/12, 169.254/16), and 10.0.2.2 must keep pointing at the
+	// host's loopback so a connection to "this PC" works.
+	//
+	// The second hostfwd publishes the guest's temporary SSH server on
+	// loopback. dropbear is off by default, so the port refuses connections
+	// until the management console switches it on.
+	args = append(args, netargs...)
+	args = append(args,
 		// serial0 is the guest console (guacd log). serial1 is the control
 		// channel the console talks to: it works even when the guest network is
 		// broken, which is exactly when a diagnosis is needed.
 		"-serial", "stdio",
 		"-serial", fmt.Sprintf("tcp:127.0.0.1:%d,server=on,wait=off,nodelay=on", controlPort),
-	}
+	)
 	if dir := BiosDir(cfg); dir != "" {
 		args = append(args, "-L", dir)
 	}
@@ -531,6 +569,10 @@ func ArgsWithToken(cfg *config.Config, accel, controlToken string) []string {
 	}
 	return args
 }
+
+// DefaultMac is the address the appliance gets in bridged mode when none was
+// chosen. The 52:54:00 range belongs to QEMU and is not assigned by any vendor.
+const DefaultMac = "52:54:00:12:34:56"
 
 // ControlAddress is the loopback address of the appliance control channel.
 func ControlAddress(cfg *config.Config) string {
@@ -556,29 +598,81 @@ func Summary(cfg *config.Config) string {
 		AlpineVersion, GuacdVersion, cfg.VM.GuacdPort)
 }
 
-// archiveContains reports whether a gzip compressed cpio archive holds a file
-// whose name contains needle. The newc format stores names as plain text, so a
-// search of the decompressed stream is enough to tell a prebuilt offline
-// appliance from the stock Alpine initramfs.
-func archiveContains(gz []byte, needle string) bool {
+// archiveHasEntry reports whether a gzip compressed cpio archive really holds an
+// entry with this name.
+//
+// The check parses the newc headers instead of searching the decompressed bytes:
+// the guest init script mentions "/usr/sbin/guacd" in its own text, so a byte
+// search found it inside /init and every appliance looked like it had guacd
+// baked in. That made `vm prepare` keep the previous RAM disk as the base and
+// label a netinstall image "offline".
+func archiveHasEntry(gz []byte, name string) bool {
 	zr, err := gzip.NewReader(bytes.NewReader(gz))
 	if err != nil {
 		return false
 	}
 	defer zr.Close()
-	hay := make([]byte, 0, 64<<20)
-	buf := make([]byte, 1<<20)
+	br := bufio.NewReader(zr)
+	header := make([]byte, 110)
 	for {
-		n, readErr := zr.Read(buf)
-		if n > 0 {
-			hay = append(hay, buf[:n]...)
-			if len(hay) > 128<<20 {
-				break
-			}
+		if _, err := io.ReadFull(br, header); err != nil {
+			return false
 		}
-		if readErr != nil {
-			break
+		if string(header[:6]) != cpioMagic {
+			return false
+		}
+		field := func(i int) int64 {
+			var n int64
+			for _, c := range header[6+8*i : 14+8*i] {
+				n <<= 4
+				switch {
+				case c >= '0' && c <= '9':
+					n |= int64(c - '0')
+				case c >= 'A' && c <= 'F':
+					n |= int64(c-'A') + 10
+				case c >= 'a' && c <= 'f':
+					n |= int64(c-'a') + 10
+				default:
+					return -1
+				}
+			}
+			return n
+		}
+		filesize := field(6)
+		namesize := field(11)
+		if filesize < 0 || namesize <= 0 || namesize > 8192 {
+			return false
+		}
+		nameBytes := make([]byte, namesize)
+		if _, err := io.ReadFull(br, nameBytes); err != nil {
+			return false
+		}
+		if err := skipBytes(br, int64((4-(110+int(namesize))%4)%4)); err != nil {
+			return false
+		}
+		entry := strings.TrimRight(string(nameBytes), "\x00")
+		if entry == "TRAILER!!!" {
+			return false
+		}
+		if strings.TrimPrefix(entry, "./") == strings.TrimPrefix(name, "./") {
+			return true
+		}
+		if err := skipBytes(br, filesize+int64((4-filesize%4)%4)); err != nil {
+			return false
 		}
 	}
-	return bytes.Contains(hay, []byte(needle))
+}
+
+func skipBytes(br *bufio.Reader, n int64) error {
+	for n > 0 {
+		chunk := n
+		if chunk > 1<<20 {
+			chunk = 1 << 20
+		}
+		if _, err := io.CopyN(io.Discard, br, chunk); err != nil {
+			return err
+		}
+		n -= chunk
+	}
+	return nil
 }

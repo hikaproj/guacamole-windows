@@ -17,6 +17,6 @@ func Run(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	fmt.Fprintln(os.Stderr, "GuacWin 自動起動・サービス設定は Windows でのみ利用できます。")
+	fmt.Fprintln(os.Stderr, "GuacWin 自動起動設定は Windows でのみ利用できます。")
 	return 1
 }

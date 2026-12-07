@@ -137,24 +137,53 @@ func TestControlTokenIsRandom(t *testing.T) {
 	}
 }
 
-// TestArchiveContainsSeparatesOfflineFromNetinstall covers the check that keeps
-// an offline appliance offline when it is rebuilt: the prebuilt image contains
-// guacd, the stock Alpine initramfs does not.
-func TestArchiveContainsSeparatesOfflineFromNetinstall(t *testing.T) {
-	// "070701" header + a name, enough for the name search.
-	body := []byte("070701" + "0000000000000000" + "\x00\x00\x00\x00" + "usr/sbin/guacd\x00")
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(body); err != nil {
-		t.Fatal(err)
+// TestArchiveHasEntrySeparatesOfflineFromNetinstall covers the check that keeps
+// an offline appliance offline when it is rebuilt, and the bug it replaces: the
+// guest init script mentions "/usr/sbin/guacd" in its own text, so a byte search
+// of the decompressed archive found guacd inside /init and every appliance was
+// treated as offline.
+func TestArchiveHasEntrySeparatesOfflineFromNetinstall(t *testing.T) {
+	build := func(entries []cpioEntry) []byte {
+		var raw bytes.Buffer
+		if err := writeCPIO(&raw, entries); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		if _, err := zw.Write(raw.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
 	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
+
+	// A netinstall image: the init script talks about /usr/sbin/guacd, but the
+	// binary is not inside.
+	netinstall := build([]cpioEntry{
+		{Name: "init", Mode: 0o100755, Data: []byte("[ -x /usr/sbin/guacd ] || apk add guacamole-server\n")},
+		{Name: "etc/apk/repositories", Mode: 0o100644, Data: []byte("https://example.invalid/main\n")},
+	})
+	if archiveHasEntry(netinstall, "usr/sbin/guacd") {
+		t.Fatal("the init script text must not be mistaken for a bundled guacd")
 	}
-	if !archiveContains(buf.Bytes(), "usr/sbin/guacd") {
+
+	offline := build([]cpioEntry{
+		{Name: "init", Mode: 0o100755, Data: []byte("exec /usr/sbin/guacd\n")},
+		{Name: "usr/sbin/guacd", Mode: 0o100755, Data: make([]byte, 4096)},
+	})
+	if !archiveHasEntry(offline, "usr/sbin/guacd") {
 		t.Fatal("guacd was not found in the archive")
 	}
-	if archiveContains(buf.Bytes(), "usr/sbin/dropbear") {
+	if archiveHasEntry(offline, "usr/sbin/dropbear") {
 		t.Fatal("dropbear must not be reported for an image without it")
+	}
+	withDropbear := build([]cpioEntry{
+		{Name: "usr/sbin/guacd", Mode: 0o100755, Data: make([]byte, 16)},
+		{Name: "usr/sbin/dropbear", Mode: 0o100755, Data: make([]byte, 16)},
+	})
+	if !archiveHasEntry(withDropbear, "usr/sbin/dropbear") {
+		t.Fatal("dropbear was not found in the archive")
 	}
 }

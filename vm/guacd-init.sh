@@ -28,7 +28,7 @@
 #   PINGHOST <host>      -> RESULT ok|fail <detail>
 #   NETTEST <host> <port>-> RESULT ok|fail <detail>   (TCP connect from guest)
 #   DNS <name>           -> RESULT ok|fail <detail>
-#   SSH ON <user> <pw> <ttl seconds>
+#   SSH ON <user> <pw> <ttl seconds>      (0 = indefinite)
 #                        -> RESULT ok <port> <ttl> | RESULT fail <reason>
 #   SSH OFF              -> RESULT ok off
 #   SSH STATUS           -> RESULT ok on|off
@@ -52,6 +52,13 @@ ALPINE_MIRROR="${GUACWIN_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}"
 GUACD_PORT="${GUACWIN_GUACD_PORT:-4822}"
 GUACD_LOGLEVEL="${GUACWIN_GUACD_LOGLEVEL:-info}"
 
+# Alpine splits guacd and its protocol plug-ins into separate packages:
+# guacamole-server only carries /usr/sbin/guacd, and without
+# guacamole-server-rdp / -ssh / -vnc every connection fails with
+# "Support for protocol X is not installed". That was one reason Guacamole
+# could not open a session even when guacd itself answered.
+GUACD_PACKAGES="guacamole-server guacamole-server-rdp guacamole-server-ssh guacamole-server-vnc"
+
 # QEMU user-mode networking (SLIRP) constants. They are worth writing down
 # because every address a connection uses on the host side depends on them:
 # the guest is 10.0.2.15, the host is reachable as 10.0.2.2 and 10.0.2.3 is the
@@ -65,6 +72,24 @@ CTRL_DEV="/dev/ttyS1"
 CTRL_TOKEN=""
 APP_VERSION="unknown"
 NET_IFACE=""
+
+# How the appliance is attached to the network, from the kernel command line:
+#
+#   (nothing) or guacwin.net=nat   QEMU user-mode networking, fixed 10.0.2.15
+#   guacwin.net=dhcp               bridged, address from a DHCP server
+#   guacwin.net=static             bridged, address set by GuacWin
+#       guacwin.ip=192.168.1.50 guacwin.prefix=24
+#       guacwin.gw=192.168.1.1  guacwin.dns=192.168.1.1,8.8.8.8
+NET_MODE="nat"
+NET_IP=""
+NET_PREFIX=""
+NET_GW=""
+NET_DNS=""
+PROBE_HOST="$SLIRP_HOST"
+
+cmdline_value() {
+    tr ' ' '\n' < /proc/cmdline 2>/dev/null | sed -n "s/^guacwin\\.$1=//p" | head -1
+}
 
 log() {
     printf '[guacd-appliance] %s\n' "$*"
@@ -107,6 +132,14 @@ log "kernel: $(uname -r)"
 # channel refuses commands when the token is missing or wrong.
 if [ -r /proc/cmdline ]; then
     CTRL_TOKEN="$(tr ' ' '\n' < /proc/cmdline 2>/dev/null | sed -n 's/^guacwin\.ctrl=//p' | head -1)"
+    case "$(cmdline_value net)" in
+        static) NET_MODE="static" ;;
+        dhcp)   NET_MODE="dhcp" ;;
+    esac
+    NET_IP="$(cmdline_value ip)"
+    NET_PREFIX="$(cmdline_value prefix)"
+    NET_GW="$(cmdline_value gw)"
+    NET_DNS="$(cmdline_value dns)"
 fi
 
 # --- control channel --------------------------------------------------------
@@ -153,6 +186,63 @@ ssh_prepare_user() {
     return 0
 }
 
+# protocols_present prints the plug-ins guacd will actually be able to load.
+protocols_present() {
+    out=""
+    for proto in rdp ssh vnc; do
+        [ -e "/usr/lib/libguac-client-$proto.so.0" ] && out="$out $proto"
+    done
+    printf '%s' "${out# }"
+}
+
+# ensure_protocol_plugins installs the protocol packages when an appliance built
+# by an older GuacWin (or a stripped image) has guacd but no plug-ins. It runs
+# once, needs the network, and never stops the boot: the management console
+# reports a missing plug-in through the guacd answer test.
+ensure_protocol_plugins() {
+    missing=""
+    for proto in rdp ssh vnc; do
+        [ -e "/usr/lib/libguac-client-$proto.so.0" ] || missing="$missing guacamole-server-$proto"
+    done
+    [ -n "$missing" ] || return 0
+    command -v apk >/dev/null 2>&1 || return 1
+    printf '%s/%s/main\n%s/%s/community\n' \
+        "$ALPINE_MIRROR" "$ALPINE_BRANCH" "$ALPINE_MIRROR" "$ALPINE_BRANCH" \
+        > /etc/apk/repositories
+    log "guacd のプロトコル プラグインがありません。追加しています:$missing (初回のみ、ネットワークが必要です)"
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 180 apk --no-progress --no-cache add $missing >/dev/null 2>&1
+    else
+        apk --no-progress --no-cache add $missing >/dev/null 2>&1
+    fi
+    missing=""
+    for proto in rdp ssh vnc; do
+        [ -e "/usr/lib/libguac-client-$proto.so.0" ] || missing="$missing $proto"
+    done
+    if [ -n "$missing" ]; then
+        log "WARNING: プロトコル プラグインを導入できませんでした:$missing。RDP/SSH/VNC の接続は失敗します"
+        return 1
+    fi
+    log "guacd のプロトコル プラグインを導入しました"
+    return 0
+}
+
+# link_protocol_plugins gives guacd the unversioned name it asks for.
+#
+# guacd opens a protocol plug-in as "libguac-client-<protocol>.so", but Alpine's
+# subpackages ship only the versioned shared object (libguac-client-rdp.so.0).
+# Without the plain name dlopen fails and every connection is refused with
+# "Support for protocol X is not installed", even though the package is
+# installed. The symlink costs nothing and is created on every boot.
+link_protocol_plugins() {
+    for proto in rdp ssh vnc kubernetes; do
+        if [ -e "/usr/lib/libguac-client-$proto.so.0" ] && [ ! -e "/usr/lib/libguac-client-$proto.so" ]; then
+            ln -s "libguac-client-$proto.so.0" "/usr/lib/libguac-client-$proto.so" 2>/dev/null \
+                && log "guacd の $proto プラグインに libguac-client-$proto.so を用意しました"
+        fi
+    done
+}
+
 ensure_dropbear() {
     [ -x /usr/sbin/dropbear ] && return 0
     # A prebuilt appliance from an older GuacWin does not carry dropbear. It is
@@ -178,6 +268,9 @@ ssh_start() {
     ttl="$3"
     [ -n "$user" ] || user="root"
     [ -n "$ttl" ] || ttl="1800"
+    case "$ttl" in
+        ''|*[!0-9]*) ttl="1800" ;;
+    esac
     if ! ensure_dropbear; then
         echo "RESULT fail dropbear-missing"
         return
@@ -226,8 +319,13 @@ ssh_start() {
         sleep 0.2
     done
     # A forgotten toggle must not stay open: the guest closes it on its own even
-    # if GuacWin (or the browser tab) goes away.
-    ( sleep "$ttl"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+    # if GuacWin (or the browser tab) goes away. A lifetime of 0 means
+    # indefinite: nothing closes it except an explicit SSH OFF or the stack
+    # stopping. The user asked for that so a fixed password keeps working
+    # across restarts.
+    if [ "$ttl" != "0" ]; then
+        ( sleep "$ttl"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+    fi
     echo "RESULT ok 22 $ttl"
 }
 
@@ -269,6 +367,8 @@ net_report() {
     ip route 2>&1
     echo "dns:"
     cat /etc/resolv.conf 2>/dev/null
+    echo "mode=$NET_MODE"
+    echo "plugins=$(printf '%s' "$(protocols_present)" | tr ' ' ',')"
     echo "ssh=$(if ssh_pid >/dev/null; then echo on; else echo off; fi)"
     echo "NET-END"
 }
@@ -384,19 +484,49 @@ wait_for_iface() {
     return 1
 }
 
-setup_network() {
-    netlog "loading network drivers"
-    load_nic_drivers
+write_resolv() {
+    : > /etc/resolv.conf
+    for server in $(printf '%s' "$1" | tr ',' ' '); do
+        [ -n "$server" ] && printf 'nameserver %s\n' "$server" >> /etc/resolv.conf
+    done
+}
 
-    if ! wait_for_iface; then
-        netlog "ERROR: no network interface appeared; check the QEMU -device line and the kernel modules"
-        return 1
-    fi
-    netlog "interface $NET_IFACE ($(cat "/sys/class/net/$NET_IFACE/address" 2>/dev/null))"
+# DHCP script for busybox udhcpc. The stock initramfs does not always carry the
+# distribution's default script, and without one udhcpc gets a lease but never
+# configures the interface (which looked exactly like "the VM has no network").
+write_udhcpc_script() {
+    cat > /run/udhcpc.script <<'EOF'
+#!/bin/sh
+case "$1" in
+    deconfig)
+        ip link set "$interface" up 2>/dev/null
+        ;;
+    bound|renew)
+        ip link set "$interface" up 2>/dev/null
+        ip addr flush dev "$interface" 2>/dev/null
+        ip addr add "$ip/$mask" dev "$interface" 2>/dev/null
+        if [ -n "$router" ]; then
+            ip route del default 2>/dev/null
+            ip route add default via ${router%% *} dev "$interface" 2>/dev/null
+        fi
+        : > /etc/resolv.conf
+        for server in $dns; do
+            printf 'nameserver %s\n' "$server" >> /etc/resolv.conf
+        done
+        ;;
+esac
+exit 0
+EOF
+    chmod +x /run/udhcpc.script 2>/dev/null
+}
 
+link_and_wait() {
     ip link set lo up 2>/dev/null
     ip link set "$NET_IFACE" up 2>/dev/null
+}
 
+setup_nat_network() {
+    netlog "mode nat (QEMU ユーザーモード)"
     # DHCP first: SLIRP answers immediately and the lease also brings the link
     # admin state up on kernels that report NO-CARRIER until the first packet.
     if command -v udhcpc >/dev/null 2>&1; then
@@ -409,7 +539,7 @@ setup_network() {
     # udhcpc's deconfig script takes the interface down when it gives up, and
     # the e1000 driver reports its link only a few seconds after boot, so the
     # link is asserted again here.
-    ip link set "$NET_IFACE" up 2>/dev/null
+    link_and_wait
 
     # The fixed address is the guarantee: guacd is published through
     # hostfwd to 10.0.2.15, and every LAN connection leaves through 10.0.2.2.
@@ -423,27 +553,109 @@ setup_network() {
     done
     ip route add default via "$SLIRP_HOST" dev "$NET_IFACE" 2>/dev/null
     printf 'nameserver %s\n' "$SLIRP_DNS" > /etc/resolv.conf
+    PROBE_HOST="$SLIRP_HOST"
+}
+
+setup_dhcp_network() {
+    netlog "mode dhcp (単独 IP, DHCP サーバーから取得)"
+    write_udhcpc_script
+    if ! command -v udhcpc >/dev/null 2>&1; then
+        netlog "ERROR: udhcpc is missing; cannot use DHCP in bridged mode"
+        return 1
+    fi
+    udhcpc -i "$NET_IFACE" -s /run/udhcpc.script -n -q -t 8 -T 3 >/dev/null 2>&1
+    link_and_wait
+    # The guest asks again a few times: a bridge or switch port is often not
+    # forwarding for the first seconds after the VM starts.
+    i=0
+    while [ "$i" -lt 5 ]; do
+        if ip -o addr show dev "$NET_IFACE" 2>/dev/null | grep -q 'inet '; then
+            break
+        fi
+        udhcpc -i "$NET_IFACE" -s /run/udhcpc.script -n -q -t 4 -T 2 >/dev/null 2>&1
+        link_and_wait
+        i=$((i + 1))
+        sleep 1
+    done
+    PROBE_HOST="$(ip route 2>/dev/null | sed -n 's/^default via \([^ ]*\).*/\1/p' | head -1)"
+}
+
+setup_static_network() {
+    netlog "mode static (単独 IP $NET_IP/$NET_PREFIX)"
+    if [ -z "$NET_IP" ] || [ -z "$NET_PREFIX" ]; then
+        netlog "ERROR: guacwin.net=static without guacwin.ip / guacwin.prefix"
+        return 1
+    fi
+    ip addr flush dev "$NET_IFACE" 2>/dev/null
+    ip addr add "$NET_IP/$NET_PREFIX" dev "$NET_IFACE" 2>/dev/null
+    link_and_wait
+    if [ -n "$NET_GW" ]; then
+        i=0
+        while [ "$i" -lt 8 ]; do
+            ip route del default 2>/dev/null || break
+            i=$((i + 1))
+        done
+        ip route add default via "$NET_GW" dev "$NET_IFACE" 2>/dev/null
+        PROBE_HOST="$NET_GW"
+    fi
+    if [ -n "$NET_DNS" ]; then
+        write_resolv "$NET_DNS"
+    elif [ -n "$NET_GW" ]; then
+        printf 'nameserver %s\n' "$NET_GW" > /etc/resolv.conf
+    fi
+}
+
+setup_network() {
+    netlog "loading network drivers"
+    load_nic_drivers
+
+    if ! wait_for_iface; then
+        netlog "ERROR: no network interface appeared; check the QEMU -device line and the kernel modules"
+        return 1
+    fi
+    netlog "interface $NET_IFACE ($(cat "/sys/class/net/$NET_IFACE/address" 2>/dev/null))"
+    link_and_wait
+
+    case "$NET_MODE" in
+        static) setup_static_network || return 1 ;;
+        dhcp)   setup_dhcp_network || return 1 ;;
+        *)      setup_nat_network ;;
+    esac
+    if [ "$NET_MODE" != "nat" ] && [ -z "$PROBE_HOST" ]; then
+        # Without a gateway (DHCP that handed none out, or a static setup
+        # without one) the first DNS server is the reachability target; 10.0.2.2
+        # only exists in QEMU user-mode networking.
+        first_dns="$(sed -n 's/^nameserver //p' /etc/resolv.conf 2>/dev/null | head -1)"
+        if [ -n "$first_dns" ]; then
+            PROBE_HOST="$first_dns"
+        else
+            PROBE_HOST="1.1.1.1"
+        fi
+    fi
+    link_and_wait
 
     netlog "address $(ip -o addr show dev "$NET_IFACE" 2>/dev/null | awk '{print $4}' | head -1)"
     netlog "default gateway $(ip route 2>/dev/null | sed -n 's/^default via \([^ ]*\).*/\1/p' | head -1)"
     netlog "dns $(sed -n 's/^nameserver //p' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
+    netlog "probe target $PROBE_HOST"
 
     # A TCP connection (and therefore a Guacamole session) only works once the
     # link passes traffic. Some NIC drivers report the link up seconds after the
     # interface exists, so reachability is proven with a short retry loop
-    # instead of being assumed from "the address is set".
+    # instead of being assumed from "the address is set". The target follows the
+    # configured gateway, not a fixed SLIRP address.
     attempts=0
     while [ "$attempts" -lt 10 ]; do
-        if ping -c 1 -W 2 "$SLIRP_HOST" >/dev/null 2>&1; then
-            netlog "host $SLIRP_HOST reachable"
+        if ping -c 1 -W 2 "$PROBE_HOST" >/dev/null 2>&1; then
+            netlog "gateway $PROBE_HOST reachable"
             return 0
         fi
-        ip link set "$NET_IFACE" up 2>/dev/null
-        ip route add default via "$SLIRP_HOST" dev "$NET_IFACE" 2>/dev/null
+        link_and_wait
+        [ -n "$NET_GW" ] && ip route add default via "$NET_GW" dev "$NET_IFACE" 2>/dev/null
         attempts=$((attempts + 1))
         sleep 1
     done
-    netlog "WARNING: host $SLIRP_HOST did not answer; LAN connections may fail (see the NET report in the management console)"
+    netlog "WARNING: $PROBE_HOST did not answer; remote connections may fail (see the NET report in the management console)"
     return 1
 }
 
@@ -461,9 +673,9 @@ if [ ! -x /usr/sbin/guacd ]; then
     # Alpine's own initramfs already ships apk-tools and its libraries.
     if [ -x /usr/sbin/apk ]; then
         if [ ! -d /lib/apk/db ]; then
-            /usr/sbin/apk --initdb --no-progress --no-cache add guacamole-server dropbear && install_ok=yes
+            /usr/sbin/apk --initdb --no-progress --no-cache add $GUACD_PACKAGES dropbear && install_ok=yes
         else
-            /usr/sbin/apk --no-progress --no-cache add guacamole-server dropbear && install_ok=yes
+            /usr/sbin/apk --no-progress --no-cache add $GUACD_PACKAGES dropbear && install_ok=yes
         fi
     fi
     # Static apk is only present when the image was built with it.
@@ -471,7 +683,7 @@ if [ ! -x /usr/sbin/guacd ]; then
         log "retrying with apk.static"
         /sbin/apk.static --root / --initdb --arch x86_64 --keys-dir /etc/apk/keys \
             --repositories-file /etc/apk/repositories --no-progress \
-            add guacamole-server dropbear && install_ok=yes
+            add $GUACD_PACKAGES dropbear && install_ok=yes
     fi
     if [ "$install_ok" != yes ]; then
         fail "could not install guacamole-server (check the network and the Alpine mirror)"
@@ -480,6 +692,8 @@ if [ ! -x /usr/sbin/guacd ]; then
 fi
 
 [ -x /usr/sbin/guacd ] || fail "guacd binary is still missing after installation"
+ensure_protocol_plugins || true
+link_protocol_plugins
 
 if [ -x /usr/sbin/dropbear ]; then
     log "temporary SSH server available (dropbear, off by default)"
@@ -496,5 +710,11 @@ log_level = $GUACD_LOGLEVEL
 EOF
 fi
 
+plugins="$(protocols_present)"
+if [ -n "$plugins" ]; then
+    log "guacd protocols available:$plugins"
+else
+    log "WARNING: guacd has no protocol plug-ins; every RDP/SSH/VNC connection will fail (run \"guacwin vm prepare --force\")"
+fi
 log "starting guacd on 0.0.0.0:$GUACD_PORT (log level $GUACD_LOGLEVEL)"
 exec /usr/sbin/guacd -f -b 0.0.0.0 -l "$GUACD_PORT" -L "$GUACD_LOGLEVEL"

@@ -232,6 +232,69 @@ def main() -> int:
         check("設定が JSON に反映される",
               cfg["tomcat"]["port"] == 38090 and cfg["vm"]["guacdPort"] == 34833 and cfg["vm"]["accel"] == "tcg")
 
+        # Single IP (bridged) settings and the SSH password/lifetime settings.
+        status, body = get(base + "/settings")
+        html = body.decode("utf-8")
+        check("設定画面にネットワークモードの選択がある",
+              'name="networkMode"' in html and 'value="bridged"' in html
+              and 'name="tapAdapter"' in html and 'name="ipMode"' in html)
+        check("設定画面に SSH のパスワードと有効期限がある",
+              'name="sshPasswordMode"' in html and 'name="sshLifetime"' in html
+              and 'name="sshPersist"' in html and "無期限" in html)
+        status, _, _ = post(
+            base + "/settings/save",
+            {"token": token, "formVersion": "2", "tomcatPort": "38090", "shutdownPort": "38095",
+             "guacdPort": "34833", "sshPort": "34843", "controlPort": "34844",
+             "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
+             "bindAddr": "127.0.0.1", "networkMode": "bridged", "tapAdapter": "GuacWin TAP",
+             "ipMode": "static", "ipAddress": "192.168.1.50", "netmask": "255.255.255.0",
+             "gateway": "192.168.1.1", "dns": "192.168.1.1,8.8.8.8",
+             "sshPasswordMode": "fixed", "sshPassword": "Example-Pass-1234",
+             "sshLifetime": "indefinite", "sshPersist": "on"},
+        )
+        net_cfg = json.load(open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8"))
+        check("ネットワークの設定が保存される",
+              status == 303 and net_cfg["vm"].get("networkMode") == "bridged"
+              and net_cfg["vm"].get("tapAdapter") == "GuacWin TAP"
+              and net_cfg["vm"].get("ipAddress") == "192.168.1.50"
+              and net_cfg["vm"].get("prefixLength") == 24,
+              str({k: net_cfg["vm"].get(k) for k in ("networkMode", "tapAdapter", "ipAddress", "prefixLength")}))
+        check("SSH の固定パスワードと無期限が保存される",
+              net_cfg.get("ssh", {}).get("passwordMode") == "fixed"
+              and net_cfg.get("ssh", {}).get("fixedPassword") == "Example-Pass-1234"
+              and net_cfg.get("ssh", {}).get("lifetimeMinutes") == 0
+              and net_cfg.get("ssh", {}).get("persist") is True,
+              str(net_cfg.get("ssh", {})))
+        status, body = get(base + "/settings")
+        check("保存した SSH パスワードは画面に出ない", b"Example-Pass-1234" not in body)
+        # A typo must not be saved.
+        status, _, _ = post(
+            base + "/settings/save",
+            {"token": token, "formVersion": "2", "tomcatPort": "38090", "shutdownPort": "38095",
+             "guacdPort": "34833", "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
+             "bindAddr": "127.0.0.1", "networkMode": "bridged", "tapAdapter": "GuacWin TAP",
+             "ipMode": "static", "ipAddress": "192.168.1.999", "prefixLength": "24"},
+        )
+        after_cfg = json.load(open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8"))
+        check("不正な単独 IP は保存されない", after_cfg["vm"].get("ipAddress") == "192.168.1.50",
+              str(after_cfg["vm"].get("ipAddress")))
+        # Back to NAT so the rest of the test starts the same stack as before.
+        status, _, _ = post(
+            base + "/settings/save",
+            {"token": token, "formVersion": "2", "tomcatPort": "38090", "shutdownPort": "38095",
+             "guacdPort": "34833", "sshPort": "34843", "controlPort": "34844",
+             "heapMB": "1024", "memoryMB": "768", "cpus": "4", "accel": "tcg",
+             "bindAddr": "127.0.0.1", "networkMode": "nat", "ipMode": "dhcp",
+             "sshPasswordMode": "random", "sshLifetime": "30"},
+        )
+        status, body, _ = post(base + "/api/guacd-probe", {}, token=token, content_type="application/json")
+        probe = json.loads(body)
+        check("guacd 応答テストはトークン付きで動く",
+              status == 200 and probe.get("ok") is False and "guacdProbe" in probe,
+              str(probe.get("guacdProbe", {}))[:100])
+        status, _, _ = post(base + "/api/guacd-probe", {}, content_type="application/json")
+        check("guacd 応答テストはトークンなしで 403", status == 403, str(status))
+
         # Duplicate ports must be rejected
         before = open(os.path.join(workdir, "config", "guacwin.json"), encoding="utf-8").read()
         status, _, _ = post(
@@ -601,6 +664,23 @@ def main() -> int:
                                       host="127.0.0.1:%d" % port1,
                                       headers={"Origin": "http://127.0.0.1:%d" % port1})
                 check("loopback: 同じ Origin の保存は通る", st == 303, "%d %s" % (st, headers.get("Location", "")))
+                # The report this version fixes: a browser tab opened on
+                # localhost posting to 127.0.0.1 (or the reverse) is the same
+                # console, and a local web filter that only adds
+                # X-Forwarded-For must not break the page either.
+                st, _, _ = post("http://127.0.0.1:%d/settings/save" % port1,
+                                {"token": tok},
+                                host="127.0.0.1:%d" % port1,
+                                headers={"Origin": "http://localhost:%d" % port1})
+                check("loopback: localhost の Origin は通る", st == 303, str(st))
+                st, _, _ = post("http://127.0.0.1:%d/settings/save" % port1,
+                                {"token": tok},
+                                host="localhost:%d" % port1,
+                                headers={"Origin": "http://127.0.0.1:%d" % port1})
+                check("loopback: localhost の Host も通る", st == 303, str(st))
+                st, _ = get("http://127.0.0.1:%d/api/status" % port1,
+                            headers={"X-Forwarded-For": "127.0.0.1"})
+                check("loopback: X-Forwarded-For だけなら通る", st == 200, str(st))
                 saved = json.load(open(os.path.join(wd1, "config", "guacwin.json"), encoding="utf-8"))
                 check("loopback: 保存したモードが JSON に入る",
                       saved.get("consoleBindMode") == "all" and saved.get("consoleAddr") == "0.0.0.0",

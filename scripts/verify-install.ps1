@@ -96,7 +96,7 @@ Write-Host "  ------------------------------------------------------------" -For
 
 Report (Test-Path (Join-Path $Root "guacwin.exe")) "guacwin.exe" (Join-Path $Root "guacwin.exe")
 Report (Test-Path (Join-Path $Root "guacwin-tray.exe")) "guacwin-tray.exe" (Join-Path $Root "guacwin-tray.exe")
-Report (Test-Path (Join-Path $Root "guacwin-autostart.exe")) "guacwin-autostart.exe (自動起動・サービス設定)" (Join-Path $Root "guacwin-autostart.exe")
+Report (Test-Path (Join-Path $Root "guacwin-autostart.exe")) "guacwin-autostart.exe (GuacWin 自動起動設定)" (Join-Path $Root "guacwin-autostart.exe")
 Report (Test-Path (Join-Path $Root "LICENSE")) "LICENSE (MIT)" (Join-Path $Root "LICENSE")
 
 $consolePort = 38180

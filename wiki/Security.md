@@ -9,8 +9,8 @@ GuacWin は「リモートデスクトップへの入口」を扱うため、既
 | --- | --- | --- |
 | 管理コンソール | `127.0.0.1:38180` | `consoleBindMode` で 3 段階 (`loopback` / `loopback_proxy` / `all`) |
 | Tomcat (Guacamole) | `127.0.0.1:38080` | 設定画面で `0.0.0.0` に変更可能 |
-| guacd | ホスト `127.0.0.1:34822` | 変更不可 (QEMU の hostfwd はループバック指定) |
-| デバッグ SSH | ホスト `127.0.0.1:34823` | 既定で停止。コンソールで有効にしたときだけ、一時パスワードで `root` にログインできる |
+| guacd | ホスト `127.0.0.1:34822` | 標準 NAT では変更不可 (QEMU の hostfwd はループバック指定)。単独 IP モードではアプライアンスの LAN アドレス 4822 番 |
+| デバッグ SSH | ホスト `127.0.0.1:34823` | 既定で停止。コンソールで有効にしたときだけ `root` にログインできる (ランダム or 固定パスワード、無期限も選べる) |
 | 制御チャネル | ホスト `127.0.0.1:34824` (QEMU のシリアル) | 起動ごとのトークンが必要。ゲストのネットワーク診断と SSH の切り替えに使う |
 | QEMU のモニタ | 無効 (`-monitor none`) | 変更不可 |
 
@@ -26,9 +26,9 @@ GuacWin は「リモートデスクトップへの入口」を扱うため、既
 | 対策 | 内容 |
 | --- | --- |
 | 公開範囲の限定 | 既定は `loopback`: `127.0.0.1` `localhost` `::1` 以外の Host ヘッダーは 403。`loopback_proxy` はローカルのリバースプロキシだけを受け付け、`all` は任意の Host を受け付ける代わりに Origin を厳格に照合 |
-| プロキシヘッダー | `loopback` では `X-Forwarded-*` / `Forwarded` が付いた要求を 403。`loopback_proxy` でのみ、直接の接続元がループバックであることを確認して信頼 |
+| プロキシヘッダー | `loopback` では Host を変える `X-Forwarded-Host` / `Forwarded` が付いた要求を 403 (`X-Forwarded-For` だけなら無視)。`loopback_proxy` でのみ、直接の接続元がループバックであることを確認して信頼 |
 | リクエストトークン | 起動ごとに生成する 128 bit のトークンを、フォームと `X-GuacWin-Token` ヘッダーで検証 |
-| CSRF | 書き込み系の POST はすべてトークン必須。加えて `Origin` / `Referer` が Host (プロキシ経由なら `X-Forwarded-Host`) と一致しない POST は 403 |
+| CSRF | 書き込み系の POST はすべてトークン必須。加えて `Origin` / `Referer` が Host (プロキシ経由なら `X-Forwarded-Host`) と一致しない POST は 403。`127.0.0.1` / `localhost` / `[::1]` と、この PC のホスト名・IP は同じサイトとして扱う (ポートが違えば別サイト) |
 | CSP | `default-src 'self'`。外部スクリプト、外部フォント、インラインスクリプトを禁止 |
 | ヘッダー | `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` |
 | ボディ上限 | JSON のリクエストは 4 KB まで |

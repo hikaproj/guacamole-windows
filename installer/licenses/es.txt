@@ -1,25 +1,70 @@
-MIT License (explicación en español)
+GuacWin - Condiciones de uso
 
-GuacWin se distribuye bajo la licencia MIT. Se ofrece sin garantía; puede
-usarlo, copiarlo, modificarlo y redistribuirlo siempre que conserve el aviso de
-copyright y este aviso de permiso.
+Al instalar o utilizar GuacWin (el "Software") usted acepta estas condiciones.
+Si no esta de acuerdo, cancele la instalacion.
 
-GuacWin descarga y utiliza el siguiente software de terceros en tiempo de
-ejecución. No está cubierto por la licencia MIT de GuacWin y sigue sus propias
-licencias. THIRD-PARTY-NOTICES.md, incluido con GuacWin, contiene los textos
-completos, las versiones y las direcciones de descarga.
+1. Alcance
+El Software es un ejecutor que hace funcionar Apache Guacamole en Windows sin
+WSL ni Docker. Incluye guacwin.exe, guacwin-tray.exe, guacwin-autostart.exe,
+los instaladores, los scripts y la documentacion incluidos, y la maquina
+virtual guacd que se ejecuta en QEMU (la "Maquina virtual"). Lo crea Hikaproj.
 
-  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
-  Apache Tomcat 9.0                           Apache License 2.0
-  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
-  QEMU                                        GPL v2
-  SDL3                                        zlib License
-  Alpine Linux kernel / initramfs / BusyBox   GPL v2 y otros
-  Monaco Editor                               MIT License
+2. Licencia
+El Software se distribuye bajo la licencia MIT. Cuando estas condiciones
+difieran de la licencia MIT, la licencia MIT prevalece para el uso, la copia,
+la modificacion y la redistribucion del Software. El texto original de la
+licencia MIT aparece al final.
 
+3. Condiciones de uso
+1. Usted utiliza el Software bajo su propia responsabilidad.
+2. Debe tener autorizacion para acceder a cada sistema al que se conecte con el
+   Software (escritorio remoto, SSH, VNC y otros).
+3. Debe cumplir las leyes que le sean aplicables y las normas de su
+   organizacion.
+4. Si redistribuye el Software, debe conservar el aviso de copyright y el aviso
+   de permiso de la licencia MIT.
+
+4. Usos prohibidos
+1. Acceder a ordenadores o redes ajenos sin autorizacion, o ayudar a hacerlo.
+2. Cualquier uso que infrinja la ley, el orden publico o los derechos de
+   terceros.
+3. Presentar una version modificada del Software como si la hubiera publicado
+   Hikaproj.
+4. Distribuir el Software con programas maliciosos anadidos.
+
+5. Software de terceros
+El Software descarga o incluye el siguiente software de terceros. No esta
+cubierto por la licencia MIT del Software y sigue su propia licencia.
+THIRD-PARTY-NOTICES.md indica las versiones, los textos completos y los
+lugares de descarga.
+
+  Apache Guacamole / guacamole-server   Apache License 2.0
+  Apache Tomcat 9                       Apache License 2.0
+  Eclipse Temurin JRE 21                GPL v2 with Classpath Exception
+  QEMU                                  GPL v2
+  SDL3                                  zlib License
+  Alpine Linux / BusyBox / dropbear     GPL v2 y otros
+  Monaco Editor                         MIT License
+
+6. Exencion de responsabilidad y ausencia de garantia
+1. El Software se proporciona "tal cual", sin garantia de ningun tipo, expresa
+   o implicita, incluidas las garantias de comerciabilidad, idoneidad para un
+   fin concreto y no infraccion.
+2. Hikaproj no responde de ningun dano directo, indirecto, incidental, especial
+   o punitivo derivado del uso o de la imposibilidad de uso del Software,
+   incluidos la perdida de datos, la interrupcion del negocio y el lucro
+   cesante.
+3. El Software depende de componentes externos como la maquina virtual QEMU,
+   Java, Tomcat y redes externas. Hikaproj no responde de los fallos causados
+   por esos componentes ni por sus cambios.
+4. El Software puede cambiar o dejar de distribuirse sin aviso.
+
+7. Ley aplicable
+Estas condiciones se rigen por las leyes de Japon. Las controversias sobre el
+Software se someten en primera instancia a la jurisdiccion exclusiva del
+tribunal competente en el lugar de establecimiento de Hikaproj.
 
 ------------------------------------------------------------------------
-
 MIT License
 
 Copyright (c) 2026 Hikaproj

@@ -126,7 +126,7 @@ func runTray(args []string) int {
 		},
 		OnAutoStart: func() {
 			if err := openAutoStartApp(cfg); err != nil {
-				app.bus.Addf("[guacwin] 自動起動・サービス設定を開けません: %v", err)
+				app.bus.Addf("[guacwin] GuacWin 自動起動設定を開けません: %v", err)
 			}
 		},
 		OnQuit: func() {
@@ -231,7 +231,7 @@ func runTrayAttached(cfg *config.Config, info *consoleclient.Info, o options) in
 		OnRestart: func() { action("restart") },
 		OnAutoStart: func() {
 			if err := openAutoStartApp(cfg); err != nil {
-				bus.Addf("[guacwin] 自動起動・サービス設定を開けません: %v", err)
+				bus.Addf("[guacwin] GuacWin 自動起動設定を開けません: %v", err)
 			}
 		},
 		OnQuit: func() { cancel() },

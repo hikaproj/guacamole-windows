@@ -1,25 +1,70 @@
-MIT License (explication en français)
+GuacWin - Conditions d'utilisation
 
-GuacWin est distribué sous licence MIT. Il est fourni sans garantie ; vous
-pouvez l'utiliser, le copier, le modifier et le redistribuer tant que l'avis de
-copyright et cet avis d'autorisation sont conservés.
+En installant ou en utilisant GuacWin (le "Logiciel"), vous acceptez les
+presentes conditions. Si vous n'etes pas d'accord, annulez l'installation.
 
-GuacWin télécharge et utilise les logiciels tiers suivants au moment de
-l'exécution. Ils ne relèvent pas de la licence MIT de GuacWin et restent soumis
-à leurs propres licences. THIRD-PARTY-NOTICES.md, fourni avec GuacWin, contient
-les textes complets, les versions et les adresses de téléchargement.
+1. Objet
+Le Logiciel est un lanceur qui fait fonctionner Apache Guacamole sous Windows
+sans WSL ni Docker. Il comprend guacwin.exe, guacwin-tray.exe,
+guacwin-autostart.exe, les programmes d'installation, les scripts et la
+documentation fournis, ainsi que la machine virtuelle guacd executee sur QEMU
+(la "Machine virtuelle"). Il est realise par Hikaproj.
 
-  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
-  Apache Tomcat 9.0                           Apache License 2.0
-  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
-  QEMU                                        GPL v2
-  SDL3                                        zlib License
-  Alpine Linux kernel / initramfs / BusyBox   GPL v2 et autres
-  Monaco Editor                               MIT License
+2. Licence
+Le Logiciel est distribue sous licence MIT. Si les presentes conditions
+different de la licence MIT, celle-ci prevaut pour l'utilisation, la copie, la
+modification et la redistribution du Logiciel. Le texte original de la licence
+MIT figure a la fin.
 
+3. Conditions d'utilisation
+1. Vous utilisez le Logiciel sous votre propre responsabilite.
+2. Vous devez etre autorise a acceder a chaque systeme auquel le Logiciel se
+   connecte (bureau distant, SSH, VNC et autres).
+3. Vous devez respecter les lois applicables et les regles de votre
+   organisation.
+4. En cas de redistribution, vous devez conserver la mention de copyright et la
+   mention d'autorisation de la licence MIT.
+
+4. Utilisations interdites
+1. Acceder sans autorisation a des ordinateurs ou reseaux d'autrui, ou aider a
+   le faire.
+2. Tout usage contraire a la loi, a l'ordre public ou aux droits de tiers.
+3. Presenter une version modifiee du Logiciel comme editee par Hikaproj.
+4. Diffuser le Logiciel en y ajoutant des programmes malveillants.
+
+5. Logiciels tiers
+Le Logiciel telecharge ou inclut les logiciels tiers suivants. Ils ne sont pas
+couverts par la licence MIT du Logiciel et restent soumis a leur propre
+licence. THIRD-PARTY-NOTICES.md indique les versions, les textes complets et les
+sources de telechargement.
+
+  Apache Guacamole / guacamole-server   Apache License 2.0
+  Apache Tomcat 9                       Apache License 2.0
+  Eclipse Temurin JRE 21                GPL v2 with Classpath Exception
+  QEMU                                  GPL v2
+  SDL3                                  zlib License
+  Alpine Linux / BusyBox / dropbear     GPL v2 et autres
+  Monaco Editor                         MIT License
+
+6. Exclusion de garantie et de responsabilite
+1. Le Logiciel est fourni "en l'etat", sans garantie d'aucune sorte, expresse
+   ou implicite, y compris les garanties de qualite marchande, d'adequation a
+   un usage particulier et d'absence de contrefacon.
+2. Hikaproj n'est pas responsable des dommages directs, indirects, accessoires,
+   speciaux ou punitifs resultant de l'utilisation ou de l'impossibilite
+   d'utiliser le Logiciel, y compris la perte de donnees, l'interruption
+   d'activite et la perte de benefices.
+3. Le Logiciel depend de composants externes tels que la machine virtuelle
+   QEMU, Java, Tomcat et les reseaux externes. Hikaproj n'est pas responsable
+   des pannes causees par ces composants ou par leurs modifications.
+4. Le Logiciel peut etre modifie ou cesse d'etre distribue sans preavis.
+
+7. Droit applicable
+Les presentes conditions sont regies par le droit japonais. Les litiges
+relatifs au Logiciel relevent en premiere instance de la competence exclusive
+du tribunal du lieu d'etablissement de Hikaproj.
 
 ------------------------------------------------------------------------
-
 MIT License
 
 Copyright (c) 2026 Hikaproj

@@ -1,23 +1,62 @@
-MIT License (한국어 설명)
+GuacWin 이용약관
 
-GuacWin은 MIT 라이선스로 배포됩니다. 보증 없이 제공되며, 저작권 표시와 이
-허가 문구를 유지하는 한 자유롭게 사용, 복제, 수정, 재배포할 수 있습니다.
+GuacWin(이하 "본 소프트웨어")을 설치하거나 사용하면 본 약관에 동의한 것으로
+간주됩니다. 동의하지 않으면 설치를 취소하십시오.
 
-GuacWin은 실행할 때 다음 서드파티 소프트웨어를 내려받아 사용합니다. 이들은
-GuacWin의 MIT 라이선스 대상이 아니며 각자의 라이선스를 따릅니다. 전체 라이선스
-본문, 버전과 내려받기 위치는 함께 포함된 THIRD-PARTY-NOTICES.md에 있습니다.
+1. 적용 범위
+본 소프트웨어는 Windows에서 WSL이나 Docker 없이 Apache Guacamole을 실행하기
+위한 러너입니다. guacwin.exe, guacwin-tray.exe, guacwin-autostart.exe, 설치
+프로그램, 포함된 스크립트와 문서, 그리고 QEMU에서 동작하는 guacd 가상 머신
+(이하 "가상 머신")을 포함합니다. 제작자는 Hikaproj입니다.
 
-  Apache Guacamole 1.6.0 / guacamole-server   Apache License 2.0
-  Apache Tomcat 9.0                           Apache License 2.0
-  Eclipse Temurin JRE 21                      GPL v2 with Classpath Exception
-  QEMU                                        GPL v2
-  SDL3                                        zlib License
-  Alpine Linux 커널 / initramfs / BusyBox      GPL v2 외
-  Monaco Editor                               MIT License
+2. 라이선스
+본 소프트웨어는 MIT 라이선스로 제공됩니다. 본 약관과 MIT 라이선스가 다를 경우
+본 소프트웨어의 사용, 복제, 변경, 재배포에 대해서는 MIT 라이선스가 우선합니다.
+MIT 라이선스 원문은 본 약관 끝에 실려 있습니다.
 
+3. 이용 조건
+1. 본 소프트웨어는 사용자 자신의 책임으로 사용해야 합니다.
+2. 본 소프트웨어로 접속하는 대상(원격 데스크톱, SSH, VNC 등)에 대해 정당한
+   접근 권한이 있어야 합니다.
+3. 본 소프트웨어를 사용할 때 적용되는 법령과 소속 조직의 규정을 준수하십시오.
+4. 본 소프트웨어를 재배포할 때에는 MIT 라이선스의 저작권 표시와 허가 표시를
+   유지하십시오.
+
+4. 금지 사항
+1. 타인의 컴퓨터나 네트워크에 무단 접속하거나 이를 돕는 행위.
+2. 법령, 공서양속에 반하거나 제3자의 권리를 침해하는 행위.
+3. 변경한 본 소프트웨어를 Hikaproj가 배포한 것으로 오인하게 하는 행위.
+4. 본 소프트웨어에 악성 코드를 넣어 배포하는 행위.
+
+5. 제3자 소프트웨어
+본 소프트웨어는 다음 제3자 소프트웨어를 내려받거나 포함하여 사용합니다. 이들은
+본 소프트웨어의 MIT 라이선스 대상이 아니며 각자의 라이선스를 따릅니다. 버전,
+전문, 내려받는 위치는 THIRD-PARTY-NOTICES.md에 있습니다.
+
+  Apache Guacamole / guacamole-server   Apache License 2.0
+  Apache Tomcat 9                       Apache License 2.0
+  Eclipse Temurin JRE 21                GPL v2 with Classpath Exception
+  QEMU                                  GPL v2
+  SDL3                                  zlib License
+  Alpine Linux / BusyBox / dropbear     GPL v2 등
+  Monaco Editor                         MIT License
+
+6. 면책 및 무보증
+1. 본 소프트웨어는 "있는 그대로" 제공되며, 특정 목적 적합성, 상품성, 비침해를
+   포함하여 명시적이든 묵시적이든 어떠한 보증도 하지 않습니다.
+2. 본 소프트웨어의 사용 또는 사용 불능으로 인한 직접적, 간접적, 우발적, 특별
+   또는 징벌적 손해(데이터 손실, 업무 중단, 이익 상실 포함)에 대해 Hikaproj는
+   책임지지 않습니다.
+3. 본 소프트웨어는 QEMU 가상 머신, Java, Tomcat, 외부 네트워크 등 외부 요소에
+   의존합니다. 이러한 요소나 그 변경으로 인한 장애에 대해 Hikaproj는 책임지지
+   않습니다.
+4. 본 소프트웨어는 예고 없이 사양을 변경하거나 배포를 중단할 수 있습니다.
+
+7. 준거법
+본 약관은 일본법에 따릅니다. 본 소프트웨어에 관한 분쟁은 Hikaproj의 소재지를
+관할하는 법원을 제1심 전속 관할 법원으로 합니다.
 
 ------------------------------------------------------------------------
-
 MIT License
 
 Copyright (c) 2026 Hikaproj

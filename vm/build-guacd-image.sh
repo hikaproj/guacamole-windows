@@ -120,7 +120,8 @@ if [ "$OFFLINE" -eq 1 ]; then
         --keys-dir "$KEYS" \
         --repository "${MIRROR}/${ALPINE_BRANCH}/main" \
         --repository "${MIRROR}/${ALPINE_BRANCH}/community" \
-        -U --no-scripts --no-cache add guacamole-server dropbear \
+        -U --no-scripts --no-cache add guacamole-server \
+        guacamole-server-rdp guacamole-server-ssh guacamole-server-vnc dropbear \
         || die "guacamole-server の導入に失敗しました"
 
     [ -x "${ROOTFS}/usr/sbin/guacd" ] || die "guacd が rootfs に入っていません"

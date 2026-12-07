@@ -69,6 +69,9 @@ type Status struct {
 	GuacamoleURL   string          `json:"guacamoleUrl"`
 	ConsoleURL     string          `json:"consoleUrl"`
 	GuacdAddr      string          `json:"guacdAddr"`
+	NetworkMode    string          `json:"networkMode"`
+	GuestAddress   string          `json:"guestAddress,omitempty"`
+	GuacdProbe     GuacdProbe      `json:"guacdProbe"`
 	ApplianceReady bool            `json:"applianceReady"`
 	RuntimeReady   bool            `json:"runtimeReady"`
 	Busy           string          `json:"busy"`
@@ -102,6 +105,14 @@ type Supervisor struct {
 	// ctrlToken authenticates the appliance control channel of the current
 	// QEMU run. It is passed on the kernel command line and rotated per start.
 	ctrlToken string
+
+	// guestAddr is the address the appliance took in bridged DHCP mode. It is
+	// discovered over the control channel at every start.
+	guestAddr string
+
+	// probe is the last answer test of the guacd endpoint, shown on the
+	// dashboard so a refusal has a visible cause.
+	probe GuacdProbe
 
 	// debug is the temporary SSH server state; debugMu keeps it apart from mu
 	// because the TTL timer and the console read it concurrently.
@@ -261,7 +272,12 @@ func (s *Supervisor) startAll() {
 	//    An external guacd (VM disabled) may legitimately own its port, so the
 	//    reclaim only runs for the appliance.
 	if s.cfg.VM.Enabled {
-		if err := s.clearStaleProcesses("guacd", []int{s.cfg.VM.GuacdPort}); err != nil {
+		if s.cfg.Bridged() {
+			// A bridged appliance owns no host port, so there is nothing to
+			// reclaim on loopback. A stale QEMU still holds the TAP adapter;
+			// QEMU fails with a clear message in that case.
+			s.bus.Addf("[guacwin] 単独 IP モード: guacd の宛先は %s", s.GuacdEndpoint())
+		} else if err := s.clearStaleProcesses("guacd", []int{s.cfg.VM.GuacdPort}); err != nil {
 			s.fail(s.guacd, err)
 			return
 		}
@@ -271,6 +287,10 @@ func (s *Supervisor) startAll() {
 	if err := s.startGuacd(); err != nil {
 		return
 	}
+
+	// 1b. The saved "keep SSH open" setting is applied before Tomcat starts,
+	//     so the Guacamole connection exists as soon as the user can log in.
+	s.restoreDebugSSH()
 
 	// 2. Tomcat
 	if err := s.startTomcat(); err != nil {
@@ -439,25 +459,36 @@ func (s *Supervisor) startGuacd() error {
 		detected = vm.DetectAccel(qemu)
 	}
 	plan := vm.AccelPlan(cfg.VM.Accel, detected)
-	addr := cfg.GuacdAddress()
-	s.bus.Addf("[guacwin] guacd の待ち受けを確認しています (%s)", addr)
+	s.bus.Addf("[guacwin] ネットワーク: %s", cfg.NetworkSummary())
 
 	var lastErr error
 	for i, accel := range plan {
 		if err := s.launchQemu(qemu, accel); err != nil {
 			return err
 		}
-		// QEMU binds the forwarded host port as it starts, so an answer is
-		// quick. The full wait is kept for the last attempt, where the guest
-		// may still be installing guacamole-server on its first boot.
+		// In bridged DHCP mode the address is known only after the guest
+		// configured its interface, so it is asked for over the control
+		// channel (which works even when the guest network is broken).
 		timeout := 300 * time.Second
 		if i+1 < len(plan) {
 			timeout = 90 * time.Second
 		}
-		err := waitTCPProcess(addr, timeout, s.guacdProc())
+		if err := s.resolveGuestAddress(timeout); err != nil {
+			lastErr = err
+			if errors.Is(err, errProcessExited) {
+				s.noteFailed(s.guacd, err)
+				return err
+			}
+			s.fail(s.guacd, err)
+			return err
+		}
+		addr := s.GuacdEndpoint()
+		s.bus.Addf("[guacwin] guacd の応答を確認しています (%s)", addr)
+		err := s.waitGuacd(addr, timeout, s.guacdProc())
 		if err == nil {
-			s.setState(s.guacd, Running, fmt.Sprintf("127.0.0.1:%d で待ち受け中", cfg.VM.GuacdPort))
-			s.bus.Addf("[guacwin] guacd が応答しました (accel=%s)", accel)
+			s.setState(s.guacd, Running, fmt.Sprintf("%s で guacd が応答中", addr))
+			s.bus.Addf("[guacwin] guacd が応答しました (accel=%s, %s)", accel, addr)
+			s.ProbeGuacdNow()
 			return nil
 		}
 		lastErr = err
@@ -539,6 +570,20 @@ func (s *Supervisor) startTomcat() error {
 	if err := tomcat.Prepare(cfg, func(f string, a ...any) { s.bus.Addf("[guacwin] "+f, a...) }); err != nil {
 		s.fail(s.tomcat, err)
 		return err
+	}
+	// guacamole.properties must name the guacd GuacWin runs. In NAT mode that is
+	// 127.0.0.1:<host forward>; in bridged mode it is the appliance's own LAN
+	// address. Without this a mode change left Guacamole dialling the old
+	// address and every connection failed.
+	if cfg.VM.Enabled {
+		host, port := s.guacdEndpoint()
+		changed, warning := tomcat.SyncGuacdEndpoint(cfg, host, port)
+		if warning != "" {
+			s.bus.Addf("[guacwin] 警告: %s", warning)
+		}
+		if changed {
+			s.bus.Addf("[guacwin] guacamole.properties の guacd 接続先を %s:%d に更新しました", host, port)
+		}
 	}
 	// The Guacamole client cannot encode a connection name with Japanese in it;
 	// warn at every start so an existing user-mapping.xml is noticed even when
@@ -774,7 +819,10 @@ func (s *Supervisor) Status() Status {
 		Tomcat:         comp(s.tomcat),
 		GuacamoleURL:   s.cfg.GuacamoleURL(),
 		ConsoleURL:     s.cfg.ConsoleURL(),
-		GuacdAddr:      s.cfg.GuacdAddress(),
+		GuacdAddr:      s.GuacdEndpoint(),
+		NetworkMode:    s.cfg.NetworkModeValue(),
+		GuestAddress:   s.GuestAddress(),
+		GuacdProbe:     s.probe,
 		ApplianceReady: vm.Ready(s.cfg),
 		RuntimeReady:   tomcat.Ready(s.cfg),
 		Busy:           s.op,
