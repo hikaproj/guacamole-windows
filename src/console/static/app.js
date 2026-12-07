@@ -751,7 +751,7 @@
       if (adapters[0].description) { text += " (" + adapters[0].description + ")"; }
       say(text, false);
       if (data.warning) { say(text + " / " + data.warning, true); }
-      else if (data.bridged === false) {
+      else if (data.bridged === false && data.bridgeKnown) {
         say(text + " / この TAP はネットワーク ブリッジに入っていません。TAP と物理 NIC を「ブリッジ接続」でつないでください", true);
       }
     } else {

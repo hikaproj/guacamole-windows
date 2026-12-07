@@ -60,11 +60,12 @@ const reportScript = utf8Prefix +
 	`if (Get-Command Get-NetAdapter -ErrorAction SilentlyContinue) {` +
 	`  $bridges = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'Multiplexor|Bridge' -or $_.Name -match 'Bridge|ブリッジ' } | Select-Object -ExpandProperty Name);` +
 	`};` +
-	`if (Get-Command Get-NetAdapterBinding -ErrorAction SilentlyContinue) {` +
+	`$known = [bool](Get-Command Get-NetAdapterBinding -ErrorAction SilentlyContinue);` +
+	`if ($known) {` +
 	`  $members = @(Get-NetAdapterBinding -ComponentID ms_bridge | Where-Object { $_.Enabled } | Select-Object -ExpandProperty Name);` +
 	`};` +
 	`ConvertTo-Json -Compress -Depth 4 -InputObject ([pscustomobject]@{` +
-	`  adapters=@($list); bridges=@($bridges); bridgeMembers=@($members) })`
+	`  adapters=@($list); bridges=@($bridges); bridgeMembers=@($members); bridgeKnown=$known })`
 
 // Adapters lists the TAP adapters Windows currently has, using the connection
 // name QEMU's ifname= expects.

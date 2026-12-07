@@ -56,6 +56,7 @@ func tapAnswer(report tapdrv.NetworkReport, err error) map[string]any {
 		"bridges":       report.Bridges,
 		"bridgeMembers": report.Members,
 		"bridged":       report.Bridged(chosen),
+		"bridgeKnown":   report.BridgeKnown,
 		"problems":      report.Problems,
 		"driver":        tapDriverView(),
 	}

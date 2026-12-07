@@ -101,6 +101,10 @@ type NetworkReport struct {
 	// Members are the adapters Windows has bound to the bridge component
 	// (ms_bridge), i.e. the adapters a bridge is built from.
 	Members []string `json:"bridgeMembers,omitempty"`
+	// BridgeKnown is true when Windows could be asked about bridges at all
+	// (Get-NetAdapterBinding exists, Windows 8 and later). Without it an empty
+	// Members list means "not checked", not "not bridged".
+	BridgeKnown bool `json:"bridgeKnown,omitempty"`
 	// Problems lists parts Windows could not answer.
 	Problems []string `json:"problems,omitempty"`
 }
@@ -349,6 +353,7 @@ func ParseNetworkReportJSON(data []byte) (NetworkReport, error) {
 		Adapters      json.RawMessage `json:"adapters"`
 		Bridges       json.RawMessage `json:"bridges"`
 		BridgeMembers json.RawMessage `json:"bridgeMembers"`
+		BridgeKnown   bool            `json:"bridgeKnown"`
 	}
 	if err := json.Unmarshal([]byte(text), &raw); err != nil {
 		return NetworkReport{}, err
@@ -365,6 +370,7 @@ func ParseNetworkReportJSON(data []byte) (NetworkReport, error) {
 	if report.Members, err = parseStringList(raw.BridgeMembers); err != nil {
 		return NetworkReport{}, err
 	}
+	report.BridgeKnown = raw.BridgeKnown || len(report.Members) > 0 || len(report.Bridges) > 0
 	return report, nil
 }
 

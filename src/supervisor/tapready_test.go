@@ -23,9 +23,10 @@ func bridgedConfig(t *testing.T, tap string) *config.Config {
 func TestEvaluateTAPAcceptsAWorkingAdapter(t *testing.T) {
 	cfg := bridgedConfig(t, "GuacWin-TAP")
 	report := tapdrv.NetworkReport{
-		Adapters: []tapdrv.Adapter{{Name: "GuacWin-TAP", Description: "TAP-Windows Adapter V9"}},
-		Bridges:  []string{"Network Bridge"},
-		Members:  []string{"GuacWin-TAP", "Ethernet"},
+		Adapters:    []tapdrv.Adapter{{Name: "GuacWin-TAP", Description: "TAP-Windows Adapter V9"}},
+		Bridges:     []string{"Network Bridge"},
+		Members:     []string{"GuacWin-TAP", "Ethernet"},
+		BridgeKnown: true,
 	}
 	if problems := evaluateTAP(cfg, report, nil); len(problems) != 0 {
 		t.Fatalf("problems = %+v, want none", problems)
@@ -38,8 +39,9 @@ func TestEvaluateTAPAcceptsAWorkingAdapter(t *testing.T) {
 func TestEvaluateTAPRejectsAJapaneseAdapterName(t *testing.T) {
 	cfg := bridgedConfig(t, "イーサネット 2")
 	report := tapdrv.NetworkReport{
-		Adapters: []tapdrv.Adapter{{Name: "イーサネット 2"}},
-		Members:  []string{"イーサネット 2"},
+		Adapters:    []tapdrv.Adapter{{Name: "イーサネット 2"}},
+		Members:     []string{"イーサネット 2"},
+		BridgeKnown: true,
 	}
 	problems := evaluateTAP(cfg, report, nil)
 	if len(problems) == 0 {
@@ -59,8 +61,9 @@ func TestEvaluateTAPRejectsAJapaneseAdapterName(t *testing.T) {
 func TestEvaluateTAPReportsMissingAdapterAndBridge(t *testing.T) {
 	cfg := bridgedConfig(t, "TAP-Windows")
 	report := tapdrv.NetworkReport{
-		Adapters: []tapdrv.Adapter{{Name: "GuacWin-TAP"}},
-		Members:  []string{"GuacWin-TAP"},
+		Adapters:    []tapdrv.Adapter{{Name: "GuacWin-TAP"}},
+		Members:     []string{"GuacWin-TAP"},
+		BridgeKnown: true,
 	}
 	problems := evaluateTAP(cfg, report, nil)
 	if len(problems) != 1 || !problems[0].Fatal {
@@ -72,7 +75,8 @@ func TestEvaluateTAPReportsMissingAdapterAndBridge(t *testing.T) {
 
 	cfg = bridgedConfig(t, "GuacWin-TAP")
 	report = tapdrv.NetworkReport{
-		Adapters: []tapdrv.Adapter{{Name: "GuacWin-TAP"}},
+		Adapters:    []tapdrv.Adapter{{Name: "GuacWin-TAP"}},
+		BridgeKnown: true,
 	}
 	problems = evaluateTAP(cfg, report, nil)
 	if len(problems) != 1 || problems[0].Fatal {
@@ -80,6 +84,13 @@ func TestEvaluateTAPReportsMissingAdapterAndBridge(t *testing.T) {
 	}
 	if !strings.Contains(problems[0].Message, "ブリッジ") {
 		t.Fatalf("message should explain the bridge: %s", problems[0].Message)
+	}
+
+	// Without the bridge component (Windows 7 has no Get-NetAdapterBinding) an
+	// empty member list says nothing, so no warning is invented.
+	report = tapdrv.NetworkReport{Adapters: []tapdrv.Adapter{{Name: "GuacWin-TAP"}}}
+	if problems = evaluateTAP(cfg, report, nil); len(problems) != 0 {
+		t.Fatalf("an uncheckable bridge must not warn: %+v", problems)
 	}
 }
 

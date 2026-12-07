@@ -206,6 +206,7 @@ func runTapAdapters(args []string) int {
 			"bridges":       report.Bridges,
 			"bridgeMembers": report.Members,
 			"bridged":       report.Bridged(chosen),
+			"bridgeKnown":   report.BridgeKnown,
 			"problems":      report.Problems,
 			"driver":        tapDriverInfo(),
 		})
@@ -232,7 +233,7 @@ func runTapAdapters(args []string) int {
 				a.Name, tapdrv.SuggestedAdapterName(adapters))
 		}
 	}
-	if chosen != "" && !report.Bridged(chosen) {
+	if chosen != "" && report.BridgeKnown && !report.Bridged(chosen) {
 		fmt.Printf("注意: %q は Windows のネットワーク ブリッジに入っていません。TAP アダプターと物理 NIC を「ブリッジ接続」でつながないと、アプライアンスは LAN に出られません (DHCP も応答しません)。\n", chosen)
 	}
 	return 0

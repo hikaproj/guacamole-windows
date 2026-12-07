@@ -209,6 +209,12 @@ func TestParseNetworkReportJSON(t *testing.T) {
 	if len(plain.Adapters) != 1 || plain.Bridged("GuacWin-TAP") {
 		t.Fatalf("plain = %+v", plain)
 	}
+	if plain.BridgeKnown {
+		t.Fatal("a plain adapter array says nothing about bridges")
+	}
+	if !report.BridgeKnown {
+		t.Fatal("the report script answered about bridges, so BridgeKnown must be true")
+	}
 
 	empty, err := ParseNetworkReportJSON([]byte(""))
 	if err != nil {

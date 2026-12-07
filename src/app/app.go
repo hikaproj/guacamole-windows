@@ -857,10 +857,10 @@ func runDoctor(args []string) int {
 			case found:
 				fmt.Println("  TAP の設定      : OK")
 			}
-			if configured != "" && !report.Bridged(configured) {
+			if configured != "" && report.BridgeKnown && !report.Bridged(configured) {
 				fmt.Printf("  TAP のブリッジ  : 未接続 (%q が Windows のネットワーク ブリッジに入っていません)\n", configured)
 				fmt.Println("                    ネットワーク接続 (ncpa.cpl) で TAP と物理 NIC を選び「ブリッジ接続」にしてください")
-			} else if configured != "" {
+			} else if configured != "" && report.BridgeKnown {
 				fmt.Println("  TAP のブリッジ  : OK")
 			}
 			for _, problem := range report.Problems {

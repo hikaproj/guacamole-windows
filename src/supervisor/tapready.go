@@ -79,8 +79,9 @@ func evaluateTAP(cfg *config.Config, report tapdrv.NetworkReport, listErr error)
 		problems = append(problems, tapProblem{Message: fmt.Sprintf("TAP アダプターを検出できませんでした: %v", listErr)})
 	}
 
-	// The bridge warning only makes sense for an adapter that exists.
-	if listErr == nil && found && !report.Bridged(name) {
+	// The bridge warning only makes sense for an adapter that exists and only
+	// when Windows could be asked about bridges at all (Windows 8 and later).
+	if listErr == nil && found && report.BridgeKnown && !report.Bridged(name) {
 		problems = append(problems, tapProblem{Message: fmt.Sprintf(
 			"TAP アダプター %q は Windows のネットワーク ブリッジに入っていません。"+
 				"このままでは QEMU は起動してもアプライアンスが LAN に出られず、DHCP の応答もありません。"+

@@ -84,3 +84,18 @@ func TestArgsBridgedDHCPTellsTheGuestToAsk(t *testing.T) {
 		t.Fatalf("bridged mode must use the default MAC: %s", args)
 	}
 }
+
+// TestArgsBridgedEscapesACommaInTheAdapterName covers a Windows connection name
+// that itself contains a comma: -netdev separates its values with commas, so an
+// unescaped comma would cut the adapter name in half and QEMU would never find
+// it. QEMU's option parser reads a doubled comma as a literal one.
+func TestArgsBridgedEscapesACommaInTheAdapterName(t *testing.T) {
+	cfg := config.Default(t.TempDir())
+	cfg.VM.NetworkMode = config.NetworkBridged
+	cfg.VM.TapAdapter = "TAP, LAN"
+	cfg.VM.IPMode = config.IPModeDHCP
+	args := strings.Join(Args(cfg, "tcg"), " ")
+	if !strings.Contains(args, "ifname=TAP,, LAN") {
+		t.Fatalf("a comma in the adapter name must be doubled for QEMU: %s", args)
+	}
+}
