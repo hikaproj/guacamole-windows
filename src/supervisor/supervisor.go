@@ -492,6 +492,7 @@ func (s *Supervisor) launchQemu(qemu, accel string) error {
 	s.setState(s.guacd, Starting, "QEMU を起動しています")
 
 	w := logbus.NewWriter(s.bus, "guacd | ")
+	s.ensureDebugPorts()
 	s.mu.Lock()
 	token := s.ctrlToken
 	s.mu.Unlock()

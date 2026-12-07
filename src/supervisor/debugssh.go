@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -376,4 +378,77 @@ func orUnknownVersion(v string) string {
 		return "unknown"
 	}
 	return v
+}
+
+// portBindable reports whether GuacWin can bind a loopback port. A plain
+// connect probe is not enough: a port that is bound but not accepting would look
+// free here and QEMU would still fail to start.
+func portBindable(port int) bool {
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
+// ephemeralPort asks the kernel for a free loopback port.
+func ephemeralPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+// ensureDebugPorts keeps the appliance startable when a loopback port it wants
+// is already in use. QEMU exits when a serial chardev or a host forward cannot
+// bind, which would take the whole stack down, so the debug ports move to the
+// next free number and the console follows them.
+func (s *Supervisor) ensureDebugPorts() {
+	cfg := s.cfg
+	if cfg.VM.SSHPort == 0 {
+		cfg.VM.SSHPort = config.DefaultSSHPort
+	}
+	if cfg.VM.ControlPort == 0 {
+		cfg.VM.ControlPort = config.DefaultControlPort
+	}
+	used := map[int]bool{}
+	for _, item := range []struct {
+		name string
+		port *int
+	}{
+		{"デバッグ SSH", &cfg.VM.SSHPort},
+		{"制御チャネル", &cfg.VM.ControlPort},
+	} {
+		base := *item.port
+		if portBindable(base) && !used[base] {
+			used[base] = true
+			continue
+		}
+		moved := 0
+		for candidate := base + 1; candidate <= base+20 && candidate < 65535; candidate++ {
+			if used[candidate] {
+				continue
+			}
+			if portBindable(candidate) {
+				*item.port = candidate
+				used[candidate] = true
+				moved = candidate
+				break
+			}
+		}
+		if moved == 0 {
+			if free, err := ephemeralPort(); err == nil {
+				*item.port = free
+				moved = free
+			}
+		}
+		if moved != 0 {
+			s.bus.Addf("[guacwin] %s のポート %d は使用中のため %d で開きます", item.name, base, moved)
+		} else {
+			s.bus.Addf("[guacwin] %s のポート %d が使用中で、代わりの空きポートも見つかりませんでした", item.name, base)
+		}
+	}
 }

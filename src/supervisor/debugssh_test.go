@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -158,5 +159,36 @@ func TestEnableDebugSSHNeedsTheAppliance(t *testing.T) {
 	}
 	if _, err := os.Stat(sup.cfg.UserMappingPath()); err != nil {
 		t.Fatalf("user-mapping.xml disappeared: %v", err)
+	}
+}
+
+// TestEnsureDebugPortsMovesBusyPorts keeps QEMU starting when another program
+// already listens on the debug SSH or control channel port: QEMU exits when a
+// chardev cannot bind, which would take the whole stack down.
+func TestEnsureDebugPortsMovesBusyPorts(t *testing.T) {
+	sup, cfg := debugTestSupervisor(t)
+
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	busyPort := busy.Addr().(*net.TCPAddr).Port
+	cfg.VM.ControlPort = busyPort
+	cfg.VM.SSHPort = busyPort
+
+	sup.ensureDebugPorts()
+
+	if cfg.VM.ControlPort == busyPort {
+		t.Fatalf("the control port %d is in use and was not moved", busyPort)
+	}
+	if cfg.VM.SSHPort == busyPort {
+		t.Fatalf("the SSH port %d is in use and was not moved", busyPort)
+	}
+	if !portBindable(cfg.VM.ControlPort) || !portBindable(cfg.VM.SSHPort) {
+		t.Fatalf("the replacement ports are not bindable: %d / %d", cfg.VM.ControlPort, cfg.VM.SSHPort)
+	}
+	if cfg.VM.ControlPort == cfg.VM.SSHPort {
+		t.Fatalf("both features ended up on port %d", cfg.VM.ControlPort)
 	}
 }
