@@ -43,7 +43,16 @@ WSL も Docker も使わず、公式の `guacamole.war` を Windows ネイティ
   いずれでも、画面と操作はそのまま動きます。保護は待ち受けアドレス (公開範囲) と、
   起動ごとに変わるフォームトークンです。トークンなし・不一致の状態変更は従来どおり 403 です。
 
-v1.1.6 までの修正 (TAP アダプター名、自動起動設定アプリのフリーズ) もそのまま含まれます。
+### アプライアンスの SSH ターミナル
+
+- **SSH / Telnet / Kubernetes のターミナルが起動できなかった問題を修正。** アプライアンスに
+  フォントが無く、`Unable to set initial font` で接続が中断していました。`font-dejavu` を
+  同梱しました。あわせて `devtmpfs` の後に `/dev/pts` を作らず `devpts` をマウントしていた
+  ため PTY を作れなかった問題 (`PTY request failed` / `Unable to allocate PTY`) も直しました。
+  古いアプライアンスは `guacwin vm prepare --force` で入れ直してください。
+
+### v1.1.6 までの修正
+
 - **単独 IP モードで TAP が動かなかった原因を修正。** QEMU の Windows TAP バックエンドは
   接続名を ANSI コードページで読み、UTF-8 の引数と `strcmp` で比べます。日本語 Windows が
   付ける「イーサネット 2」「ローカル エリア接続」は決して一致せず、QEMU は
