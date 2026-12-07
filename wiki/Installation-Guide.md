@@ -9,9 +9,9 @@
 
 WSL、Docker、Hyper-V の機能追加は不要です。
 
-## 方法 1: 管理者用インストーラ (GuacWin-Setup-1.1.2.exe)
+## 方法 1: 管理者用インストーラ (GuacWin-Setup-1.1.5.exe)
 
-1. `GuacWin-Setup-1.1.2.exe` を実行します。
+1. `GuacWin-Setup-1.1.5.exe` を実行します。
    SmartScreen の警告が出た場合は「詳細情報」から「実行」を選びます
    (署名がないため。ビルド元が不明な場合は実行しないでください)。
 2. コンポーネントを選びます。
@@ -41,7 +41,13 @@ WSL、Docker、Hyper-V の機能追加は不要です。
    `http://127.0.0.1:38180/` です。詳しくは
    [Configuration and Connections](Configuration-and-Connections) を参照してください。
 
-4. 「自動起動と Windows サービス」ページで起動のタイミングを選びます。
+4. 「guacd アプライアンスのネットワーク」ページで、標準 NAT か単独 IP (TAP / ブリッジ) を
+   選びます。単独 IP を選んだ場合は、TAP アダプター名の横の「TAP を検出」で今ある接続名を
+   入れるか、「TAP を導入」で OpenVPN 公式の TAP-Windows ドライバをインストールできます
+   (「未導入なら自動で導入する」にチェックしておくと、名前が空のときに自動で行います)。
+   静的 IP を使う場合は IP・プレフィックス長・ゲートウェイ・DNS も入力します。
+
+5. 「自動起動と Windows サービス」ページで起動のタイミングを選びます。
 
    | 選択肢 | 内容 |
    | --- | --- |
@@ -54,7 +60,7 @@ WSL、Docker、Hyper-V の機能追加は不要です。
    「インストール後に Windows サービスを登録して開始する」も選べます。詳しくは
    [Auto-Start and Service](Auto-Start-and-Service) を参照してください。
 
-5. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:38180/` が開きます
+6. 完了画面で「GuacWin の管理コンソールを起動する」を選ぶと `http://127.0.0.1:38180/` が開きます
    (既定ではチェックされていません。管理者権限のままブラウザーを開かないためです)。
 
 配置先は `C:\Program Files\GuacWin`、データは `C:\ProgramData\GuacWin` です。
@@ -74,7 +80,7 @@ WSL、Docker、Hyper-V の機能追加は不要です。
 `%ProgramData%\GuacWin` の設定と `runtime` は残り、実行環境は足りない分だけ補います。
 
 インストーラは完了前に `runtime\` へ実行環境 (約 250 MB) を自動で取得します。
-オフラインで入れたい場合は `GuacWin-Setup-1.1.2.exe /SKIP_RUNTIME` で省略できます。
+オフラインで入れたい場合は `GuacWin-Setup-1.1.5.exe /SKIP_RUNTIME` で省略できます。
 サイレントインストールでは `/CONSOLE_BIND=loopback|loopback_proxy|all`、
 `/AUTOSTART=none|service|service-delayed|logon|keep`、`/AUTOSTART_DELAY=秒`、
 `/START_SERVICE` も使えます。`/CONSOLE_BIND` を省くと既存の設定を残します。
@@ -84,11 +90,11 @@ WSL、Docker、Hyper-V の機能追加は不要です。
 ログのパスと「実行環境の取得を再実行」ボタン、実行するコマンドを画面に表示します。
 自動で最後まで終わった場合はこの画面は出ません。
 
-## 方法 1-B: ローカルユーザー用インストーラ (GuacWin-Setup-User-1.1.2.exe)
+## 方法 1-B: ローカルユーザー用インストーラ (GuacWin-Setup-User-1.1.5.exe)
 
 管理者権限も UAC も使わず、現在のユーザーだけにインストールします。
 
-1. `GuacWin-Setup-User-1.1.2.exe` を実行します。
+1. `GuacWin-Setup-User-1.1.5.exe` を実行します。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 管理コンソールの公開範囲も選べます。この版はファイアウォール規則を追加しないため、
    `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。

@@ -4,7 +4,7 @@
 ; Build (the payload is staged first by scripts/make-dist.sh or
 ; installer/build-installer.ps1):
 ;
-;   makensis "-DPRODUCT_VERSION=1.1.4" "-DPRODUCT_FILEVERSION=1.1.4.0" installer/guacwin.nsi
+;   makensis "-DPRODUCT_VERSION=1.1.5" "-DPRODUCT_FILEVERSION=1.1.5.0" installer/guacwin.nsi
 ;
 ; Output: dist/GuacWin-Setup-<version>.exe
 ;
@@ -26,10 +26,10 @@ SetCompressor /SOLID lzma
 ; 64-bit view (SetRegView is called inside .onInit, WriteInstallRegistry and
 ; the uninstall section; the directive is not valid at file scope).
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.1.4"
+  !define PRODUCT_VERSION "1.1.5"
 !endif
 !ifndef PRODUCT_FILEVERSION
-  !define PRODUCT_FILEVERSION "1.1.4.0"
+  !define PRODUCT_FILEVERSION "1.1.5.0"
 !endif
 
 !define PRODUCT_NAME        "GuacWin"
@@ -107,6 +107,9 @@ Var RadioNetKeep
 Var RadioNetNAT
 Var RadioNetBridged
 Var NetTap
+Var NetTapAuto
+Var TapDetectBtn
+Var TapInstallBtn
 Var NetStatic
 Var NetIP
 Var NetPrefix
@@ -517,6 +520,7 @@ Section "$(SEC_MAIN_NAME)" SEC_MAIN
 
   SetOutPath "$INSTDIR\scripts"
   File "..\dist\payload\scripts\fetch-runtime.ps1"
+  File "..\dist\payload\scripts\Install-TapDriver.ps1"
   File "..\dist\payload\scripts\build-launcher.ps1"
   File "..\dist\payload\scripts\verify-install.ps1"
 
@@ -956,33 +960,43 @@ Function NetworkPageShow
 
   ${NSD_CreateLabel} 0 68u 100% 10u "$(NET_LABEL_TAP)"
   Pop $0
-  ${NSD_CreateText} 0 78u 60% 12u ""
+  ${NSD_CreateText} 0 78u 50% 12u ""
   Pop $NetTap
+  ${NSD_CreateButton} 51% 78u 23% 13u "$(NET_TAP_DETECT)"
+  Pop $TapDetectBtn
+  ${NSD_OnClick} $TapDetectBtn TapDetectAdapter
+  ${NSD_CreateButton} 75% 78u 25% 13u "$(NET_TAP_INSTALL)"
+  Pop $TapInstallBtn
+  ${NSD_OnClick} $TapInstallBtn TapInstallDriver
 
-  ${NSD_CreateCheckBox} 0 94u 100% 11u "$(NET_LABEL_STATIC)"
+  ${NSD_CreateCheckBox} 0 94u 100% 11u "$(NET_TAP_AUTO)"
+  Pop $NetTapAuto
+  ${NSD_SetState} $NetTapAuto ${BST_CHECKED}
+
+  ${NSD_CreateCheckBox} 0 106u 100% 11u "$(NET_LABEL_STATIC)"
   Pop $NetStatic
 
-  ${NSD_CreateLabel} 0 108u 22% 10u "$(NET_LABEL_IP)"
+  ${NSD_CreateLabel} 0 120u 22% 10u "$(NET_LABEL_IP)"
   Pop $0
-  ${NSD_CreateText} 22% 108u 26% 12u ""
+  ${NSD_CreateText} 22% 120u 26% 12u ""
   Pop $NetIP
 
-  ${NSD_CreateLabel} 50% 108u 20% 10u "$(NET_LABEL_PREFIX)"
+  ${NSD_CreateLabel} 50% 120u 20% 10u "$(NET_LABEL_PREFIX)"
   Pop $0
-  ${NSD_CreateText} 70% 108u 30% 12u "24"
+  ${NSD_CreateText} 70% 120u 30% 12u "24"
   Pop $NetPrefix
 
-  ${NSD_CreateLabel} 0 124u 22% 10u "$(NET_LABEL_GATEWAY)"
+  ${NSD_CreateLabel} 0 136u 22% 10u "$(NET_LABEL_GATEWAY)"
   Pop $0
-  ${NSD_CreateText} 22% 124u 26% 12u ""
+  ${NSD_CreateText} 22% 136u 26% 12u ""
   Pop $NetGateway
 
-  ${NSD_CreateLabel} 50% 124u 20% 10u "$(NET_LABEL_DNS)"
+  ${NSD_CreateLabel} 50% 136u 20% 10u "$(NET_LABEL_DNS)"
   Pop $0
-  ${NSD_CreateText} 70% 124u 30% 12u ""
+  ${NSD_CreateText} 70% 136u 30% 12u ""
   Pop $NetDNS
 
-  ${NSD_CreateLabel} 0 140u 100% 24u "$(NET_HINT)"
+  ${NSD_CreateLabel} 0 152u 100% 28u "$(NET_HINT)"
   Pop $NetHint
 
   nsDialogs::Show
@@ -1010,11 +1024,20 @@ Function NetworkPageLeave
   ${NSD_GetText} $NetGateway $4
   ${NSD_GetText} $NetDNS $5
   ${NSD_GetState} $NetStatic $6
+  ${NSD_GetState} $NetTapAuto $7
 
   ${If} $NetMode == "bridged"
     ${If} $1 == ""
-      MessageBox MB_ICONEXCLAMATION|MB_OK "$(NET_NEED_TAP)"
-      Abort
+      ${If} $7 == ${BST_CHECKED}
+        Call TapInstallDriver
+        nsExec::ExecToStack '"$INSTDIR\guacwin.exe" network tap-adapters --first'
+        Pop $0
+        Pop $1
+      ${EndIf}
+      ${If} $1 == ""
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$(NET_NEED_TAP)"
+        Abort
+      ${EndIf}
     ${EndIf}
     ${If} $6 == ${BST_CHECKED}
       ${If} $2 == ""
@@ -1033,6 +1056,35 @@ Function NetworkPageLeave
   ${If} $0 != 0
     MessageBox MB_ICONEXCLAMATION|MB_OK "$(NET_APPLY_FAILED)"
   ${EndIf}
+FunctionEnd
+
+; TAP adapter detection. The command line prints the first connection name,
+; so an empty field can be filled with the name QEMU's ifname= needs without
+; asking the person to look it up in Windows.
+Function TapDetectAdapter
+  nsExec::ExecToStack '"$INSTDIR\guacwin.exe" network tap-adapters --first'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+  ${AndIf} $1 != ""
+    ${NSD_SetText} $NetTap "$1"
+    DetailPrint "$(NET_TAP_FOUND): $1"
+  ${Else}
+    MessageBox MB_ICONINFORMATION|MB_OK "$(NET_TAP_NONE)"
+  ${EndIf}
+FunctionEnd
+
+; Installs OpenVPN's official TAP-Windows driver. The installer is already
+; elevated; a per-user install gets the UAC prompt from guacwin.exe itself.
+Function TapInstallDriver
+  DetailPrint "$(NET_TAP_INSTALLING)"
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" network install-tap'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION|MB_OK "$(NET_TAP_INSTALL_FAILED)"
+    Return
+  ${EndIf}
+  Call TapDetectAdapter
 FunctionEnd
 
 ; Silent install: /NETWORK=nat|bridged /TAP=NAME /IP_MODE=dhcp|static /IP=...

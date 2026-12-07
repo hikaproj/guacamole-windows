@@ -152,6 +152,11 @@ def main() -> int:
         status_obj = json.loads(body)
         check("GET /api/status", status == 200 and status_obj["state"] == "stopped", status_obj["state"])
         check("既定ポートの JSON", status_obj["guacamoleUrl"].endswith(":38080/guacamole/"), status_obj["guacamoleUrl"])
+        check("status に現在の VM ネットワーク情報がある",
+              isinstance(status_obj.get("network"), dict)
+              and status_obj["network"].get("address", "") == ""
+              and status_obj.get("sshEndpoint", "") != "",
+              str(status_obj.get("network"))[:120])
 
         pages = {
             "/": ["ダッシュボード", "guacd (QEMU アプライアンス)", "実行環境の準備",
@@ -241,6 +246,17 @@ def main() -> int:
         check("設定画面に SSH のパスワードと有効期限がある",
               'name="sshPasswordMode"' in html and 'name="sshLifetime"' in html
               and 'name="sshPersist"' in html and "無期限" in html)
+        check("設定画面に現在の VM IP と TAP 導入ボタンがある",
+              "現在の VM IP" in html and "取得中..." in html
+              and "data-tap-install" in html and "data-tap-detect" in html
+              and "TAP アダプターを検出" in html)
+        status, body = get(base + "/api/tap-adapters")
+        tap_doc = json.loads(body)
+        check("TAP アダプターの API が公式ドライバの情報を返す",
+              status == 200 and tap_doc.get("driver", {}).get("version")
+              and tap_doc.get("driver", {}).get("url", "").startswith("https://build.openvpn.net/")
+              and len(tap_doc.get("driver", {}).get("sha256", "")) == 64,
+              str(tap_doc.get("driver"))[:120])
         status, _, _ = post(
             base + "/settings/save",
             {"token": token, "formVersion": "2", "tomcatPort": "38090", "shutdownPort": "38095",

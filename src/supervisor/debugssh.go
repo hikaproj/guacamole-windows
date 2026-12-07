@@ -49,13 +49,28 @@ type DebugSSH struct {
 	Detail     string `json:"detail"`
 }
 
+// withControl runs fn with an open control channel. QEMU's serial socket takes
+// one client at a time, so every user of the channel goes through here: a page
+// poll, the SSH toggle and the background address refresh wait for each other
+// instead of closing each other's connection.
+func (s *Supervisor) withControl(timeout time.Duration, fn func(*vm.ControlClient) error) error {
+	s.ctrlMu.Lock()
+	defer s.ctrlMu.Unlock()
+	c, err := s.control()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return fn(c)
+}
+
 // control opens the appliance control channel with the current token.
 func (s *Supervisor) control() (*vm.ControlClient, error) {
 	if !s.cfg.VM.Enabled {
 		return nil, errors.New("QEMU アプライアンスを使っていないため制御チャネルはありません")
 	}
 	s.mu.Lock()
-	running := s.guacd != nil && s.guacd.state == Running
+	running := s.guacd != nil && s.guacd.proc != nil && s.guacd.proc.Running()
 	token := s.ctrlToken
 	s.mu.Unlock()
 	if !running {
@@ -91,7 +106,12 @@ func (s *Supervisor) DebugSSHStatus() DebugSSH {
 // RefreshDebugSSHStatus asks the guest whether dropbear is running. It is used by
 // the console so a TTL that expired inside the guest is reflected in the UI.
 func (s *Supervisor) RefreshDebugSSHStatus() DebugSSH {
-	c, err := s.control()
+	var answer string
+	err := s.withControl(3*time.Second, func(c *vm.ControlClient) error {
+		out, err := c.Result("SSH STATUS", 5*time.Second)
+		answer = out
+		return err
+	})
 	if err != nil {
 		s.debugMu.Lock()
 		s.debug.Available = false
@@ -102,8 +122,6 @@ func (s *Supervisor) RefreshDebugSSHStatus() DebugSSH {
 		s.debugMu.Unlock()
 		return st
 	}
-	defer c.Close()
-	answer, err := c.Result("SSH STATUS", 5*time.Second)
 	s.debugMu.Lock()
 	defer s.debugMu.Unlock()
 	if err != nil {
@@ -141,12 +159,6 @@ func (s *Supervisor) EnableDebugSSH(ttl time.Duration, password string) (DebugSS
 	if ttl > 8*time.Hour {
 		ttl = 8 * time.Hour
 	}
-	c, err := s.control()
-	if err != nil {
-		return s.DebugSSHStatus(), err
-	}
-	defer c.Close()
-
 	mode := config.SSHPasswordRandom
 	if strings.TrimSpace(password) != "" {
 		mode = config.SSHPasswordFixed
@@ -156,7 +168,12 @@ func (s *Supervisor) EnableDebugSSH(ttl time.Duration, password string) (DebugSS
 	// The guest may have to install dropbear first when an older prebuilt
 	// appliance is in use, so the answer can take a while. A lifetime of 0 is
 	// passed as 0 and means indefinite on the guest side too.
-	answer, err := c.Result(fmt.Sprintf("SSH ON root %s %d", password, int(ttl.Seconds())), 120*time.Second)
+	var answer string
+	err := s.withControl(3*time.Second, func(c *vm.ControlClient) error {
+		out, err := c.Result(fmt.Sprintf("SSH ON root %s %d", password, int(ttl.Seconds())), 120*time.Second)
+		answer = out
+		return err
+	})
 	if err != nil {
 		return s.DebugSSHStatus(), fmt.Errorf("ゲストの SSH を開始できません: %w", err)
 	}
@@ -244,13 +261,14 @@ func (s *Supervisor) restoreDebugSSH() {
 // connection again.
 func (s *Supervisor) DisableDebugSSH() error {
 	var firstErr error
-	if c, err := s.control(); err == nil {
-		if _, err := c.Result("SSH OFF", 10*time.Second); err != nil {
-			firstErr = fmt.Errorf("ゲストの SSH を停止できません: %w", err)
-		}
-		c.Close()
-	} else if s.debugActive() {
-		firstErr = err
+	err := s.withControl(3*time.Second, func(c *vm.ControlClient) error {
+		_, err := c.Result("SSH OFF", 10*time.Second)
+		return err
+	})
+	if err != nil {
+		firstErr = fmt.Errorf("ゲストの SSH を停止できません: %w", err)
+	} else if s.debugActive() && !s.guacdRunning() {
+		firstErr = errors.New("QEMU アプライアンスが起動していません")
 	}
 	if err := s.removeDebugConnection(); err != nil && firstErr == nil {
 		firstErr = err
@@ -375,24 +393,25 @@ func (s *Supervisor) removeDebugConnection() error {
 // addresses, routes, DNS and whether the temporary SSH is on. It goes over the
 // serial control channel, so it also works when the guest has no network.
 func (s *Supervisor) NetworkReport(ctx context.Context) (string, error) {
-	c, err := s.control()
-	if err != nil {
-		return "", err
-	}
-	defer c.Close()
-	return c.Block("NET", 8*time.Second)
+	var report string
+	err := s.withControl(3*time.Second, func(c *vm.ControlClient) error {
+		out, err := c.Block("NET", 8*time.Second)
+		report = out
+		return err
+	})
+	return report, err
 }
 
 // TestTarget asks the guest to open a TCP connection to host:port, which is what
 // guacd does when a Guacamole connection starts. The answer shows whether the
 // appliance (not this PC) can reach the target.
 func (s *Supervisor) TestTarget(ctx context.Context, host string, port int) (string, error) {
-	c, err := s.control()
-	if err != nil {
-		return "", err
-	}
-	defer c.Close()
-	answer, err := c.Result(fmt.Sprintf("NETTEST %s %d", host, port), 12*time.Second)
+	var answer string
+	err := s.withControl(3*time.Second, func(c *vm.ControlClient) error {
+		out, err := c.Result(fmt.Sprintf("NETTEST %s %d", host, port), 12*time.Second)
+		answer = out
+		return err
+	})
 	if err != nil {
 		var ctlErr vm.ControlError
 		if errors.As(err, &ctlErr) {
@@ -405,12 +424,12 @@ func (s *Supervisor) TestTarget(ctx context.Context, host string, port int) (str
 
 // PingFromGuest pings host from inside the appliance.
 func (s *Supervisor) PingFromGuest(ctx context.Context, host string) (string, error) {
-	c, err := s.control()
-	if err != nil {
-		return "", err
-	}
-	defer c.Close()
-	answer, err := c.Result("PINGHOST "+host, 12*time.Second)
+	var answer string
+	err := s.withControl(3*time.Second, func(c *vm.ControlClient) error {
+		out, err := c.Result("PINGHOST "+host, 12*time.Second)
+		answer = out
+		return err
+	})
 	if err != nil {
 		var ctlErr vm.ControlError
 		if errors.As(err, &ctlErr) {

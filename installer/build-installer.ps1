@@ -88,6 +88,7 @@ $copyList = @(
     @{ From = "THIRD-PARTY-NOTICES.md"; To = "THIRD-PARTY-NOTICES.md" },
     @{ From = "assets\guacwin.ico"; To = "assets\guacwin.ico" },
     @{ From = "scripts\fetch-runtime.ps1"; To = "scripts\fetch-runtime.ps1" },
+    @{ From = "scripts\Install-TapDriver.ps1"; To = "scripts\Install-TapDriver.ps1" },
     @{ From = "scripts\build-launcher.ps1"; To = "scripts\build-launcher.ps1" },
     @{ From = "scripts\verify-install.ps1"; To = "scripts\verify-install.ps1" },
     @{ From = "vm\guacd-init.sh"; To = "vm\guacd-init.sh" },
@@ -166,6 +167,7 @@ New-Item -ItemType Directory -Path (Join-Path $portableStaging "assets") -Force 
 Copy-Item (Join-Path $root "assets\guacwin.ico") (Join-Path $portableStaging "assets\guacwin.ico") -Force
 New-Item -ItemType Directory -Path (Join-Path $portableStaging "scripts") -Force | Out-Null
 Copy-Item (Join-Path $root "scripts\fetch-runtime.ps1") (Join-Path $portableStaging "scripts\fetch-runtime.ps1") -Force
+Copy-Item (Join-Path $root "scripts\Install-TapDriver.ps1") (Join-Path $portableStaging "scripts\Install-TapDriver.ps1") -Force
 Copy-Item (Join-Path $root "scripts\verify-install.ps1") (Join-Path $portableStaging "scripts\verify-install.ps1") -Force
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $portableStaging "LICENSE") -Force
 Copy-Item (Join-Path $root "THIRD-PARTY-NOTICES.md") (Join-Path $portableStaging "THIRD-PARTY-NOTICES.md") -Force

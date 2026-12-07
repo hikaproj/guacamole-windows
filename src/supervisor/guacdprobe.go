@@ -62,6 +62,12 @@ func probeGuacd(addr string, proto string, timeout time.Duration) error {
 	return fmt.Errorf("guacd ではない応答が返りました: %q", truncate(reply, 80))
 }
 
+// probeTimeout is how long one protocol may take to answer. guacd answers in
+// milliseconds on a machine with WHPX; under TCG in a container the guest can
+// take about four seconds to hand the first byte back, and a too-short timeout
+// made GuacWin report "no answer" for a working guacd.
+const probeTimeout = 8 * time.Second
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -93,7 +99,7 @@ func (s *Supervisor) waitGuacd(addr string, timeout time.Duration, p *platform.P
 		if p != nil && !p.Running() {
 			return fmt.Errorf("%w: %s", errProcessExited, exitDetail(p))
 		}
-		proto, err := probeGuacdAny(addr, 3*time.Second)
+		proto, err := probeGuacdAny(addr, probeTimeout)
 		if err == nil {
 			if proto != "rdp" {
 				// Nothing is wrong; note which plug-in answered so the log shows
@@ -132,7 +138,7 @@ type GuacdProbe struct {
 // the dashboard can show it without running a command.
 func (s *Supervisor) ProbeGuacdNow() GuacdProbe {
 	addr := s.GuacdEndpoint()
-	proto, err := probeGuacdAny(addr, 3*time.Second)
+	proto, err := probeGuacdAny(addr, probeTimeout)
 	result := GuacdProbe{OK: err == nil, Address: addr, At: time.Now()}
 	if err != nil {
 		result.Detail = err.Error()

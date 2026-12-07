@@ -18,6 +18,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ import (
 	"guacwin/src/logbus"
 	"guacwin/src/platform"
 	"guacwin/src/supervisor"
+	"guacwin/src/tapdrv"
 	"guacwin/src/tomcat"
 	"guacwin/src/version"
 	"guacwin/src/vm"
@@ -60,6 +62,8 @@ const usage = `GuacWin - Windows ネイティブ Apache Guacamole ランナー
                                 管理コンソールのポートの規則を操作します
   guacwin console-bind [MODE]   管理コンソールの公開範囲を表示・変更します
   guacwin network [nat|bridged] guacd アプライアンスのネットワークを表示・変更します
+  guacwin network install-tap  TAP-Windows ドライバ (公式) を導入します
+  guacwin network tap-adapters  TAP アダプターを検出します
   guacwin ssh [set] [options]   QEMU 内 SSH のパスワード方式・有効期限を表示・変更します
   guacwin service <command>     Windows サービスを操作します
   guacwin autostart <command>   自動起動の OS 登録を確認・適用します
@@ -578,6 +582,13 @@ func runStatus(args []string) int {
 		fatal(err)
 		return 1
 	}
+	// A running console owns the stack; ask it for its state so the command
+	// shows the same live address as the dashboard instead of a fresh, stopped
+	// supervisor.
+	if info, probeErr := runningConsole(cfg); probeErr == nil && info != nil {
+		printStatusDocument(cfg, info, o.json)
+		return 0
+	}
 	app, err := newRuntime(cfg)
 	if err != nil {
 		fatal(err)
@@ -595,6 +606,8 @@ func runStatus(args []string) int {
 		fmt.Printf("Tomcat          : %s (%s)\n", st.Tomcat.State, st.Tomcat.Detail)
 		fmt.Printf("Guacamole       : %s\n", st.GuacamoleURL)
 		fmt.Printf("管理コンソール  : %s\n", st.ConsoleURL)
+		printNetworkStatus(cfg.NetworkModeValue(), st.GuacdAddr, app.sup.SSHEndpointString(), st.GuestAddress,
+			st.Network.Address, st.Network.Prefix, st.Network.Gateway, st.Network.DNS)
 		fmt.Printf("アプライアンス  : %v\n", st.ApplianceReady)
 		fmt.Printf("実行環境        : %v\n", st.RuntimeReady)
 		if st.LastError != "" {
@@ -609,6 +622,64 @@ func runStatus(args []string) int {
 	default:
 		return 1
 	}
+}
+
+// printStatusDocument prints the answer of a running console.
+func printStatusDocument(cfg *config.Config, info *consoleclient.Info, asJSON bool) {
+	if asJSON {
+		if len(info.Raw) > 0 {
+			var pretty bytes.Buffer
+			if err := json.Indent(&pretty, info.Raw, "", "  "); err == nil {
+				fmt.Println(pretty.String())
+				return
+			}
+			fmt.Println(string(info.Raw))
+			return
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(info)
+		return
+	}
+	fmt.Printf("状態            : %s\n", info.State)
+	fmt.Printf("Guacamole       : %s\n", info.GuacamoleURL)
+	fmt.Printf("管理コンソール  : %s\n", info.ConsoleURL)
+	printNetworkStatus(info.NetworkMode, info.GuacdAddr, info.SSHEndpoint, info.GuestAddress,
+		info.Network.Address, info.Network.Prefix, info.Network.Gateway, info.Network.DNS)
+	if info.LastError != "" {
+		fmt.Printf("最後のエラー    : %s\n", info.LastError)
+	}
+}
+
+// printNetworkStatus renders the network part of status. address is the
+// appliance's own report; fallback is what the configuration expects, shown
+// only while the guest has not answered yet.
+func printNetworkStatus(networkMode, guacdAddr, sshEndpoint, fallback, address string, prefix int, gateway string, dns []string) {
+	fmt.Printf("ネットワーク    : %s\n", networkModeLabel(networkMode))
+	if address != "" {
+		live := address
+		if prefix > 0 {
+			live = fmt.Sprintf("%s/%d", address, prefix)
+		}
+		fmt.Printf("現在の VM IP    : %s (ゲートウェイ %s / DNS %s)\n", live, orNone(gateway), orNone(strings.Join(dns, ", ")))
+	} else if fallback != "" {
+		fmt.Printf("現在の VM IP    : 取得中... (設定値 %s)\n", fallback)
+	} else {
+		fmt.Printf("現在の VM IP    : 取得中... (アプライアンス起動後に表示します)\n")
+	}
+	if strings.TrimSpace(guacdAddr) != "" {
+		fmt.Printf("guacd の接続先  : %s\n", guacdAddr)
+	}
+	if strings.TrimSpace(sshEndpoint) != "" && sshEndpoint != "-" {
+		fmt.Printf("一時 SSH の接続先: %s\n", sshEndpoint)
+	}
+}
+
+func networkModeLabel(mode string) string {
+	if strings.EqualFold(strings.TrimSpace(mode), config.NetworkBridged) {
+		return "単独 IP (ブリッジ / TAP)"
+	}
+	return "NAT (QEMU ユーザーモード)"
 }
 
 func runOpen(args []string) int {
@@ -758,6 +829,29 @@ func runDoctor(args []string) int {
 				fmt.Printf("  [OK] 接続先: 127.0.0.1 のままの接続はありません (LAN 内の IP は %s 経由で到達できます)\n", guacxml.GuestHostAlias)
 			}
 		}
+	}
+	fmt.Printf("ネットワーク     : %s\n", cfg.NetworkSummary())
+	if cfg.Bridged() {
+		fmt.Printf("  TAP アダプター  : %s\n", orNone(cfg.VM.TapAdapter))
+		if adapters, err := tapdrv.Adapters(); err == nil {
+			if len(adapters) == 0 {
+				fmt.Println("  TAP の検出      : 見つかりません ('guacwin network install-tap' で導入できます)")
+			} else {
+				fmt.Printf("  TAP の検出      : %s\n", tapdrv.Names(adapters))
+			}
+		} else {
+			fmt.Printf("  TAP の検出      : %v\n", err)
+		}
+	}
+	if info, err := consoleclient.Probe(cfg.ConsoleAddress(), 2*time.Second); err == nil {
+		live := info.Network.LiveAddress()
+		if live == "" {
+			live = "取得中..."
+		}
+		fmt.Printf("現在の VM IP     : %s (ゲートウェイ %s / DNS %s)\n",
+			live, orNone(info.Network.Gateway), orNone(strings.Join(info.Network.DNS, ", ")))
+	} else {
+		fmt.Println("現在の VM IP     : 取得中... (スタックを起動すると表示します)")
 	}
 	if fileExists(qemu) {
 		if version, err := vm.VerifyQemu(qemu); err != nil {

@@ -943,7 +943,7 @@ func (c *Config) ConsoleLANURLs() []string {
 			continue
 		}
 		ip4 := ipNet.IP.To4()
-		if ip4 == nil {
+		if ip4 == nil || ip4.IsLinkLocalUnicast() || ip4.IsUnspecified() {
 			continue
 		}
 		s := ip4.String()
@@ -955,6 +955,28 @@ func (c *Config) ConsoleLANURLs() []string {
 	}
 	sort.Strings(urls)
 	return urls
+}
+
+// PrimaryLANIPv4 returns this computer's first usable LAN IPv4 address, or
+// empty when there is none. In bridged mode it is what the appliance has to use
+// to reach "this PC" (there is no 10.0.2.2 then).
+func (c *Config) PrimaryLANIPv4() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP.IsLoopback() {
+			continue
+		}
+		ip4 := ipNet.IP.To4()
+		if ip4 == nil || ip4.IsLinkLocalUnicast() || ip4.IsUnspecified() {
+			continue
+		}
+		return ip4.String()
+	}
+	return ""
 }
 
 // GuacamoleURL is the browser URL of the Guacamole client.

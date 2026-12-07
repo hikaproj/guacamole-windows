@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +33,10 @@ const TokenFile = "console.token"
 // Info is the part of /api/status that the app needs to decide whether it can
 // attach to the console that already runs.
 type Info struct {
+	// Raw is the whole /api/status document, kept so `guacwin status --json`
+	// prints exactly what the console serves instead of a reduced subset.
+	Raw json.RawMessage `json:"-"`
+
 	Product      string `json:"product"`
 	Version      string `json:"version"`
 	Service      bool   `json:"service"`
@@ -39,6 +45,38 @@ type Info struct {
 	GuacamoleURL string `json:"guacamoleUrl"`
 	ConsoleURL   string `json:"consoleUrl"`
 	LastError    string `json:"lastError"`
+	// The fields below describe the appliance network. They are what
+	// `guacwin status` prints when a console already runs, so the command
+	// shows the same address as the dashboard.
+	NetworkMode  string      `json:"networkMode"`
+	GuestAddress string      `json:"guestAddress"`
+	SSHEndpoint  string      `json:"sshEndpoint"`
+	GuacdAddr    string      `json:"guacdAddr"`
+	Network      NetworkInfo `json:"network"`
+}
+
+// NetworkInfo is the appliance's own network report as /api/status carries it.
+type NetworkInfo struct {
+	Address   string   `json:"address"`
+	Prefix    int      `json:"prefix"`
+	Gateway   string   `json:"gateway"`
+	DNS       []string `json:"dns"`
+	Interface string   `json:"interface"`
+	Mode      string   `json:"mode"`
+	Source    string   `json:"source"`
+	Updated   string   `json:"updated"`
+	Error     string   `json:"error"`
+}
+
+// LiveAddress renders the observed address with its prefix length.
+func (n NetworkInfo) LiveAddress() string {
+	if n.Address == "" {
+		return ""
+	}
+	if n.Prefix > 0 {
+		return n.Address + "/" + strconv.Itoa(n.Prefix)
+	}
+	return n.Address
 }
 
 // ErrNotGuacWin means something listens on the address but it is not a GuacWin
@@ -61,9 +99,16 @@ func Probe(addr string, timeout time.Duration) (*Info, error) {
 		return nil, fmt.Errorf("管理コンソールが HTTP %d を返しました", resp.StatusCode)
 	}
 	var info Info
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+	// Read the body once: the struct decodes the fields this package needs and
+	// Raw keeps everything for the caller that prints it.
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
 		return nil, err
 	}
+	if err := json.Unmarshal(data, &info); err != nil {
+		return nil, err
+	}
+	info.Raw = json.RawMessage(data)
 	if info.Product != Product {
 		return nil, ErrNotGuacWin
 	}

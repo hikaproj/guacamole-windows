@@ -115,8 +115,17 @@ func (s *Server) handleNetDiag(w http.ResponseWriter, r *http.Request) {
 	if host != "" && port > 0 {
 		if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsLoopback() {
 			// From inside the appliance, 127.0.0.1 is the appliance itself.
-			host = guacxml.GuestHostAlias
-			answer["rewritten"] = host
+			// The person usually means "this PC": NAT reaches it as 10.0.2.2,
+			// and bridged mode has to use this PC's LAN address instead.
+			if s.cfg.Bridged() {
+				if lan := s.cfg.PrimaryLANIPv4(); lan != "" {
+					host = lan
+					answer["rewritten"] = host
+				}
+			} else {
+				host = guacxml.GuestHostAlias
+				answer["rewritten"] = host
+			}
 		}
 		result, testErr := s.sup.TestTarget(r.Context(), host, port)
 		if testErr != nil {

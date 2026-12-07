@@ -35,6 +35,7 @@ import (
 	"guacwin/src/platform"
 	"guacwin/src/session"
 	"guacwin/src/supervisor"
+	"guacwin/src/tapdrv"
 	"guacwin/src/tomcat"
 	"guacwin/src/version"
 	"guacwin/src/vm"
@@ -178,6 +179,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/status", s.handleStatus)
 	s.mux.HandleFunc("/api/debug-ssh", s.handleDebugSSH)
 	s.mux.HandleFunc("/api/net-diag", s.handleNetDiag)
+	s.mux.HandleFunc("/api/tap-adapters", s.handleTapAdapters)
+	s.mux.HandleFunc("/api/tap-install", s.handleTapInstall)
 	s.mux.HandleFunc("/api/guacd-probe", s.handleGuacdProbe)
 	s.mux.HandleFunc("/api/logs", s.handleLogStream)
 	s.mux.HandleFunc("/api/action", s.handleAction)
@@ -360,6 +363,9 @@ type pageData struct {
 	// ApplianceStale is true when the cached appliance was built by an older
 	// GuacWin and still runs the old guest init.
 	ApplianceStale bool
+	// TapDriverVersion names the official OpenVPN TAP-Windows release the
+	// settings page offers to install.
+	TapDriverVersion string
 }
 
 // networkView feeds the "guacd アプライアンスのネットワーク" card.
@@ -378,6 +384,20 @@ type networkView struct {
 	GuacdAddr    string
 	GuestAddress string
 	SSHEndpoint  string
+
+	// Live is the appliance's own report of its network: the address it holds
+	// right now, the gateway and DNS it actually uses. LiveIP is empty until
+	// the guest has answered (the page shows "取得中..." then).
+	LiveIP      string
+	LivePrefix  int
+	LiveCIDR    string
+	LiveGateway string
+	LiveDNS     string
+	LiveIface   string
+	LiveMode    string
+	LiveSource  string
+	LiveUpdated string
+	LiveError   string
 }
 
 // consoleView feeds the "管理コンソールの公開範囲" card.
@@ -416,6 +436,14 @@ type sessionRow struct {
 	Label    string
 	Mode     string
 	Minutes  int
+}
+
+// liveUpdatedLabel renders when the address was last read from the guest.
+func liveUpdatedLabel(st supervisor.NetworkState) string {
+	if st.Updated.IsZero() {
+		return ""
+	}
+	return st.Updated.Format("15:04:05")
 }
 
 // fieldView feeds templates/fields.html: one protocol's parameter groups with
@@ -556,6 +584,9 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		}
 	}
 	appliance := vm.Inspect(s.cfg)
+	// The pages show the last report from the appliance and keep it current
+	// through the status poll; rendering must not wait for the serial channel.
+	live := s.sup.NetworkState()
 	return pageData{
 		Page:                    page,
 		Title:                   title,
@@ -608,8 +639,19 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 			GuacdAddr:    s.sup.GuacdEndpoint(),
 			GuestAddress: s.sup.GuestAddress(),
 			SSHEndpoint:  s.sup.SSHEndpointString(),
+			LiveIP:       live.Address,
+			LivePrefix:   live.Prefix,
+			LiveCIDR:     live.CIDR(),
+			LiveGateway:  live.Gateway,
+			LiveDNS:      live.DNSList(),
+			LiveIface:    live.Interface,
+			LiveMode:     live.Mode,
+			LiveSource:   live.Source,
+			LiveUpdated:  liveUpdatedLabel(live),
+			LiveError:    live.Error,
 		},
-		ApplianceStale: appliance.Stale,
+		ApplianceStale:   appliance.Stale,
+		TapDriverVersion: tapdrv.DriverVersion,
 	}
 }
 
@@ -691,7 +733,8 @@ type statusDocument struct {
 	// show it live without reloading.
 	DebugSSH supervisor.DebugSSH `json:"debugSsh"`
 	// NetworkMode, GuestAddress and GuacdProbe describe how Guacamole reaches
-	// guacd in the running mode.
+	// guacd in the running mode. Network is the appliance's own report (the IP
+	// it holds now, its gateway and DNS) and is what the pages show live.
 	NetworkMode  string                `json:"networkMode"`
 	GuestAddress string                `json:"guestAddress,omitempty"`
 	SSHEndpoint  string                `json:"sshEndpoint"`
@@ -699,6 +742,10 @@ type statusDocument struct {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	// The dashboard polls this every two seconds. The guest address is read at
+	// most once every few seconds so the serial channel is not flooded while
+	// still following a renewed DHCP lease.
+	s.sup.RefreshNetworkStateAsync(5 * time.Second)
 	writeJSON(w, statusDocument{
 		Status:        s.sup.Status(),
 		Product:       consoleclient.Product,

@@ -116,6 +116,64 @@
     }
   }
 
+  function netText(st) {
+    var net = st.network || {};
+    var ip = net.address ? net.address + (net.prefix ? "/" + net.prefix : "") : "";
+    return { ip: ip, gateway: net.gateway || "", dns: (net.dns || []).join(", "), updated: net.updated || "", mode: net.mode || "", err: net.error || "" };
+  }
+
+  function setLiveText(id, text, fallback, code) {
+    var el = document.getElementById(id);
+    if (!el) { return; }
+    if (text) {
+      el.textContent = "";
+      if (code) {
+        var c = document.createElement("code");
+        c.textContent = text;
+        el.appendChild(c);
+      } else {
+        el.appendChild(document.createTextNode(text));
+      }
+    } else {
+      el.textContent = fallback;
+    }
+  }
+
+  function syncNetwork(st) {
+    var net = netText(st);
+    setLiveText("vm-ip", net.ip, "取得中...", true);
+    setLiveText("vm-gateway", net.gateway, "-", true);
+    setLiveText("vm-dns", net.dns, "-", true);
+    setLiveText("net-live-ip", net.ip, "取得中...", true);
+    setLiveText("net-live-gateway", net.gateway, "-", true);
+    setLiveText("net-live-dns", net.dns, "-", true);
+    setLiveText("net-live-guacd", st.guacdAddr || "", "-", true);
+    setLiveText("guacd-addr", st.guacdAddr || "", "-", false);
+    setLiveText("net-live-ssh", st.sshEndpoint || "", "-", true);
+    var updated = document.getElementById("vm-updated");
+    if (updated) {
+      if (net.updated) {
+        var at = new Date(net.updated);
+        var clock = isNaN(at.getTime()) ? "" : at.toLocaleTimeString();
+        updated.textContent = (clock ? clock + " に" : "") + "VM から取得" + (net.err ? " (" + net.err + ")" : "");
+      } else {
+        updated.textContent = net.err ? net.err : "まだ取得していません";
+      }
+    }
+    var updatedPage = document.getElementById("net-live-updated");
+    if (updatedPage) {
+      if (net.updated) {
+        var at2 = new Date(net.updated);
+        var clock2 = isNaN(at2.getTime()) ? "" : at2.toLocaleTimeString();
+        updatedPage.textContent = (clock2 ? clock2 + " に取得" : "取得済み") + (net.mode ? " (" + net.mode + ")" : "") + (net.err ? " / " + net.err : "");
+      } else {
+        updatedPage.textContent = net.err ? net.err : "まだ取得していません。起動すると自動で取得します";
+      }
+    }
+    var sshHost = document.getElementById("debug-ssh-host");
+    if (sshHost && st.sshEndpoint) { sshHost.textContent = st.sshEndpoint; }
+  }
+
   function refreshStatus() {
     fetch("/api/status", { cache: "no-store" })
       .then(function (r) { return r.json(); })
@@ -131,6 +189,7 @@
           foot.className = "state-pill " + stateClass(st.state);
           foot.innerHTML = '<span class="dot"></span>' + (stateLabels[st.state] || st.state);
         }
+        syncNetwork(st);
         syncActions(st);
       })
       .catch(function () { /* console is shutting down */ });
@@ -143,7 +202,7 @@
     return "idle";
   }
 
-  if (document.querySelector("[data-state-for]")) {
+  if (document.querySelector("[data-state-for], [data-live-net]")) {
     setInterval(refreshStatus, 2000);
   }
 
@@ -625,4 +684,106 @@
       if (out) { out.textContent = "確認できませんでした: " + String(err); }
     }).then(function () { btn.disabled = false; });
   });
+})();
+
+/* ------------------------------------------------------- TAP adapters */
+/* The single IP mode needs a TAP adapter. The buttons find the ones Windows
+ * already has and install OpenVPN's signed driver when there is none, so the
+ * person does not have to download an installer and retype a connection name. */
+(function () {
+  "use strict";
+
+  var meta = document.querySelector('meta[name="guacwin-token"]');
+  var TOKEN = meta ? meta.getAttribute("content") : "";
+  var box = document.getElementById("tap-result");
+  var list = document.getElementById("tap-adapters");
+  var input = document.querySelector('input[name="tapAdapter"]');
+  var tools = document.querySelector("[data-tap-tools]");
+  if (!tools) { return; }
+
+  function postJSON(url, body) {
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-GuacWin-Token": TOKEN },
+      body: JSON.stringify(body || {})
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        data.ok = res.ok && data.ok !== false;
+        return data;
+      });
+    });
+  }
+
+  function say(text, bad) {
+    if (!box) { return; }
+    box.textContent = text;
+    box.style.color = bad ? "var(--bad)" : "";
+  }
+
+  function fill(adapters, names) {
+    if (list) {
+      list.textContent = "";
+      (adapters || []).forEach(function (a) {
+        var opt = document.createElement("option");
+        opt.value = a.name;
+        if (a.description) { opt.label = a.description; }
+        list.appendChild(opt);
+      });
+    }
+    if (input && !input.value.trim() && adapters && adapters.length > 0) {
+      input.value = adapters[0].name;
+    }
+    if (adapters && adapters.length > 0) {
+      var text = "検出: " + (names || adapters.map(function (a) { return a.name; }).join(", "));
+      if (adapters[0].description) { text += " (" + adapters[0].description + ")"; }
+      say(text, false);
+    } else {
+      say("TAP アダプターが見つかりません。「TAP ドライバを導入」で公式ドライバを入れられます", true);
+    }
+  }
+
+  function detect(announce) {
+    if (announce) { say("TAP アダプターを探しています...", false); }
+    return fetch("/api/tap-adapters", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.error && (!data.adapters || data.adapters.length === 0)) {
+          if (announce) { say(data.error, true); }
+          return;
+        }
+        fill(data.adapters || [], data.names || "");
+      })
+      .catch(function (err) { if (announce) { say("検出できませんでした: " + String(err), true); } });
+  }
+
+  document.addEventListener("click", function (ev) {
+    var detectBtn = ev.target.closest("[data-tap-detect]");
+    if (detectBtn) {
+      ev.preventDefault();
+      detect(true);
+      return;
+    }
+    var installBtn = ev.target.closest("[data-tap-install]");
+    if (!installBtn || installBtn.disabled) { return; }
+    ev.preventDefault();
+    installBtn.disabled = true;
+    say("OpenVPN 公式の TAP-Windows ドライバを取得しています。UAC の確認が表示されたら「はい」を押してください...", false);
+    postJSON("/api/tap-install", {})
+      .then(function (data) {
+        if (!data.ok) {
+          say(data.error || "TAP ドライバを導入できませんでした", true);
+          return;
+        }
+        fill(data.adapters || [], data.names || "");
+        if (data.warning) { say(data.warning, true); }
+        else { say("TAP ドライバを導入しました。検出したアダプター名を TAP アダプター名に入力して保存してください", false); }
+      })
+      .catch(function (err) { say("導入できませんでした: " + String(err), true); })
+      .then(function () { installBtn.disabled = false; });
+  });
+
+  // The page opens with the saved mode; if it is already 単独 IP, show the
+  // adapters that exist without waiting for a click.
+  var bridged = document.querySelector('input[name="networkMode"][value="bridged"]');
+  if (bridged && bridged.checked) { detect(false); }
 })();

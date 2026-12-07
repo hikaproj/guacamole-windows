@@ -10,9 +10,12 @@
       <span class="pill {{stateClass .Status.Guacd.State}}" data-state-for="guacd">{{stateLabel .Status.Guacd.State}}</span>
     </header>
     <dl class="kv">
-      <dt>待ち受け</dt><dd>{{.Status.GuacdAddr}}</dd>
+      <dt>待ち受け</dt><dd id="guacd-addr" data-live-net="guacd">{{.Status.GuacdAddr}}</dd>
+      <dt>現在の VM IP</dt><dd id="vm-ip" data-live-net="ip">{{if .Network.LiveIP}}<code>{{.Network.LiveCIDR}}</code>{{else}}<span class="muted">取得中...</span>{{end}}</dd>
       <dt>ネットワーク</dt><dd>{{.Network.Summary}}</dd>
-      {{if .Network.GuestAddress}}<dt>アプライアンスの IP</dt><dd>{{.Network.GuestAddress}}</dd>{{end}}
+      <dt>ゲートウェイ (VM)</dt><dd id="vm-gateway" data-live-net="gateway">{{if .Network.LiveGateway}}<code>{{.Network.LiveGateway}}</code>{{else}}-{{end}}</dd>
+      <dt>DNS (VM)</dt><dd id="vm-dns" data-live-net="dns">{{if .Network.LiveDNS}}<code>{{.Network.LiveDNS}}</code>{{else}}-{{end}}</dd>
+      <dt>VM の確認</dt><dd id="vm-updated" data-live-net="updated" class="muted small">{{if .Network.LiveUpdated}}{{.Network.LiveUpdated}} に VM から取得{{else}}まだ取得していません{{end}}{{if .Network.LiveError}} ({{.Network.LiveError}}){{end}}</dd>
       <dt>応答テスト</dt><dd id="guacd-probe">{{if .Status.GuacdProbe.Address}}{{if .Status.GuacdProbe.OK}}<span class="pill ok">応答あり</span>{{else}}<span class="pill bad">応答なし</span>{{end}} {{.Status.GuacdProbe.Detail}}{{else}}まだ実行していません{{end}}</dd>
       <dt>状態の詳細</dt><dd>{{.Status.Guacd.Detail}}</dd>
       {{if .Status.Guacd.PID}}<dt>PID</dt><dd>{{.Status.Guacd.PID}}</dd>{{end}}
@@ -150,7 +153,7 @@
     <span class="pill {{if .DebugSSH.Active}}ok{{else}}bad{{end}}" id="debug-ssh-state">{{if .DebugSSH.Active}}ON{{else}}OFF{{end}}</span>
   </header>
   <dl class="kv">
-    <dt>接続先 (この PC から)</dt><dd><code>{{.DebugSSH.Host}}:{{.DebugSSH.Port}}</code>{{if not .Network.Bridged}} のループバックのみ{{else}} (アプライアンスの LAN アドレス){{end}}</dd>
+    <dt>接続先 (この PC から)</dt><dd><code id="debug-ssh-host">{{.DebugSSH.Host}}:{{.DebugSSH.Port}}</code>{{if not .Network.Bridged}} のループバックのみ{{else}} (アプライアンスの現在の LAN アドレス){{end}}</dd>
     <dt>ユーザー</dt><dd>{{.DebugSSH.User}}</dd>
     <dt>パスワード</dt><dd id="debug-ssh-password">{{if .DebugSSH.Active}}<code>{{.DebugSSH.Password}}</code>{{else}}有効にすると自動で発行されます{{end}}</dd>
     {{if .DebugSSH.Active}}<dt>有効期限</dt><dd id="debug-ssh-remaining">{{if .DebugSSH.Indefinite}}無期限 (OFF にするまで開きます){{else}}残り {{.DebugSSH.Remaining}} 秒{{end}}</dd>{{end}}
@@ -192,7 +195,7 @@
     <span class="muted small">接続先を空にすると状態だけを表示します</span>
   </div>
   <p class="muted small">
-    <code>10.0.2.2</code> は guacd から見たこの PC です。<code>127.0.0.1</code> を指定すると <code>10.0.2.2</code> に読み替えます。LAN の IP (192.168.x.x / 10.x.x.x) は、この PC から届く範囲なら、そのまま guacd からも届きます
+    {{if .Network.Bridged}}<code>127.0.0.1</code> は、この PC の LAN アドレスに読み替えます。単独 IP モードでは <code>10.0.2.2</code> は存在しません。{{else}}<code>10.0.2.2</code> は guacd から見たこの PC です。<code>127.0.0.1</code> を指定すると <code>10.0.2.2</code> に読み替えます。{{end}}LAN の IP (192.168.x.x / 10.x.x.x) は、この PC から届く範囲なら、そのまま guacd からも届きます
   </p>
   <pre class="log" id="net-diag-out">診断を実行すると、ここに結果が出ます</pre>
 </section>

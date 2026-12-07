@@ -35,6 +35,11 @@
 .PARAMETER SkipAppliance
     guacd アプライアンスの作成を省略します。
 
+.PARAMETER InstallTapDriver
+    単独 IP (ブリッジ / TAP) モードに必要な TAP-Windows ドライバを導入します。
+    OpenVPN 公式のインストーラーを取得して SHA-256 を確認し、/S で実行します。
+    管理者でない場合は UAC の確認が開きます。
+
 .PARAMETER LogPath
     ログの出力先。既定は %ProgramData%\GuacWin\logs\fetch-runtime.log です。
 
@@ -53,6 +58,7 @@ param(
     [switch]$SkipQemu,
     [switch]$SkipGuacamole,
     [switch]$SkipAppliance,
+    [switch]$InstallTapDriver,
     [string]$GuacamoleVersion = "1.6.0",
     [string]$TomcatVersion = "",
     [string]$JavaVersion = "21",
@@ -1160,6 +1166,31 @@ try {
         }
         catch {
             Write-Err $_.Exception.Message
+        }
+    }
+
+    # 5b. TAP-Windows driver (single IP mode)
+    if ($InstallTapDriver) {
+        Write-Step "TAP-Windows ドライバ (単独 IP モード用)"
+        $tapScript = Join-Path $PSScriptRoot "Install-TapDriver.ps1"
+        if (-not (Test-Path -LiteralPath $tapScript)) {
+            Write-Err "scripts\Install-TapDriver.ps1 が見つかりません"
+        }
+        else {
+            $powerShell = Join-Path $PSHOME "powershell.exe"
+            if (-not (Test-Path -LiteralPath $powerShell)) {
+                $powerShell = "powershell.exe"
+            }
+            $tapProc = Start-Process -FilePath $powerShell -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ("`"" + $tapScript + "`"")) -Wait -PassThru
+            if ($tapProc.ExitCode -eq 0) {
+                Write-Ok "TAP-Windows ドライバを確認しました"
+            }
+            elseif ($tapProc.ExitCode -eq 3) {
+                Write-Err "TAP ドライバは導入されましたが、TAP アダプターが見つかりません。Windows の「ネットワーク接続」を確認してください"
+            }
+            else {
+                Write-Err "TAP-Windows ドライバを導入できませんでした (終了コード $($tapProc.ExitCode))"
+            }
         }
     }
 

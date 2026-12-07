@@ -71,6 +71,7 @@ type Status struct {
 	GuacdAddr      string          `json:"guacdAddr"`
 	NetworkMode    string          `json:"networkMode"`
 	GuestAddress   string          `json:"guestAddress,omitempty"`
+	Network        NetworkState    `json:"network"`
 	GuacdProbe     GuacdProbe      `json:"guacdProbe"`
 	ApplianceReady bool            `json:"applianceReady"`
 	RuntimeReady   bool            `json:"runtimeReady"`
@@ -106,9 +107,20 @@ type Supervisor struct {
 	// QEMU run. It is passed on the kernel command line and rotated per start.
 	ctrlToken string
 
-	// guestAddr is the address the appliance took in bridged DHCP mode. It is
-	// discovered over the control channel at every start.
-	guestAddr string
+	// netState is the appliance's own network report (address, gateway, DNS).
+	// It is refreshed by the start sequence, the page poll and a background
+	// watcher, so every page shows the address the guest holds right now.
+	// netMu also guards netRefreshing, which keeps the page poll from starting a
+	// second query while one is running.
+	netMu         sync.Mutex
+	netState      NetworkState
+	netRefreshing bool
+	netWatchStop  chan struct{}
+
+	// ctrlMu serialises use of the appliance control channel. QEMU's serial
+	// socket accepts one client at a time, so a second query while the first
+	// runs would fail instead of waiting.
+	ctrlMu sync.Mutex
 
 	// probe is the last answer test of the guacd endpoint, shown on the
 	// dashboard so a refusal has a visible cause.
@@ -287,6 +299,9 @@ func (s *Supervisor) startAll() {
 	if err := s.startGuacd(); err != nil {
 		return
 	}
+	// The address is read once more in the background so a renewed DHCP lease
+	// or a changed address becomes visible without a restart.
+	s.startNetworkWatch()
 
 	// 1b. The saved "keep SSH open" setting is applied before Tomcat starts,
 	//     so the Guacamole connection exists as soon as the user can log in.
@@ -737,6 +752,10 @@ func (s *Supervisor) watch(c *component, p *platform.Process, w *logbus.Writer) 
 
 func (s *Supervisor) stopAll() {
 	s.bus.Addf("[guacwin] スタックを停止します")
+	s.stopNetworkWatch()
+	s.netMu.Lock()
+	s.netState = NetworkState{}
+	s.netMu.Unlock()
 	// Close the temporary SSH before QEMU goes away, so the guest password
 	// stops working and the Guacamole entry disappears with it.
 	if s.debugActive() {
@@ -822,6 +841,7 @@ func (s *Supervisor) Status() Status {
 		GuacdAddr:      s.GuacdEndpoint(),
 		NetworkMode:    s.cfg.NetworkModeValue(),
 		GuestAddress:   s.GuestAddress(),
+		Network:        s.NetworkState(),
 		GuacdProbe:     s.probe,
 		ApplianceReady: vm.Ready(s.cfg),
 		RuntimeReady:   tomcat.Ready(s.cfg),

@@ -98,7 +98,7 @@
 - どのモードでも、接続先 URL (トレイ、2 つ目のコンソール、サービス、ショートカット、
   `/api/status` の `consoleUrl`) は `http://127.0.0.1:38180/` のままです。
 
-## アプライアンスのネットワーク (v1.1.4)
+## アプライアンスのネットワーク (v1.1.5)
 
 `vm` の次の項目で、アプライアンスの繋ぎ方を選びます。
 
@@ -118,6 +118,40 @@
 `guacd-hostname` / `guacd-port` を実際の接続先へ合わせます (外部 guacd を指している
 ファイルは書き換えず、警告だけ出します)。
 
+### 現在の IP の取得と表示
+
+アプライアンスが実際に持っているアドレスは、制御チャネル (2 本目のシリアル) の `NET`
+レポート (`ip -o addr` / `ip route` / `/etc/resolv.conf`) から取得します。起動時、10 秒ごと、
+`/api/status` の表示時に更新され、次の場所に同じ値が出ます。
+
+- ダッシュボードの guacd カード: 「現在の VM IP」「ゲートウェイ (VM)」「DNS (VM)」
+- 設定画面のネットワーク表: 現在の VM IP・取得時刻・一時 SSH の接続先
+- `guacwin status` / `guacwin doctor`
+- 「QEMU 内デバッグ SSH」の接続先
+
+`bridged` の guacd 接続先と SSH 接続先は、設定値ではなくこの値です。静的 IP の設定と実際の
+アドレスが違うときは実際のアドレスを使い、ログに警告を出します。DHCP でアドレスが変わった
+ときは `guacamole.properties` を更新し、再起動が必要なことをログに残します。まだ取得して
+いないときは「取得中...」と表示します。
+
+### TAP-Windows ドライバの導入
+
+単独 IP モードには TAP アダプターが必要です。OpenVPN 公式の
+`tap-windows-9.24.7-I601-Win10.exe` を取得して導入できます。
+
+```
+guacwin network install-tap
+guacwin network tap-adapters
+guacwin network tap-adapters --json
+```
+
+- HTTPS で取得し、SHA-256
+  (`1c44e77ab148ddfb174de8041100efc38c4f23500183faff88f9badac5782e3c`) を確認してから
+  `/S` でインストールします。管理者でない場合は UAC の確認が開きます。
+- 管理コンソール「設定」の「TAP アダプターを検出」「TAP ドライバを導入 (UAC 昇格)」でも
+  同じ処理を行います。導入後は検出した接続名を TAP アダプター名に選べます。
+- `scripts\fetch-runtime.ps1 -InstallTapDriver` でも導入できます。
+
 設定は `guacwin network` でも行えます。
 
 ```
@@ -126,7 +160,7 @@ guacwin network bridged --tap "GuacWin TAP" --ip-mode dhcp
 guacwin network bridged --tap "GuacWin TAP" --ip-mode static --ip 192.168.1.50 --prefix 24 --gateway 192.168.1.1 --dns 192.168.1.1,8.8.8.8
 ```
 
-## QEMU 内 SSH の設定 (v1.1.4)
+## QEMU 内 SSH の設定 (v1.1.5)
 
 `ssh` の次の項目で、一時 SSH の動きを決めます。
 

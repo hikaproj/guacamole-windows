@@ -136,13 +136,21 @@
       <label class="grow">
         <span>TAP アダプター名 (Windows の接続名)</span>
         <input type="text" name="tapAdapter" value="{{.Network.TapAdapter}}" placeholder="GuacWin TAP" list="tap-adapters">
-        <datalist id="tap-adapters"><option value="GuacWin TAP"></option><option value="Local Area Connection"></option></datalist>
+        <datalist id="tap-adapters"></datalist>
       </label>
       <label class="narrow">
         <span>MAC アドレス (任意)</span>
         <input type="text" name="macAddress" value="{{.Network.MacAddress}}" placeholder="52:54:00:12:34:56">
       </label>
     </div>
+    <div class="row" data-tap-tools="1">
+      <button type="button" class="btn small" data-tap-detect="1">{{icon "network"}}<span>TAP アダプターを検出</span></button>
+      <button type="button" class="btn small" data-tap-install="1">{{icon "download"}}<span>TAP ドライバを導入 (UAC 昇格)</span></button>
+      <span class="muted small" id="tap-result">公式 (OpenVPN) tap-windows-{{.TapDriverVersion}} を取得し、SHA-256 を確認して /S で導入します</span>
+    </div>
+    <p class="hint">
+      TAP-Windows ドライバが未導入なら「TAP ドライバを導入」を押してください。OpenVPN 公式のインストーラーをダウンロードして SHA-256 を確認し、UAC の確認後にサイレント インストールします。導入後は「TAP アダプターを検出」で接続名が候補に入ります。
+    </p>
     <div class="row">
       <label class="narrow">
         <span>IP の割り当て</span>
@@ -180,9 +188,12 @@
     <table class="table">
       <tbody>
         <tr><th>設定</th><td>{{.Network.Summary}}</td></tr>
-        <tr><th>Guacamole が接続する guacd</th><td><code>{{.Network.GuacdAddr}}</code></td></tr>
-        <tr><th>アプライアンスのアドレス</th><td>{{if .Network.GuestAddress}}<code>{{.Network.GuestAddress}}</code>{{else}}NAT の内部アドレス (10.0.2.15){{end}}</td></tr>
-        <tr><th>一時 SSH の接続先</th><td><code>{{.Network.SSHEndpoint}}</code></td></tr>
+        <tr><th>Guacamole が接続する guacd</th><td><code id="net-live-guacd">{{.Network.GuacdAddr}}</code></td></tr>
+        <tr><th>現在の VM IP</th><td id="net-live-ip" data-live-net="ip">{{if .Network.LiveIP}}<code>{{.Network.LiveCIDR}}</code> ({{.Network.LiveIface}}){{else}}<span class="muted">取得中...</span>{{end}}</td></tr>
+        <tr><th>ゲートウェイ (VM)</th><td id="net-live-gateway" data-live-net="gateway">{{if .Network.LiveGateway}}<code>{{.Network.LiveGateway}}</code>{{else}}-{{end}}</td></tr>
+        <tr><th>DNS (VM)</th><td id="net-live-dns" data-live-net="dns">{{if .Network.LiveDNS}}<code>{{.Network.LiveDNS}}</code>{{else}}-{{end}}</td></tr>
+        <tr><th>VM からの取得</th><td id="net-live-updated" data-live-net="updated" class="muted small">{{if .Network.LiveUpdated}}{{.Network.LiveUpdated}} に取得 ({{.Network.LiveMode}}){{else}}まだ取得していません。起動すると自動で取得します{{end}}{{if .Network.LiveError}}<br>{{.Network.LiveError}}{{end}}</td></tr>
+        <tr><th>一時 SSH の接続先</th><td><code id="net-live-ssh">{{.Network.SSHEndpoint}}</code></td></tr>
       </tbody>
     </table>
 
