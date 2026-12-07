@@ -208,43 +208,25 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/", s.handleDashboard)
 }
 
-// handler wraps everything with security headers, the bind mode checks and
-// routing.
+// handler wraps everything with security headers and routing.
 func (s *Server) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		// same-origin, not no-referrer: a browser sends Origin: null on a plain
-		// form post from a page whose policy is no-referrer (Chrome, Edge), and
-		// every form in the console (settings, connections, autostart) was then
-		// refused by the Origin check. same-origin still keeps the referrer
-		// inside this console and never sends it to another site.
+		// same-origin keeps the referrer inside this console and never sends it
+		// to another site. The Origin check that made a no-referrer policy break
+		// every form is gone since v1.1.7, but same-origin is still the right
+		// default for these pages.
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; form-action 'self'; frame-ancestors 'none'")
-		origin, ok := s.resolveOrigin(r)
-		if !ok {
-			// Show and log what was refused. Without this line a denial on a
-			// machine with an HTTP filter was indistinguishable from a bad
-			// token, and the user could only report "it said no".
-			s.bus.Addf("[guacwin] 管理コンソールの要求を拒否しました (理由=接続元の確認, モード=%s, Host=%q, X-Forwarded-Host=%q, RemoteAddr=%s)",
-				s.bindMode, r.Host, r.Header.Get("X-Forwarded-Host"), r.RemoteAddr)
-			http.Error(w, denyReason(s.bindMode)+"\n受信した Host: "+r.Host, http.StatusForbidden)
-			return
-		}
-		if !origin.originAllowed(r) {
-			// Log every header the decision used, so the next report of a
-			// refused click says which one was wrong instead of "it said no".
-			s.bus.Addf("[guacwin] 管理コンソールの要求を拒否しました (理由=Origin 不一致, モード=%s, Host=%q, Origin=%q, Referer=%q, Sec-Fetch-Site=%q, RemoteAddr=%s)",
-				s.bindMode, r.Host, r.Header.Get("Origin"), r.Header.Get("Referer"), r.Header.Get("Sec-Fetch-Site"), r.RemoteAddr)
-			http.Error(w, originDeniedReason()+
-				"\n受信した Host: "+r.Host+
-				"\nOrigin: "+headerOrDash(r.Header.Get("Origin"))+
-				"\nReferer: "+headerOrDash(r.Header.Get("Referer"))+
-				"\nSec-Fetch-Site: "+headerOrDash(r.Header.Get("Sec-Fetch-Site")), http.StatusForbidden)
-			return
-		}
+		// The Origin / Referer / Sec-Fetch-Site and Host checks are gone since
+		// v1.1.7: a browser, a local HTTP filter and a reverse proxy all put
+		// different values there, and every one of them was a false 403. The
+		// bind address and the per-run token below are what protect the
+		// console now.
+		origin := s.resolveOrigin(r)
 		if origin.Proxied {
 			s.proxiedOnce.Do(func() {
 				s.bus.Addf("[guacwin] リバースプロキシ経由のアクセスを受け付けました (host=%s, proto=%s, client=%s)",
@@ -578,11 +560,10 @@ func (s *Server) base(r *http.Request, page, title string) pageData {
 		RequestProto: "http",
 		NeedsRestart: s.cfg.ConsoleBindModeValue() != s.bindMode,
 	}
-	if origin, ok := s.resolveOrigin(r); ok {
-		consoleInfo.RequestHost = origin.Host
-		consoleInfo.RequestProto = origin.Proto
-		consoleInfo.Proxied = origin.Proxied
-	}
+	origin := s.resolveOrigin(r)
+	consoleInfo.RequestHost = origin.Host
+	consoleInfo.RequestProto = origin.Proto
+	consoleInfo.Proxied = origin.Proxied
 	accountMode := session.ModeStandard
 	accountMinutes := 0
 	if sessionRules != nil && account != nil {
@@ -1905,15 +1886,6 @@ func (s *Server) handleSaveSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------------------------------------------------------------- helpers
-
-// headerOrDash renders a request header for a message, so a missing value is
-// visible as "(なし)" instead of an empty line.
-func headerOrDash(v string) string {
-	if strings.TrimSpace(v) == "" {
-		return "(なし)"
-	}
-	return v
-}
 
 // checkToken validates the per-run CSRF token from the header or the form.
 func (s *Server) checkToken(r *http.Request) bool {

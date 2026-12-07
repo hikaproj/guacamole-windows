@@ -17,7 +17,7 @@ GuacWin 1.0.7 環境チェック
 
 | 症状 | 確認すること |
 | --- | --- |
-| 「別のサイトからの操作は拒否しました (Origin/Referer: null)」と出る | v1.1.6 で修正しました。`Referrer-Policy: no-referrer` のページからフォームを送ると Chrome / Edge は `Origin: null` を送るため、v1.1.5 まで画面のボタンがすべて 403 でした。v1.1.6 は `same-origin` を返し、この PC 宛てで `Sec-Fetch-Site` が `cross-site` でない要求を通します。拒否されたときは Host・Origin・Referer・Sec-Fetch-Site が「ログ」に残ります |
+| 「別のサイトからの操作は拒否しました (Origin/Referer: null)」と出る | v1.1.7 で、この拒否自体をなくしました。`Origin` / `Referer` / `Sec-Fetch-Site` / `Host` ではもう 403 になりません。v1.1.6 以前の版を使っている場合は v1.1.7 へ更新してください。403 が出るのはフォームトークンが合わないとき (画面を開き直すと新しいトークンになります) だけです |
 | 操作すると 403 になる | 画面を再読み込みしてから操作してください (トークンは起動ごとに変わります)。サービスを再起動した直後も同じです |
 
 ## guacd・接続
@@ -26,6 +26,8 @@ GuacWin 1.0.7 環境チェック
 | --- | --- |
 | 起動は成功するのに Guacamole から接続できない | ダッシュボードの「guacd の応答を確認」を押す。応答なしならゲストで guacd が起動していません。「アプライアンス内のネットワーク診断」で `ip addr` / `route` / DNS を確認 |
 | 応答テストは成功するのに接続できない | 「アプライアンス内のネットワーク診断」で接続先の IP とポートを指定して `NETTEST` を実行。`127.0.0.1` は `10.0.2.2` に読み替えられます |
+| SSH の接続が `Aborted. See logs.` で切れる | v1.1.7 で修正しました。v1.1.6 までのアプライアンスにはフォントが無く、ターミナルの初期化 (`Unable to set initial font \"monospace\"`) に失敗していました。v1.1.7 のアプライアンスを `guacwin vm prepare --force` で入れ直してください |
+| SSH が `PTY request failed` / `Unable to allocate PTY` で失敗する | v1.1.7 で修正しました。`/init` が `devpts` をマウントできておらず PTY を作れませんでした。v1.1.7 のアプライアンスに入れ直してください |
 | 単独 IP モードで TAP アダプターがない | 管理コンソール「設定」の「TAP ドライバを導入」、`guacwin network install-tap`、`scripts\fetch-runtime.ps1 -InstallTapDriver` のどれかで OpenVPN 公式の TAP-Windows ドライバを導入し、「TAP アダプターを検出」で接続名を選びます |
 | 現在の VM IP が「取得中...」のまま | スタックが起動しているか確認します。起動直後は数秒かかります。QEMU が動いていれば「アプライアンス内のネットワーク診断」で `iface=` と `mode=` を確認できます |
 | 単独 IP モードで起動しない | TAP アダプター名が Windows の接続名と一致しているか、物理 NIC とブリッジされているか。ログに QEMU のエラーが出ます |

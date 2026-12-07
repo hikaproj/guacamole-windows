@@ -180,6 +180,19 @@ def main() -> int:
         check("JavaScript が配信される", status == 200 and b"EventSource" in js, "%d bytes" % len(js))
         status, svg = get(base + "/icons/app.svg")
         check("SVG アイコンが配信される", status == 200 and b"<svg" in svg)
+        status, chev = get(base + "/icons/chevron.svg")
+        check("折りたたみ用の chevron アイコンが配信される",
+              status == 200 and b"M6 9l6 6 6-6" in chev, str(status))
+        status, conn_html = get(base + "/connections")
+        conn_text = conn_html.decode("utf-8")
+        check("接続カードが details/summary で折りたためる",
+              status == 200 and '<details class="card conn-card"' in conn_text
+              and 'data-conn-key=' in conn_text and 'class="conn-chev"' in conn_text
+              and 'data-conn-action="close"' in conn_text and "すべて閉じる" in conn_text,
+              "%d bytes" % len(conn_html))
+        check("折りたたみの CSS / JS が配信される",
+              b".conn-card[open] .conn-chev" in css and b"guacwin-conn-collapsed" in js
+              and b"data-conn-action" in js)
         status, monaco_loader = get(base + "/static/monaco/vs/loader.js")
         check("Monaco loader が同梱される", status == 200 and b"AMDLoader" in monaco_loader, "%d bytes" % len(monaco_loader))
         status, monaco_main = get(base + "/static/monaco/vs/editor/editor.main.js")
@@ -618,14 +631,16 @@ def main() -> int:
         html = body.decode("utf-8")
         check("ログ行に data-seq が付く", 'data-seq="' in html and "log-line" in html)
 
-        # Host header protection
+        # v1.1.7: the Host header is not compared any more, so a page reached
+        # through another name still renders (the token protects writes).
         try:
             conn = http.client.HTTPConnection("127.0.0.1", args.port, timeout=5)
             conn.request("GET", "/", headers={"Host": "evil.example.com"})
             res = conn.getresponse()
-            check("外部 Host ヘッダーは 403", res.status == 403, str(res.status))
+            check("外部 Host ヘッダーでも 200 (Host は照合しない)", res.status == 200, str(res.status))
+            res.read()
         except Exception as err:
-            check("外部 Host ヘッダーは 403", False, str(err))
+            check("外部 Host ヘッダーでも 200 (Host は照合しない)", False, str(err))
 
         # ---- console bind modes (real HTTP against each listener) ---------
         # Each mode gets its own process, data folder and port, so the checks
@@ -652,7 +667,7 @@ def main() -> int:
             m = re.search(r'name="guacwin-token" content="([0-9a-f]+)"', html.decode("utf-8"))
             return m.group(1) if m else ""
 
-        # --- mode 1: loopback (local browser only, proxy headers refused) --
+        # --- mode 1: loopback (local browser only, headers not filtered) ---
         wd1, port1, proc1 = start_mode("loopback")
         try:
             if check("loopback モードでコンソールが起動する", wait_port("127.0.0.1", port1), str(port1)):
@@ -663,40 +678,35 @@ def main() -> int:
                       and doc.get("consoleListen") == "127.0.0.1:%d" % port1
                       and doc.get("consoleUrl") == "http://127.0.0.1:%d/" % port1,
                       str({k: doc.get(k) for k in ("consoleBind", "consoleListen", "consoleUrl")}))
+                # v1.1.7 removed the Origin / Referer / Sec-Fetch-Site and
+                # Host checks: none of these headers can refuse a request any
+                # more, in any mode.
                 st, _ = get("http://127.0.0.1:%d/" % port1, host="evil.example.com")
-                check("loopback: 外部 Host は 403", st == 403, str(st))
+                check("loopback: 外部 Host でも 200 (Host は照合しない)", st == 200, str(st))
                 st, _ = get("http://127.0.0.1:%d/" % port1, headers={"X-Forwarded-Host": "guac.example.com"})
-                check("loopback: X-Forwarded-Host は 403", st == 403, str(st))
+                check("loopback: X-Forwarded-Host でも 200 (ヘッダーは無視)", st == 200, str(st))
                 tok = page_token(port1)
-                st, _, _ = post("http://127.0.0.1:%d/settings/save" % port1,
-                                {"token": tok, "consoleBind": "loopback"},
-                                host="127.0.0.1:%d" % port1,
-                                headers={"Origin": "http://evil.example"})
-                check("loopback: 別サイトの Origin は 403", st == 403, str(st))
-                st, _, headers = post("http://127.0.0.1:%d/settings/save" % port1,
-                                      {"token": tok, "consoleBind": "all", "tomcatPort": "38080",
-                                       "shutdownPort": "38005", "guacdPort": "34822", "heapMB": "768",
-                                       "memoryMB": "512", "cpus": "2", "autoStartMode": "none"},
+                full = {"token": tok, "consoleBind": "all", "tomcatPort": "38080",
+                        "shutdownPort": "38005", "guacdPort": "34822", "heapMB": "768",
+                        "memoryMB": "512", "cpus": "2", "autoStartMode": "none"}
+                st, _, headers = post("http://127.0.0.1:%d/settings/save" % port1, full,
                                       host="127.0.0.1:%d" % port1,
-                                      headers={"Origin": "http://127.0.0.1:%d" % port1})
-                check("loopback: 同じ Origin の保存は通る", st == 303, "%d %s" % (st, headers.get("Location", "")))
-                # The report this version fixes: a browser tab opened on
-                # localhost posting to 127.0.0.1 (or the reverse) is the same
-                # console, and a local web filter that only adds
-                # X-Forwarded-For must not break the page either.
-                st, _, _ = post("http://127.0.0.1:%d/settings/save" % port1,
-                                {"token": tok},
+                                      headers={"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site"})
+                check("loopback: 別サイトの Origin でも保存できる", st == 303,
+                      "%d %s" % (st, headers.get("Location", "")))
+                st, _, _ = post("http://127.0.0.1:%d/settings/save" % port1, full,
                                 host="127.0.0.1:%d" % port1,
-                                headers={"Origin": "http://localhost:%d" % port1})
-                check("loopback: localhost の Origin は通る", st == 303, str(st))
-                st, _, _ = post("http://127.0.0.1:%d/settings/save" % port1,
-                                {"token": tok},
-                                host="localhost:%d" % port1,
-                                headers={"Origin": "http://127.0.0.1:%d" % port1})
-                check("loopback: localhost の Host も通る", st == 303, str(st))
+                                headers={"Origin": "null", "Referer": "", "Sec-Fetch-Site": "cross-site"})
+                check("loopback: Origin null のフォーム送信も通る", st == 303, str(st))
+                st, _ = get("http://127.0.0.1:%d/api/status" % port1, host="localhost:%d" % port1)
+                check("loopback: localhost の Host も通る", st == 200, str(st))
                 st, _ = get("http://127.0.0.1:%d/api/status" % port1,
                             headers={"X-Forwarded-For": "127.0.0.1"})
-                check("loopback: X-Forwarded-For だけなら通る", st == 200, str(st))
+                check("loopback: X-Forwarded-For だけでも 200", st == 200, str(st))
+                st, _, _ = post("http://127.0.0.1:%d/session/save" % port1,
+                                {"token": "bad", "standardMinutes": "15"},
+                                host="127.0.0.1:%d" % port1)
+                check("loopback: トークンなしは 403", st == 403, str(st))
                 saved = json.load(open(os.path.join(wd1, "config", "guacwin.json"), encoding="utf-8"))
                 check("loopback: 保存したモードが JSON に入る",
                       saved.get("consoleBindMode") == "all" and saved.get("consoleAddr") == "0.0.0.0",
@@ -731,10 +741,12 @@ def main() -> int:
                 check("loopback_proxy: HTTPS 終端プロキシ越しの POST が通る",
                       st == 303 and '"minutes": 45' in rules_text, "%d %s" % (st, rules_text[:80]))
                 st, _, _ = post("http://127.0.0.1:%d/session/save" % port2,
-                                {"token": tok, "standardMinutes": "15"},
+                                {"token": tok, "standardMinutes": "25"},
                                 host="127.0.0.1:%d" % port2,
                                 headers={**proxy, "Origin": "https://evil.example"})
-                check("loopback_proxy: 別サイトの Origin は 403", st == 403, str(st))
+                rules_text = open(rules, encoding="utf-8").read() if os.path.exists(rules) else ""
+                check("loopback_proxy: 別サイトの Origin でも保存できる",
+                      st == 303 and '"minutes": 25' in rules_text, "%d %s" % (st, rules_text[:80]))
                 st, _, _ = post("http://127.0.0.1:%d/session/save" % port2,
                                 {"token": tok, "standardMinutes": "20"},
                                 host="127.0.0.1:%d" % port2,
@@ -742,7 +754,11 @@ def main() -> int:
                                          "Origin": "https://guac.example.com"})
                 check("loopback_proxy: Forwarded ヘッダーも使える", st == 303, str(st))
                 st, _ = get("http://127.0.0.1:%d/" % port2, host="guac.example.com")
-                check("loopback_proxy: ヘッダーなしの外部 Host は 403", st == 403, str(st))
+                check("loopback_proxy: ヘッダーなしの外部 Host でも 200", st == 200, str(st))
+                st, _, _ = post("http://127.0.0.1:%d/session/save" % port2,
+                                {"token": "bad", "standardMinutes": "15"},
+                                host="127.0.0.1:%d" % port2)
+                check("loopback_proxy: トークンなしは 403", st == 403, str(st))
                 conn = http.client.HTTPConnection("127.0.0.1", port2, timeout=5)
                 conn.request("GET", "/api/logs", headers={**proxy, "Accept": "text/event-stream"})
                 res = conn.getresponse()
@@ -776,8 +792,9 @@ def main() -> int:
                 check("all: LAN の Host と一致する Origin で保存できる", st == 303, str(st))
                 st, _, _ = post("http://127.0.0.1:%d/session/save" % port3,
                                 {"token": tok, "standardMinutes": "15"},
-                                host=lan_host, headers={"Origin": "http://192.168.1.99:%d" % port3})
-                check("all: 別の Origin は 403", st == 403, str(st))
+                                host=lan_host, headers={"Origin": "http://192.168.1.99:%d" % port3,
+                                                        "Sec-Fetch-Site": "cross-site"})
+                check("all: 別の Origin でも保存できる", st == 303, str(st))
                 st, _, _ = post("http://127.0.0.1:%d/session/save" % port3,
                                 {"token": "bad", "standardMinutes": "15"}, host=lan_host)
                 check("all: トークンなしは 403", st == 403, str(st))

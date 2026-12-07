@@ -25,10 +25,10 @@ GuacWin は「リモートデスクトップへの入口」を扱うため、既
 
 | 対策 | 内容 |
 | --- | --- |
-| 公開範囲の限定 | 既定は `loopback`: `127.0.0.1` `localhost` `::1` 以外の Host ヘッダーは 403。`loopback_proxy` はローカルのリバースプロキシだけを受け付け、`all` は任意の Host を受け付ける代わりに Origin を厳格に照合 |
-| プロキシヘッダー | `loopback` では Host を変える `X-Forwarded-Host` / `Forwarded` が付いた要求を 403 (`X-Forwarded-For` だけなら無視)。`loopback_proxy` でのみ、直接の接続元がループバックであることを確認して信頼 |
+| 公開範囲の限定 | 既定は `loopback` で `127.0.0.1` だけで待ち受ける。`loopback_proxy` も `127.0.0.1` のままで、ローカルのリバースプロキシ越しに使う。`all` は `0.0.0.0` で任意の Host を受け付ける (LAN に公開するのは意図した選択のときだけ)。 |
+| プロキシヘッダー | `loopback_proxy` だけが `X-Forwarded-Host` / `X-Forwarded-Proto` / `X-Forwarded-For` / `Forwarded` を画面表示とリンクに使う。`loopback` と `all` では使わない (付いていても拒否せず、ブラウザの Host で表示) |
 | リクエストトークン | 起動ごとに生成する 128 bit のトークンを、フォームと `X-GuacWin-Token` ヘッダーで検証 |
-| CSRF | 書き込み系の POST はすべてトークン必須。加えて `Origin` / `Referer` が Host (プロキシ経由なら `X-Forwarded-Host`) と一致しない POST は 403。`127.0.0.1` / `localhost` / `[::1]` と、この PC のホスト名・IP は同じサイトとして扱う (ポートが違えば別サイト)。`Origin` が空または `null` のときは、この PC 宛てで `Sec-Fetch-Site` が `cross-site` でない場合だけ通す (フォームの POST は `Referrer-Policy: no-referrer` の下で `Origin: null` になるため) |
+| CSRF | 書き込み系の POST はすべてトークン必須。v1.1.7 以降、`Origin` / `Referer` / `Sec-Fetch-Site` / `Host` による追加の照合はしない (ブラウザ・ローカル HTTP フィルター・リバースプロキシの違いで正しい操作まで 403 になっていたため)。トークンはコンソールの画面にしか配られない |
 | CSP | `default-src 'self'`。外部スクリプト、外部フォント、インラインスクリプトを禁止 |
 | ヘッダー | `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin` (参照元はコンソール内だけに渡す) |
 | ボディ上限 | JSON のリクエストは 4 KB まで |

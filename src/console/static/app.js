@@ -824,3 +824,47 @@
   var bridged = document.querySelector('input[name="networkMode"][value="bridged"]');
   if (bridged && bridged.checked) { detect(false); }
 })();
+
+// Connection cards: each connection is a <details class="conn-card">. The
+// whole header bar is the <summary>, so one click folds the card away without
+// touching the form inside it. The fold state is remembered per account and
+// connection name, and the two toolbar buttons fold or unfold every card.
+(function () {
+  var cards = Array.prototype.slice.call(document.querySelectorAll("details.conn-card"));
+  if (!cards.length) { return; }
+  var KEY = "guacwin-conn-collapsed";
+  function load() {
+    try {
+      var v = JSON.parse(window.localStorage.getItem(KEY) || "[]");
+      return Array.isArray(v) ? v : [];
+    } catch (err) { return []; }
+  }
+  function save(list) {
+    try { window.localStorage.setItem(KEY, JSON.stringify(list)); } catch (err) { /* private mode */ }
+  }
+  function keyOf(card) { return card.getAttribute("data-conn-key") || ""; }
+  var collapsed = load();
+  cards.forEach(function (card) {
+    if (collapsed.indexOf(keyOf(card)) >= 0) { card.removeAttribute("open"); }
+    card.addEventListener("toggle", function () {
+      var key = keyOf(card);
+      if (!key) { return; }
+      var list = load();
+      var at = list.indexOf(key);
+      if (card.open && at >= 0) { list.splice(at, 1); }
+      else if (!card.open && at < 0) { list.push(key); }
+      save(list);
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-conn-action]"), function (btn) {
+    btn.addEventListener("click", function () {
+      var unfold = btn.getAttribute("data-conn-action") === "open";
+      var list = [];
+      cards.forEach(function (card) {
+        card.open = unfold;
+        if (!unfold) { list.push(keyOf(card)); }
+      });
+      save(list);
+    });
+  });
+})();

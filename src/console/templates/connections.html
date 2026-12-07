@@ -124,17 +124,27 @@
 {{end}}
 
 <section class="stack">
-  <p class="muted small account-context">{{icon "key"}}<span>アカウント <strong>{{.Account.Username}}</strong> の接続 ({{len .Account.Connections}} 件)</span></p>
+  <div class="conn-toolbar">
+    <p class="muted small account-context">{{icon "key"}}<span>アカウント <strong>{{.Account.Username}}</strong> の接続 ({{len .Account.Connections}} 件)</span></p>
+    {{if .Account.Connections}}
+    <div class="conn-actions">
+      <button class="btn small" type="button" data-conn-action="open">すべて開く</button>
+      <button class="btn small" type="button" data-conn-action="close">すべて閉じる</button>
+    </div>
+    {{end}}
+  </div>
   {{range $i, $c := .Account.Connections}}
-  <article class="card">
-    <header class="card-head">
+  <details class="card conn-card" open data-conn-key="{{$.Account.Username}}/{{$c.Name}}">
+    <summary class="card-head conn-head" title="クリックで開閉">
       <span class="icon-box">{{icon "display"}}</span>
-      <div>
+      <div class="conn-title">
         <h2>{{$c.Name}}</h2>
         <p class="muted small">{{protocolName $c.Protocol}} / {{$c.Summary}}</p>
       </div>
       <span class="pill {{$c.Protocol}}">{{$c.Protocol}}</span>
-    </header>
+      <span class="conn-chev">{{icon "chevron"}}</span>
+    </summary>
+    <div class="conn-body">
     <form class="form" method="post" action="/connections/save">
       <input type="hidden" name="token" value="{{$.Token}}">
       <input type="hidden" name="index" value="{{$i}}">
@@ -171,7 +181,8 @@
         <span class="muted small">保存後、Guacamole クライアントを再読み込みすると反映されます。</span>
       </div>
     </form>
-  </article>
+    </div>
+  </details>
   {{else}}
   <article class="card empty">
     {{icon "connections"}}

@@ -57,7 +57,7 @@ GUACD_LOGLEVEL="${GUACWIN_GUACD_LOGLEVEL:-info}"
 # guacamole-server-rdp / -ssh / -vnc every connection fails with
 # "Support for protocol X is not installed". That was one reason Guacamole
 # could not open a session even when guacd itself answered.
-GUACD_PACKAGES="guacamole-server guacamole-server-rdp guacamole-server-ssh guacamole-server-vnc"
+GUACD_PACKAGES="guacamole-server guacamole-server-rdp guacamole-server-ssh guacamole-server-vnc font-dejavu"
 
 # QEMU user-mode networking (SLIRP) constants. They are worth writing down
 # because every address a connection uses on the host side depends on them:
@@ -111,8 +111,17 @@ mount -t proc     proc     /proc     2>/dev/null
 mount -t sysfs    sysfs    /sys      2>/dev/null
 mount -t devtmpfs devtmpfs /dev      2>/dev/null
 [ -e /dev/null ] || mknod /dev/null c 1 3
+# devtmpfs covers /dev, so /dev/pts created before the mount is gone by now.
+# Without this second mkdir the devpts mount below fails silently, no PTY can
+# be opened, and every interactive SSH session (dropbear, and Guacamole's SSH
+# client asking for a PTY) is refused with "PTY request failed" /
+# "Unable to allocate PTY".
+mkdir -p /dev/pts
 [ -e /dev/ptmx ] || mknod /dev/ptmx c 5 2
-mount -t devpts   devpts   /dev/pts  2>/dev/null
+mount -t devpts devpts /dev/pts 2>/dev/null
+if ! grep -q ' /dev/pts devpts ' /proc/mounts 2>/dev/null; then
+    log "WARNING: devpts をマウントできませんでした。SSH の対話セッション (PTY) は使えません"
+fi
 mount -t tmpfs    tmpfs    /tmp      2>/dev/null
 mount -t tmpfs    tmpfs    /run      2>/dev/null
 mount -t tmpfs    tmpfs    /var/log  2>/dev/null
@@ -241,6 +250,37 @@ link_protocol_plugins() {
                 && log "guacd の $proto プラグインに libguac-client-$proto.so を用意しました"
         fi
     done
+}
+
+# ensure_terminal_font makes sure at least one font is installed.
+#
+# The SSH, Telnet and Kubernetes clients draw the terminal with Pango and cairo.
+# With no font installed they answer every connection with
+# "Unable to set initial font \"monospace\"" and the session is aborted, which
+# looks like a broken SSH support even though the plug-in is present. The
+# offline appliance ships font-dejavu; an image built by an older GuacWin gets it
+# here (one time, needs the network) and a boot without network still starts
+# guacd, only the terminal protocols stay unusable.
+ensure_terminal_font() {
+    if [ -n "$(find /usr/share/fonts -name '*.ttf' -print -quit 2>/dev/null)" ]; then
+        return 0
+    fi
+    log "フォントがありません。SSH / Telnet のターミナル用に font-dejavu を導入します (初回のみ)"
+    command -v apk >/dev/null 2>&1 || return 1
+    printf '%s/%s/main\n%s/%s/community\n' \
+        "$ALPINE_MIRROR" "$ALPINE_BRANCH" "$ALPINE_MIRROR" "$ALPINE_BRANCH" \
+        > /etc/apk/repositories
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 180 apk --no-progress --no-cache add font-dejavu >/dev/null 2>&1
+    else
+        apk --no-progress --no-cache add font-dejavu >/dev/null 2>&1
+    fi
+    if [ -n "$(find /usr/share/fonts -name '*.ttf' -print -quit 2>/dev/null)" ]; then
+        log "ターミナル用のフォントを導入しました"
+        return 0
+    fi
+    log "WARNING: フォントを導入できませんでした。SSH / Telnet / Kubernetes の接続は失敗します"
+    return 1
 }
 
 ensure_dropbear() {
@@ -694,6 +734,12 @@ fi
 [ -x /usr/sbin/guacd ] || fail "guacd binary is still missing after installation"
 ensure_protocol_plugins || true
 link_protocol_plugins
+ensure_terminal_font || true
+if [ -n "$(find /usr/share/fonts -name '*.ttf' -print -quit 2>/dev/null)" ]; then
+    log "terminal fonts available (SSH / Telnet / Kubernetes)"
+else
+    log "WARNING: no font is installed; SSH / Telnet / Kubernetes connections will fail"
+fi
 
 if [ -x /usr/sbin/dropbear ]; then
     log "temporary SSH server available (dropbear, off by default)"

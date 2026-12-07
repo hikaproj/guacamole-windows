@@ -17,14 +17,14 @@
         <input type="radio" name="consoleBind" value="loopback" {{if same .Console.Mode "loopback"}}checked{{end}}>
         <span>
           <strong>127.0.0.1 (ローカルのみ)</strong>
-          <span class="muted small">この PC のブラウザからだけ開けます。プロキシ経由のアクセス (X-Forwarded-* / Forwarded) は受け付けません。もっとも安全で、既定値です。</span>
+          <span class="muted small">この PC のブラウザからだけ開けます。待ち受けが 127.0.0.1 なので、そもそも他の端末からは届きません。もっとも安全で、既定値です。</span>
         </span>
       </label>
       <label class="option">
         <input type="radio" name="consoleBind" value="loopback_proxy" {{if same .Console.Mode "loopback_proxy"}}checked{{end}}>
         <span>
           <strong>127.0.0.1 (内部でのプロキシ許可)</strong>
-          <span class="muted small">待ち受けは 127.0.0.1 のままで、この PC 上のリバースプロキシ (Nginx / Caddy / IIS / Cloudflare Tunnel / Tailscale Serve など) からだけ届きます。プロキシが付ける X-Forwarded-Host / X-Forwarded-Proto / Forwarded を、ログ・画面表示・Origin の確認に使います。HTTPS を終端するプロキシ越しでもフォームとログが動きます。</span>
+          <span class="muted small">待ち受けは 127.0.0.1 のままで、この PC 上のリバースプロキシ (Nginx / Caddy / IIS / Cloudflare Tunnel / Tailscale Serve など) からだけ届きます。プロキシが付ける X-Forwarded-Host / X-Forwarded-Proto / Forwarded を、ログ・画面表示・リンクの組み立てに使います。HTTPS を終端するプロキシ越しでもフォームとログが動きます。</span>
         </span>
       </label>
       <label class="option">

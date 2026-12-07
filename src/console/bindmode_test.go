@@ -122,14 +122,13 @@ func standardMinutes(t *testing.T, cfg *config.Config) int {
 	return store.Standard.Normalize().Minutes
 }
 
-// TestLoopbackModeAcceptsEveryNameOfThisComputer covers the report that a
-// click in the console opened at http://127.0.0.1:38180 was refused as a
-// request from another site. The three names of this computer are the same
-// console: a browser tab opened on localhost, a bookmark on [::1], a local HTTP
-// filter that rewrites Host to the machine name, and a page whose Origin names
-// 127.0.0.1 while the Host header says localhost. All of them have to work, and
-// another port or another machine still must not.
-func TestLoopbackModeAcceptsEveryNameOfThisComputer(t *testing.T) {
+// TestLoopbackModeAcceptsEveryOriginAndHost covers the v1.1.7 change: the
+// console no longer refuses a request because of its Origin, Referer,
+// Sec-Fetch-Site, Host or forwarded headers. The browser's own form post
+// (Origin: null), a page on another site, a local HTTP filter that rewrites
+// Host and a reverse proxy that forwards its own Host all reach the same
+// console. The per-run token is what a state changing request still needs.
+func TestLoopbackModeAcceptsEveryOriginAndHost(t *testing.T) {
 	srv, cfg, stop := testServerWithMode(t, config.ConsoleBindLoopback)
 	defer stop()
 
@@ -138,119 +137,75 @@ func TestLoopbackModeAcceptsEveryNameOfThisComputer(t *testing.T) {
 	cases := []struct {
 		name    string
 		host    string
-		origin  string
 		headers map[string]string
+		minutes string
 	}{
-		{"127.0.0.1 page", "127.0.0.1:" + port, "http://127.0.0.1:" + port, nil},
-		{"localhost page", "localhost:" + port, "http://localhost:" + port, nil},
-		{"localhost page posting to 127.0.0.1", "127.0.0.1:" + port, "http://localhost:" + port, nil},
-		{"127.0.0.1 page posting to localhost", "localhost:" + port, "http://127.0.0.1:" + port, nil},
-		{"IPv6 loopback", "[::1]:" + port, "http://[::1]:" + port, nil},
-		{"host name rewritten by a local filter", "127.0.0.1:" + port, "http://" + hostname + ":" + port, nil},
-		{"Host rewritten to the host name", hostname + ":" + port, "http://127.0.0.1:" + port, nil},
-		{"X-Forwarded-For alone", "127.0.0.1:" + port, "http://127.0.0.1:" + port, map[string]string{"X-Forwarded-For": "127.0.0.1"}},
+		{"own page form post", "127.0.0.1:" + port, map[string]string{"Origin": "http://127.0.0.1:" + port, "Sec-Fetch-Site": "same-origin"}, "41"},
+		{"Origin null (a form post without a referrer)", "127.0.0.1:" + port, map[string]string{"Origin": "null"}, "42"},
+		{"Origin null from a cross-site page", "127.0.0.1:" + port, map[string]string{"Origin": "null", "Sec-Fetch-Site": "cross-site"}, "43"},
+		{"another site's Origin", "127.0.0.1:" + port, map[string]string{"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site"}, "44"},
+		{"another port on this computer", "127.0.0.1:" + port, map[string]string{"Origin": "http://127.0.0.1:9"}, "45"},
+		{"no Origin and no Referer", "127.0.0.1:" + port, nil, "46"},
+		{"localhost name", "localhost:" + port, map[string]string{"Origin": "http://localhost:" + port}, "47"},
+		{"IPv6 loopback", "[::1]:" + port, map[string]string{"Origin": "http://[::1]:" + port}, "48"},
+		{"Host rewritten to the machine name", hostname + ":" + port, nil, "49"},
+		{"foreign Host", "evil.example:" + port, nil, "50"},
+		{"X-Forwarded-Host in loopback mode", "127.0.0.1:" + port, map[string]string{"X-Forwarded-Host": "guac.example.com"}, "51"},
+		{"RFC 7239 Forwarded in loopback mode", "127.0.0.1:" + port, map[string]string{"Forwarded": "for=203.0.113.7;proto=https;host=guac.example.com"}, "52"},
 	}
 	for _, tc := range cases {
-		headers := map[string]string{"Origin": tc.origin}
+		headers := map[string]string{"Referer": ""}
 		for k, v := range tc.headers {
 			headers[k] = v
 		}
-		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", tc.host, headers, sessionForm(srv, "42"))
+		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", tc.host, headers, sessionForm(srv, tc.minutes))
 		if resp.StatusCode != http.StatusSeeOther {
 			t.Fatalf("%s: POST = %d, want 303", tc.name, resp.StatusCode)
 		}
 		closeBody(t, resp)
+		want, _ := strconv.Atoi(tc.minutes)
+		if got := standardMinutes(t, cfg); got != want {
+			t.Fatalf("%s: saved standard timeout = %d, want %d", tc.name, got, want)
+		}
 	}
 
-	// A different port on this computer is a different site, and so is another
-	// machine.
-	for _, origin := range []string{
-		"http://127.0.0.1:9",
-		"http://192.168.1.99:" + port,
-	} {
-		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
-			map[string]string{"Origin": origin}, sessionForm(srv, "15"))
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("Origin %q = %d, want 403", origin, resp.StatusCode)
+	// A plain GET is not filtered either: a page reached through a name the
+	// console does not know still renders.
+	for _, host := range []string{"evil.example:" + port, "guac.example.com", ""} {
+		resp := consoleRequest(t, cfg, http.MethodGet, "/api/status", host, nil, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET with Host %q = %d, want 200", host, resp.StatusCode)
 		}
 		closeBody(t, resp)
 	}
-	if got := standardMinutes(t, cfg); got == 15 {
-		t.Fatal("a refused request must not change the session timeout")
+}
+
+// TestTokenProtectsEveryMode checks what is left of the request gate: the
+// Origin checks are gone in all three modes, and every state changing request
+// still needs the per-run token.
+func TestTokenProtectsEveryMode(t *testing.T) {
+	for _, mode := range []string{config.ConsoleBindLoopback, config.ConsoleBindLoopbackProxy, config.ConsoleBindAll} {
+		t.Run(mode, func(t *testing.T) {
+			_, cfg, stop := testServerWithMode(t, mode)
+			defer stop()
+
+			form := url.Values{"standardMinutes": {"30"}}
+			resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", cfg.ConsoleAddress(),
+				map[string]string{"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site"}, form)
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("POST without token = %d, want 403", resp.StatusCode)
+			}
+			closeBody(t, resp)
+			if got := standardMinutes(t, cfg); got == 30 {
+				t.Fatal("a request without the token must not change the session timeout")
+			}
+		})
 	}
 }
 
-// TestLoopbackModeAcceptsNullOriginFromItsOwnPage covers the v1.1.5 report:
-// "別のサイトからの操作は拒否しました (Origin が管理コンソールのアドレスと一致しません)
-// 受信した Host: 127.0.0.1 Origin/Referer: null".
-//
-// A plain form post from the console's own page carries Origin: null (and no
-// Referer) whenever the page's Referrer-Policy suppresses the origin, which the
-// console did by sending no-referrer on every response. The form buttons have
-// to work again, and a request that the browser itself marks as cross-site has
-// to stay refused: that is the information the missing origin value removed.
-func TestLoopbackModeAcceptsNullOriginFromItsOwnPage(t *testing.T) {
-	srv, cfg, stop := testServerWithMode(t, config.ConsoleBindLoopback)
-	defer stop()
-
-	port := strconv.Itoa(cfg.ConsolePort)
-	for _, tc := range []struct {
-		name   string
-		host   string
-		header map[string]string
-	}{
-		{"form post, same-origin", "127.0.0.1:" + port, map[string]string{"Sec-Fetch-Site": "same-origin"}},
-		{"form post, same-site", "127.0.0.1:" + port, map[string]string{"Sec-Fetch-Site": "same-site"}},
-		{"opened from a bookmark", "127.0.0.1:" + port, map[string]string{"Sec-Fetch-Site": "none"}},
-		{"browser without Sec-Fetch-Site", "127.0.0.1:" + port, nil},
-		{"localhost, Origin null", "localhost:" + port, map[string]string{"Sec-Fetch-Site": "same-origin"}},
-		{"IPv6 loopback, Origin null", "[::1]:" + port, map[string]string{"Sec-Fetch-Site": "same-origin"}},
-	} {
-		headers := map[string]string{"Origin": "null", "Referer": ""}
-		for k, v := range tc.header {
-			headers[k] = v
-		}
-		resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", tc.host, headers, sessionForm(srv, "42"))
-		if resp.StatusCode != http.StatusSeeOther {
-			t.Fatalf("%s: POST = %d, want 303", tc.name, resp.StatusCode)
-		}
-		closeBody(t, resp)
-	}
-
-	// No Origin at all and no Referer (a command line tool, or a form post from
-	// an old browser) is the same case.
-	resp := consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
-		nil, sessionForm(srv, "42"))
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("no Origin/Referer = %d, want 303", resp.StatusCode)
-	}
-	closeBody(t, resp)
-
-	// The browser says the request came from another site: refused, even with
-	// the correct token and an Origin of null.
-	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
-		map[string]string{"Origin": "null", "Sec-Fetch-Site": "cross-site"}, sessionForm(srv, "15"))
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("cross-site Origin null = %d, want 403", resp.StatusCode)
-	}
-	closeBody(t, resp)
-
-	// A real Origin from another site stays refused, with or without the token.
-	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", "127.0.0.1:"+port,
-		map[string]string{"Origin": "http://evil.example", "Sec-Fetch-Site": "same-origin"}, sessionForm(srv, "15"))
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("foreign Origin = %d, want 403", resp.StatusCode)
-	}
-	closeBody(t, resp)
-
-	if got := standardMinutes(t, cfg); got == 15 {
-		t.Fatal("a refused request must not change the session timeout")
-	}
-}
-
-// TestConsoleSendsSameOriginReferrerPolicy guards the cause of the null origin:
-// a no-referrer policy makes Chrome and Edge send Origin: null on every plain
-// form post, so the console must never go back to it.
+// TestConsoleSendsSameOriginReferrerPolicy keeps the referrer inside the
+// console (a cross-site POST used to be refused; the policy is still the right
+// default for the pages).
 func TestConsoleSendsSameOriginReferrerPolicy(t *testing.T) {
 	_, cfg, stop := testServerWithMode(t, config.ConsoleBindLoopback)
 	defer stop()
@@ -267,56 +222,6 @@ func TestConsoleSendsSameOriginReferrerPolicy(t *testing.T) {
 	// own page is the only thing it may post to.
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") {
 		t.Fatalf("Content-Security-Policy lost form-action: %q", csp)
-	}
-}
-
-// TestLoopbackModeRefusesForeignHostAndProxyHeaders covers the strictest mode:
-// only a browser on this computer may reach the console, and a request that
-// carries proxy headers did not come from one.
-func TestLoopbackModeRefusesForeignHostAndProxyHeaders(t *testing.T) {
-	srv, cfg, stop := testServerWithMode(t, config.ConsoleBindLoopback)
-	defer stop()
-
-	resp := consoleRequest(t, cfg, http.MethodGet, "/api/status", "evil.example:38180", nil, nil)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("foreign Host = %d, want 403", resp.StatusCode)
-	}
-	closeBody(t, resp)
-
-	resp = consoleRequest(t, cfg, http.MethodGet, "/api/status", cfg.ConsoleAddress(),
-		map[string]string{"X-Forwarded-Host": "guac.example.com"}, nil)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("X-Forwarded-Host in loopback mode = %d, want 403", resp.StatusCode)
-	}
-	closeBody(t, resp)
-
-	resp = consoleRequest(t, cfg, http.MethodGet, "/api/status", cfg.ConsoleAddress(), nil, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("local request = %d, want 200", resp.StatusCode)
-	}
-	closeBody(t, resp)
-
-	// A POST from another site (mismatching Origin) is refused even with the
-	// correct token.
-	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", cfg.ConsoleAddress(),
-		map[string]string{"Origin": "http://evil.example"}, sessionForm(srv, "45"))
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("foreign Origin = %d, want 403", resp.StatusCode)
-	}
-	closeBody(t, resp)
-	if got := standardMinutes(t, cfg); got == 45 {
-		t.Fatal("a refused request must not change the session timeout")
-	}
-
-	// The same POST from the console's own page works.
-	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", cfg.ConsoleAddress(),
-		map[string]string{"Origin": cfg.ConsoleURL()[:len(cfg.ConsoleURL())-1]}, sessionForm(srv, "45"))
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("same-origin POST = %d, want 303", resp.StatusCode)
-	}
-	closeBody(t, resp)
-	if got := standardMinutes(t, cfg); got != 45 {
-		t.Fatalf("standard timeout = %d, want 45", got)
 	}
 }
 
@@ -355,8 +260,28 @@ func TestLoopbackProxyModeAcceptsForwardedRequests(t *testing.T) {
 		t.Fatalf("consoleUrl must stay the client URL, got %q", doc.ConsoleURL)
 	}
 
+	// The page names the host the browser used, not the loopback socket.
+	pageReq, err := http.NewRequest(http.MethodGet, cfg.ConsoleURL()+"settings", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageReq.Header.Set("X-Forwarded-Host", "guac.example.com")
+	pageReq.Header.Set("X-Forwarded-Proto", "https")
+	pageResp, err := (&http.Client{Timeout: 5 * time.Second}).Do(pageReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBody, err := io.ReadAll(pageResp.Body)
+	_ = pageResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pageBody), "https://guac.example.com") {
+		t.Fatal("the settings page does not name the forwarded host")
+	}
+
 	// An HTTPS terminating proxy: the form POST carries the https Origin and
-	// the forwarded host, which must pass.
+	// the forwarded host, which is used for the links on the page.
 	headers := map[string]string{
 		"X-Forwarded-Host":  "guac.example.com",
 		"X-Forwarded-Proto": "https",
@@ -394,22 +319,25 @@ func TestLoopbackProxyModeAcceptsForwardedRequests(t *testing.T) {
 		t.Fatalf("standard timeout = %d, want 90", got)
 	}
 
-	// A different site still cannot drive it.
+	// Another site's Origin is no longer a reason to refuse; the token is.
 	headers = map[string]string{
 		"Forwarded": `for=203.0.113.7;proto=https;host=guac.example.com`,
 		"Origin":    "https://evil.example",
 	}
-	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", cfg.ConsoleAddress(), headers, sessionForm(srv, "15"))
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("foreign Origin through the proxy = %d, want 403", resp.StatusCode)
+	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", cfg.ConsoleAddress(), headers, sessionForm(srv, "91"))
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("foreign Origin through the proxy = %d, want 303", resp.StatusCode)
 	}
 	closeBody(t, resp)
+	if got := standardMinutes(t, cfg); got != 91 {
+		t.Fatalf("standard timeout = %d, want 91", got)
+	}
 
-	// Without forwarding headers the direct rules apply: a foreign Host is
-	// still refused (DNS rebinding), loopback is accepted.
+	// A direct request that names a host other than the socket address is
+	// accepted too: the proxy may forward its own Host.
 	resp = consoleRequest(t, cfg, http.MethodGet, "/api/status", "guac.example.com", nil, nil)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("direct foreign Host = %d, want 403", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("direct foreign Host = %d, want 200", resp.StatusCode)
 	}
 	closeBody(t, resp)
 	resp = consoleRequest(t, cfg, http.MethodGet, "/api/status", cfg.ConsoleAddress(), nil, nil)
@@ -417,11 +345,20 @@ func TestLoopbackProxyModeAcceptsForwardedRequests(t *testing.T) {
 		t.Fatalf("direct loopback request = %d, want 200", resp.StatusCode)
 	}
 	closeBody(t, resp)
+
+	// A request without the token is still refused.
+	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", cfg.ConsoleAddress(),
+		map[string]string{"X-Forwarded-Host": "guac.example.com"}, url.Values{"standardMinutes": {"33"}})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST without token = %d, want 403", resp.StatusCode)
+	}
+	closeBody(t, resp)
 }
 
-// TestAllModeAcceptsLANHostAndMatchingOrigin covers mode 3: the browser opens
-// http://<LAN IP>:38180/, so Host and Origin carry that address.
-func TestAllModeAcceptsLANHostAndMatchingOrigin(t *testing.T) {
+// TestAllModeAcceptsLANHostWithAnyOrigin covers mode 3: the browser opens
+// http://<LAN IP>:38180/, so Host and Origin carry that address. Neither is
+// compared any more.
+func TestAllModeAcceptsLANHostWithAnyOrigin(t *testing.T) {
 	srv, cfg, stop := testServerWithMode(t, config.ConsoleBindAll)
 	defer stop()
 
@@ -459,12 +396,16 @@ func TestAllModeAcceptsLANHostAndMatchingOrigin(t *testing.T) {
 		t.Fatalf("standard timeout = %d, want 35", got)
 	}
 
+	// A page on another address reaches the console too; the token decides.
 	resp = consoleRequest(t, cfg, http.MethodPost, "/session/save", lanHost,
-		map[string]string{"Origin": "http://192.168.1.99:38180"}, sessionForm(srv, "15"))
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("foreign Origin in all mode = %d, want 403", resp.StatusCode)
+		map[string]string{"Origin": "http://192.168.1.99:38180"}, sessionForm(srv, "36"))
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("foreign Origin in all mode = %d, want 303", resp.StatusCode)
 	}
 	closeBody(t, resp)
+	if got := standardMinutes(t, cfg); got != 36 {
+		t.Fatalf("standard timeout = %d, want 36", got)
+	}
 
 	// The tray and scripts send no Origin; the run token is still required, so
 	// a request with it is accepted.

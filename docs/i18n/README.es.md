@@ -32,7 +32,7 @@ y ejecuta el `guacd` oficial dentro de un pequeño dispositivo Alpine Linux con 
 
 | | Instalador de administrador | Instalador por usuario | Portátil |
 | --- | --- | --- | --- |
-| Archivo | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
+| Archivo | `GuacWin-Setup-1.1.7.exe` | `GuacWin-Setup-User-1.1.7.exe` | `GuacWin-Portable-1.1.7.zip` |
 | UAC | Necesario | **Ninguno** | **Ninguno** |
 | Programa | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | la carpeta descomprimida |
 | Datos | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` en la carpeta |
@@ -45,7 +45,7 @@ y ejecuta el `guacd` oficial dentro de un pequeño dispositivo Alpine Linux con 
 
 ### Instalador de administrador
 
-1. Ejecute `GuacWin-Setup-1.1.6.exe` y responda Sí al UAC.
+1. Ejecute `GuacWin-Setup-1.1.7.exe` y responda Sí al UAC.
 2. Elija el idioma del instalador (8 idiomas); la licencia sigue esa elección.
 3. En la página "Inicio automático y servicio de Windows" elija el momento:
    mantener la configuración actual, no iniciar automáticamente, antes de iniciar
@@ -62,22 +62,22 @@ mismo lugar; una igual o más reciente se desinstala y se instala de nuevo, cons
 Instalación silenciosa:
 
 ```
-GuacWin-Setup-1.1.6.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.7.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.7.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 También se aceptan `/SKIP_RUNTIME`, `/CLEAN_RUNTIME` y `/REMOVE_DATA`.
 
 ### Instalador por usuario (sin UAC)
 
-1. Ejecute `GuacWin-Setup-User-1.1.6.exe`. Sin contraseña de administrador y sin UAC.
+1. Ejecute `GuacWin-Setup-User-1.1.7.exe`. Sin contraseña de administrador y sin UAC.
 2. El programa va a `%LOCALAPPDATA%\Programs\GuacWin` y los datos a `%LOCALAPPDATA%\GuacWin`.
 3. Solo se ofrece el inicio tras iniciar sesión; no se usa el servicio de Windows.
 4. El desinstalador borra la entrada HKCU y la carpeta del programa y pregunta si conservar los datos.
 
 ### Portátil
 
-1. Descomprima `GuacWin-Portable-1.1.6.zip` donde quiera, incluso en un USB.
+1. Descomprima `GuacWin-Portable-1.1.7.zip` donde quiera, incluso en un USB.
 2. Ejecute `GuacWin-Portable.exe` o `guacwin-tray.exe`.
 3. Se crean `data\`, `runtime\` y `logs\` dentro de la carpeta. Sin permisos de administrador
    y sin registro.
@@ -106,16 +106,18 @@ Se abre desde el menú Inicio, desde la página "Configuración" de la consola o
 Por defecto <http://127.0.0.1:38180/>. Pantallas: panel, conexiones, propiedades de Guacamole,
 editor XML (Monaco), registro en vivo, configuración (con el botón de la aplicación de inicio
 automático y las rutas) y Acerca de (versión, editor Hikaproj, licencia, componentes). Solo escucha
-en loopback y comprueba la cabecera Host y un token de formulario.
+en loopback y exige un token de formulario por ejecución para cada cambio.
+Cada conexión es una tarjeta grande que se pliega con un clic en su cabecera
+(hay botones para abrir o cerrar todas).
 
 ## Alcance de la consola
 
 Tres modos, elegidos en la pagina de ajustes, en la pagina del instalador o con
-`guacwin console-bind`: `loopback` (solo 127.0.0.1, sin cabeceras de proxy;
+`guacwin console-bind`: `loopback` (solo 127.0.0.1, las cabeceras de proxy se ignoran;
 predeterminado), `loopback_proxy` (solo 127.0.0.1, pero un proxy inverso local
 puede enviar `X-Forwarded-*` / `Forwarded`, por ejemplo Nginx, Caddy, IIS,
 Cloudflare Tunnel o Tailscale Serve) y `all` (0.0.0.0, accesible desde la LAN;
-Host y Origin deben coincidir). 0.0.0.0 es solo la interfaz de escucha: la
+las cabeceras Host y Origin no se comparan). 0.0.0.0 es solo la interfaz de escucha: la
 bandeja, el servicio y los accesos directos siempre abren http://127.0.0.1:38180/.
 El cambio se aplica en el siguiente inicio (reinicie el servicio si ejecuta la
 consola).

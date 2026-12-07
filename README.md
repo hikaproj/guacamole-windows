@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.6">
+  <img src="assets/badges/version.svg" alt="version 1.1.7">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -56,7 +56,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
+| ファイル | `GuacWin-Setup-1.1.7.exe` | `GuacWin-Setup-User-1.1.7.exe` | `GuacWin-Portable-1.1.7.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -99,18 +99,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.6)
+## 配布ファイル (v1.1.7)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.6.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.6.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.6.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.6.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.6.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.6.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.7.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.7.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.7.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.7.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.7.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.7.zip` | 完全なソースツリー |
 
 ---
 
@@ -118,7 +118,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.6.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.7.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
 3. 「管理コンソールの公開範囲」ページで、`127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` /
    `0.0.0.0` から選びます (既存の設定があるときは「現在の設定を変更しない」が既定)。
@@ -138,7 +138,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.6.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.7.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 「管理コンソールの公開範囲」も選べます。ただしこの版はファイアウォール規則を追加できないため、
    `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。
@@ -148,7 +148,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.6.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.7.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -212,8 +212,8 @@ Windows サービスは guacd と Tomcat だけでなく、**管理コンソー�
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.6.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.6.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.7.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.7.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/CONSOLE_BIND` は `loopback` / `loopback_proxy` / `all` (省略すると既存の `guacwin.json` を
@@ -231,15 +231,15 @@ GuacWin-Setup-User-1.1.6.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DE
 | 画面 | できること |
 | --- | --- |
 | ダッシュボード | 全体の状態、guacd と Tomcat の状態、起動・停止・再起動、最近のログ、Guacamole を開く |
-| 接続 | 複数アカウントと接続の追加・編集・削除。RDP / VNC / SSH / Telnet / Kubernetes の項目がプロトコルに合わせて切り替わる |
+| 接続 | 複数アカウントと接続の追加・編集・削除。RDP / VNC / SSH / Telnet / Kubernetes の項目がプロトコルに合わせて切り替わる。各接続は見出しバーのクリックでカードごと大きく折りたためる (すべて開く / すべて閉じる付き) |
 | Guacamole 設定 | `guacamole.properties` の標準項目を日本語の説明付きで編集 |
 | XML エディタ | `user-mapping.xml` を Monaco Editor で編集 (構文強調、整形、保存前検証、`.bak` 作成) |
 | ログ | guacd と Tomcat のライブログ (Server-Sent Events) |
 | 設定 | ポート、管理コンソールの公開範囲 (3 モード)、待ち受けアドレス、メモリ、CPU、アクセラレータ、ヒープ、自動起動、ログインセッションの期限 (標準)、パス、GuacWin 自動起動設定を開くボタン |
 | このアプリについて | バージョン、ビルド、制作元 (Hikaproj)、ライセンス (MIT)、構成コンポーネント |
 
-ポートを変えた場合は、保存後に「再起動」で反映されます。管理コンソールは Host ヘッダー、
-フォームトークン、Origin / Referer の一致で保護されています。
+ポートを変えた場合は、保存後に「再起動」で反映されます。管理コンソールは待ち受けアドレス
+(公開範囲) と、起動ごとに変わるフォームトークンで保護されています。
 
 ### 管理コンソールの公開範囲 (3 モード)
 
@@ -249,24 +249,28 @@ GuacWin-Setup-User-1.1.6.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DE
 
 | モード | 待ち受け | アクセスできる相手 | プロキシヘッダー |
 | --- | --- | --- | --- |
-| `loopback` (既定) | `127.0.0.1:38180` | この PC のブラウザだけ | `X-Forwarded-*` / `Forwarded` を拒否 |
+| `loopback` (既定) | `127.0.0.1:38180` | この PC のブラウザだけ | 使わない (付いていても無視) |
 | `loopback_proxy` | `127.0.0.1:38180` | この PC 上のリバースプロキシ経由 (Nginx / Caddy / IIS / Cloudflare Tunnel / Tailscale Serve など) | `X-Forwarded-Host` / `X-Forwarded-Proto` / `X-Forwarded-For` / `Forwarded` を信頼 |
 | `all` | `0.0.0.0:38180` | LAN の他の端末 (`http://このPCのIP:38180/`) | 信頼しない (ブラウザの Host を使う) |
 
-- `loopback` はローカル直結専用です。プロキシヘッダーが付いたリクエストは、たとえ
-  `127.0.0.1` からでも拒否します。
+- `loopback` はローカル直結専用です。プロキシヘッダーは画面表示に使わず、付いていても
+  拒否しません (ブラウザが開いた `Host` で表示します)。
 - `loopback_proxy` はソケットを `127.0.0.1` に保ったまま、HTTPS を終端するローカル
-  リバースプロキシ越しのアクセスを許可します。フォームの Origin は `X-Forwarded-Host`
-  (または `Forwarded` の `host=`) と比較するため、`https://guac.example.com` のような
-  外部名でもフォーム・API・XML 保存・起動 / 停止が通ります。ログにはプロキシ経由の
-  ホスト・スキーム・クライアントが残り、設定画面には「この画面へのアクセス」として表示されます。
+  リバースプロキシ越しのアクセスを許可します。`X-Forwarded-Host` (または `Forwarded` の
+  `host=`) を画面表示とリンクに使うため、`https://guac.example.com` のような外部名でも
+  フォーム・API・XML 保存・起動 / 停止が通ります。ログにはプロキシ経由のホスト・スキーム・
+  クライアントが残り、設定画面には「この画面へのアクセス」として表示されます。
   SSE (`/api/logs`) には `X-Accel-Buffering: no` と `Cache-Control: no-cache` を付けます。
-- `all` は `0.0.0.0` で待ち受けます。ブラウザが開いた `Host` と `Origin` / `Referer` が
-  一致するときだけ状態変更を受け付けます。**`0.0.0.0` は待ち受けるインターフェースで、
+- `all` は `0.0.0.0` で待ち受けます。`Host` や `Origin` は照合しません。状態変更には
+  フォームトークンが必要です。**`0.0.0.0` は待ち受けるインターフェースで、
   接続先ではありません。** トレイ、2 つ目のコンソール、サービス、ショートカットが使う URL は
   常に `http://127.0.0.1:38180/` です。LAN から使うには Windows ファイアウォールで
   TCP 38180 の許可が必要です (管理者用インストーラで `0.0.0.0` を選ぶと自動で追加、
   または `guacwin firewall console-add`)。
+
+v1.1.7 以降、`Origin` / `Referer` / `Sec-Fetch-Site` による拒否はありません。v1.1.4〜v1.1.6 は
+これらを照合していたため、ブラウザの種類・ローカル HTTP フィルター・リバースプロキシの
+違いで正しい操作まで 403 になっていました。
 
 旧バージョンの `guacwin.json` (`consoleAddr` だけ) は、`0.0.0.0` なら `all`、それ以外は
 `loopback` として読み込みます。既存のインストールを黙って狭めたり広げたりしません。
@@ -489,7 +493,8 @@ guacwin network install-tap --file C:\path\tap-windows-9.24.7-I601-Win10.exe
 
 | 症状 | 確認すること |
 | --- | --- |
-| 「別のサイトからの操作は拒否しました (Origin/Referer: null)」と出る | v1.1.6 で原因から直しました。`Referrer-Policy: no-referrer` のページからフォームを送ると Chrome / Edge は `Origin: null` を送るため、v1.1.5 までは画面のボタンがすべて 403 になっていました。v1.1.6 は `same-origin` を返し、この PC 宛てで `Sec-Fetch-Site` が `cross-site` でない要求は通します。外部サイトからの操作とトークンなしは従来どおり拒否し、理由は「ログ」に Host / Origin / Referer / Sec-Fetch-Site で出ます |
+| 「別のサイトからの操作は拒否しました (Origin/Referer: null)」と出る | v1.1.7 で、この拒否自体をなくしました。Origin / Referer / Sec-Fetch-Site / Host ではもう 403 になりません。v1.1.6 以前の版を使っている場合は v1.1.7 へ更新してください。403 が出るのはフォームトークンが合わないとき (画面を開き直すと新しいトークンになります) だけです |
+| SSH の接続が `Aborted. See logs.` / `PTY request failed` で切れる | v1.1.7 で修正しました。v1.1.6 までのアプライアンスはフォントが無く (ターミナルの初期化に失敗)、`devpts` のマウント漏れで PTY も作れませんでした。v1.1.7 のアプライアンスへ入れ直してください (`guacwin vm prepare --force`) |
 | 単独 IP モードで TAP アダプターがない | 管理コンソール「設定」の「TAP ドライバを導入」を押すか、`guacwin network install-tap` を実行します。導入後は「TAP アダプターを検出」で接続名を選びます |
 | 単独 IP モードで DHCP のアドレスが取れない | `guacwin doctor` の「TAP の設定」「TAP のブリッジ」を確認します。TAP 名が「イーサネット 2」のような日本語だと QEMU は開けません (v1.1.6 は導入時に `GuacWin-TAP` へ変更します。既存のものは `guacwin network tap-rename`)。TAP と物理 NIC が「ブリッジ接続」になっているかも確認してください |
 | 現在の VM IP が「取得中...」のまま | スタックが起動しているか確認します。起動直後は数秒かかります。QEMU が動いていれば「アプライアンス内のネットワーク診断」で `iface=` と `mode=` を確認できます |

@@ -89,12 +89,16 @@
 `guacwin console-bind` のどれでも同じ値にできます。変更は次回の起動 (サービス使用時は
 サービス再起動) から反映されます。
 
-- `loopback_proxy` では、`X-Forwarded-Host` (なければ `Forwarded` の `host=`) をブラウザの
-  Host とみなし、フォームの `Origin` / `Referer` と照合します。プロキシは `127.0.0.1` に
-  転送してください (HTTPS 終端可)。ログにはプロキシ経由の host / proto / client が 1 回
-  記録され、設定画面に「この画面へのアクセス」として表示されます。
-- `all` では `Origin` / `Referer` が `Host` と一致する POST だけを受け付けます。ファイアウォールで
-  TCP 38180 を許可してください (`guacwin firewall console-add`、管理者用インストーラは自動)。
+- `loopback` と `loopback_proxy` は `127.0.0.1` だけで待ち受けるため、そもそも他の端末からは
+  届きません。`loopback_proxy` では `X-Forwarded-Host` (なければ `Forwarded` の `host=`) を
+  画面表示とリンクに使います。プロキシは `127.0.0.1` に転送してください (HTTPS 終端可)。
+  ログにはプロキシ経由の host / proto / client が 1 回記録され、設定画面に
+  「この画面へのアクセス」として表示されます。
+- `all` は `0.0.0.0` で待ち受けます。`Host` / `Origin` / `Referer` は照合しません。LAN から
+  使う場合はファイアウォールで TCP 38180 を許可してください
+  (`guacwin firewall console-add`、管理者用インストーラは自動)。
+- v1.1.7 以降、`Origin` / `Referer` / `Sec-Fetch-Site` / `Host` を理由に 403 を返すことは
+  ありません。状態を変える操作は、起動ごとに変わるフォームトークンで守られています。
 - どのモードでも、接続先 URL (トレイ、2 つ目のコンソール、サービス、ショートカット、
   `/api/status` の `consoleUrl`) は `http://127.0.0.1:38180/` のままです。
 

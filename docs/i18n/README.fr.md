@@ -32,7 +32,7 @@ exécute le `guacd` officiel dans une petite appliance Alpine Linux sous QEMU.
 
 | | Installateur administrateur | Installateur par utilisateur | Portable |
 | --- | --- | --- | --- |
-| Fichier | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
+| Fichier | `GuacWin-Setup-1.1.7.exe` | `GuacWin-Setup-User-1.1.7.exe` | `GuacWin-Portable-1.1.7.zip` |
 | UAC | Requis | **Aucun** | **Aucun** |
 | Programmes | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | le dossier décompressé |
 | Données | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` dans le dossier |
@@ -45,7 +45,7 @@ exécute le `guacd` officiel dans une petite appliance Alpine Linux sous QEMU.
 
 ### Installateur administrateur
 
-1. Lancez `GuacWin-Setup-1.1.6.exe` et répondez Oui à l'UAC.
+1. Lancez `GuacWin-Setup-1.1.7.exe` et répondez Oui à l'UAC.
 2. Choisissez la langue de l'installateur (8 langues) ; la licence suit ce choix.
 3. Sur la page « Démarrage automatique et service Windows », choisissez le moment :
    conserver le réglage actuel, ne pas démarrer automatiquement, avant l'ouverture de
@@ -61,15 +61,15 @@ affichent le même état. Une version plus ancienne est mise à jour sur place ;
 Installation silencieuse :
 
 ```
-GuacWin-Setup-1.1.6.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.7.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.7.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/SKIP_RUNTIME`, `/CLEAN_RUNTIME` et `/REMOVE_DATA` sont aussi acceptés.
 
 ### Installateur par utilisateur (sans UAC)
 
-1. Lancez `GuacWin-Setup-User-1.1.6.exe`. Aucun mot de passe administrateur, aucun UAC.
+1. Lancez `GuacWin-Setup-User-1.1.7.exe`. Aucun mot de passe administrateur, aucun UAC.
 2. Les programmes vont dans `%LOCALAPPDATA%\Programs\GuacWin`, les données dans `%LOCALAPPDATA%\GuacWin`.
 3. Seul le démarrage après ouverture de session est proposé ; le service Windows n'est pas utilisé.
 4. Le désinstallateur supprime l'entrée HKCU et le dossier des programmes et demande
@@ -77,7 +77,7 @@ GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 
 ### Portable
 
-1. Décompressez `GuacWin-Portable-1.1.6.zip` où vous voulez, même sur une clé USB.
+1. Décompressez `GuacWin-Portable-1.1.7.zip` où vous voulez, même sur une clé USB.
 2. Lancez `GuacWin-Portable.exe` ou `guacwin-tray.exe`.
 3. `data\`, `runtime\` et `logs\` sont créés dans le dossier. Ni droits d'administrateur
    ni registre.
@@ -108,16 +108,18 @@ menu de la zone de notification.
 Par défaut <http://127.0.0.1:38180/>. Pages : tableau de bord, connexions, propriétés Guacamole,
 éditeur XML (Monaco), journaux en direct, réglages (avec le bouton de l'application de démarrage
 automatique et les chemins) et À propos (version, éditeur Hikaproj, licence, composants).
-Elle n'écoute qu'en boucle locale et vérifie l'en-tête Host et un jeton de formulaire.
+Elle n'écoute qu'en boucle locale et exige un jeton de formulaire par exécution pour chaque changement.
+Chaque connexion est une grande carte qui se replie d'un clic sur son en-tete
+(avec des boutons tout ouvrir et tout fermer).
 
 ## Portee de la console
 
 Trois modes, choisis dans les reglages, sur la page de l'installateur ou avec
 `guacwin console-bind` : `loopback` (127.0.0.1 uniquement, en-tetes de proxy
-refuses ; par defaut), `loopback_proxy` (127.0.0.1 uniquement, mais un proxy
+ignores ; par defaut), `loopback_proxy` (127.0.0.1 uniquement, mais un proxy
 inverse local peut envoyer `X-Forwarded-*` / `Forwarded`, par exemple Nginx,
 Caddy, IIS, Cloudflare Tunnel ou Tailscale Serve) et `all` (0.0.0.0, accessible
-depuis le reseau local ; Host et Origin doivent correspondre). 0.0.0.0 n'est que
+depuis le reseau local ; les en-tetes Host et Origin ne sont pas compares). 0.0.0.0 n'est que
 l'interface d'ecoute : la zone de notification, le service et les raccourcis
 ouvrent toujours http://127.0.0.1:38180/. Le changement s'applique au prochain
 demarrage (redemarrez le service s'il heberge la console).

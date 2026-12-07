@@ -32,7 +32,7 @@ Tomcat and runs the official `guacd` inside a small Alpine Linux appliance under
 
 | | Administrator installer | Per-user installer | Portable |
 | --- | --- | --- | --- |
-| File | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
+| File | `GuacWin-Setup-1.1.7.exe` | `GuacWin-Setup-User-1.1.7.exe` | `GuacWin-Portable-1.1.7.zip` |
 | UAC | Required | **None** | **None** |
 | Program folder | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | the unzipped folder |
 | Data folder | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` in the folder |
@@ -45,7 +45,7 @@ Tomcat and runs the official `guacd` inside a small Alpine Linux appliance under
 
 ### Administrator installer
 
-1. Run `GuacWin-Setup-1.1.6.exe` and answer the UAC prompt with Yes.
+1. Run `GuacWin-Setup-1.1.7.exe` and answer the UAC prompt with Yes.
 2. Pick the installer language (8 languages); the license page follows it.
 3. On the "Automatic start and Windows service" page choose the timing:
    keep the current setting, do not start automatically, before logon
@@ -62,15 +62,15 @@ place; an equal or newer version is uninstalled and installed again, keeping
 Silent install:
 
 ```
-GuacWin-Setup-1.1.6.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.7.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.7.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/SKIP_RUNTIME`, `/CLEAN_RUNTIME` and `/REMOVE_DATA` are also accepted.
 
 ### Per-user installer (no UAC)
 
-1. Run `GuacWin-Setup-User-1.1.6.exe`. No administrator password, no UAC.
+1. Run `GuacWin-Setup-User-1.1.7.exe`. No administrator password, no UAC.
 2. Programs go to `%LOCALAPPDATA%\Programs\GuacWin`, data to `%LOCALAPPDATA%\GuacWin`.
 3. Only the logon entry is offered; the Windows service is not used.
 4. The uninstaller removes the HKCU entry and the program folder and asks whether
@@ -78,7 +78,7 @@ GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 
 ### Portable
 
-1. Unzip `GuacWin-Portable-1.1.6.zip` anywhere, including a USB stick.
+1. Unzip `GuacWin-Portable-1.1.7.zip` anywhere, including a USB stick.
 2. Run `GuacWin-Portable.exe` or `guacwin-tray.exe`.
 3. `data\`, `runtime\` and `logs\` are created inside the folder. No admin rights,
    no registry.
@@ -109,16 +109,18 @@ Open it from the Start menu, from the console's Settings page
 <http://127.0.0.1:38180/> by default. Screens: dashboard, connections, Guacamole
 settings, XML editor (Monaco), live logs, settings (including the auto-start app
 button and paths), and About (version, publisher Hikaproj, license, components).
-It listens on loopback only and checks the Host header and a form token.
+It listens on loopback only and requires a per-run form token for every change.
+Each connection is a large card that folds away with one click on its header
+(there are all-open and all-closed buttons).
 
 ## Console exposure
 
 Three modes, chosen in the settings page, the installer page or `guacwin console-bind`:
-`loopback` (127.0.0.1 only, proxy headers refused; default), `loopback_proxy`
+`loopback` (127.0.0.1 only, proxy headers ignored; default), `loopback_proxy`
 (127.0.0.1 only, but a local reverse proxy may pass `X-Forwarded-*` / `Forwarded`,
 so an HTTPS terminating proxy such as Nginx, Caddy, IIS, Cloudflare Tunnel or
 Tailscale Serve works), and `all` (0.0.0.0, reachable from the LAN; the browser's
-Host and Origin must match). 0.0.0.0 is a listen address only: the tray, the
+the Host and Origin headers are not compared). 0.0.0.0 is a listen address only: the tray, the
 service and the shortcuts always open http://127.0.0.1:38180/. A mode change
 applies at the next start (restart the service when it runs the console).
 

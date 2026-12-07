@@ -33,7 +33,7 @@ Alpine-Linux-Appliance unter QEMU.
 
 | | Administrator-Installer | Benutzer-Installer | Portabel |
 | --- | --- | --- | --- |
-| Datei | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
+| Datei | `GuacWin-Setup-1.1.7.exe` | `GuacWin-Setup-User-1.1.7.exe` | `GuacWin-Portable-1.1.7.zip` |
 | UAC | Erforderlich | **Keine** | **Keine** |
 | Programme | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | der entpackte Ordner |
 | Daten | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | `data\` im Ordner |
@@ -46,7 +46,7 @@ Alpine-Linux-Appliance unter QEMU.
 
 ### Administrator-Installer
 
-1. `GuacWin-Setup-1.1.6.exe` starten und die UAC-Abfrage mit Ja beantworten.
+1. `GuacWin-Setup-1.1.7.exe` starten und die UAC-Abfrage mit Ja beantworten.
 2. Die Sprache des Installers waehlen (8 Sprachen); die Lizenzseite folgt dieser Wahl.
 3. Auf der Seite "Automatischer Start und Windows-Dienst" den Zeitpunkt waehlen:
    aktuelle Einstellung behalten, nicht automatisch starten, vor der Anmeldung
@@ -63,22 +63,22 @@ wobei `runtime\` und die Einstellungen erhalten bleiben.
 Stille Installation:
 
 ```
-GuacWin-Setup-1.1.6.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.7.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.7.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/SKIP_RUNTIME`, `/CLEAN_RUNTIME` und `/REMOVE_DATA` werden ebenfalls akzeptiert.
 
 ### Benutzer-Installer (ohne UAC)
 
-1. `GuacWin-Setup-User-1.1.6.exe` starten. Kein Administratorkennwort, keine UAC-Abfrage.
+1. `GuacWin-Setup-User-1.1.7.exe` starten. Kein Administratorkennwort, keine UAC-Abfrage.
 2. Programme nach `%LOCALAPPDATA%\Programs\GuacWin`, Daten nach `%LOCALAPPDATA%\GuacWin`.
 3. Es wird nur der Start nach der Anmeldung angeboten; der Windows-Dienst wird nicht verwendet.
 4. Der Deinstaller entfernt den HKCU-Eintrag und den Programmordner und fragt, ob die Daten bleiben sollen.
 
 ### Portabel
 
-1. `GuacWin-Portable-1.1.6.zip` an einen beliebigen Ort entpacken, auch auf einen USB-Stick.
+1. `GuacWin-Portable-1.1.7.zip` an einen beliebigen Ort entpacken, auch auf einen USB-Stick.
 2. `GuacWin-Portable.exe` oder `guacwin-tray.exe` starten.
 3. Im Ordner entstehen `data\`, `runtime\` und `logs\`. Keine Administratorrechte, keine Registrierung.
 4. Beim ersten Mal `scripts\fetch-runtime.ps1` ausfuehren oder den Hinweisen der Konsole folgen.
@@ -107,17 +107,19 @@ Zu oeffnen ueber das Startmenue, die Seite "Einstellungen" der Konsole oder das 
 Standardmaessig <http://127.0.0.1:38180/>. Seiten: Uebersicht, Verbindungen,
 Guacamole-Einstellungen, XML-Editor (Monaco), Live-Protokoll, Einstellungen (mit der
 Schaltflaeche fuer das Autostart-Programm und den Pfaden) und Info (Version, Herausgeber
-Hikaproj, Lizenz, Komponenten). Sie lauscht nur auf Loopback und prueft Host-Header und
-Formular-Token.
+Hikaproj, Lizenz, Komponenten). Sie lauscht nur auf Loopback und verlangt fuer jede Aenderung einen
+Formular-Token pro Lauf. Jede Verbindung ist eine grosse Karte, die sich mit
+einem Klick auf die Kopfzeile zuklappen laesst (mit Alle-oeffnen und
+Alle-schliessen).
 
 ## Erreichbarkeit der Verwaltungskonsole
 
 Drei Modi, waehlbar in den Einstellungen, auf der Installerseite oder mit
-`guacwin console-bind`: `loopback` (nur 127.0.0.1, Proxy-Header werden abgelehnt;
+`guacwin console-bind`: `loopback` (nur 127.0.0.1, Proxy-Header werden ignoriert;
 Standard), `loopback_proxy` (nur 127.0.0.1, aber ein lokaler Reverse-Proxy darf
 `X-Forwarded-*` / `Forwarded` setzen, z. B. Nginx, Caddy, IIS, Cloudflare Tunnel
 oder Tailscale Serve) und `all` (0.0.0.0, aus dem LAN erreichbar; Host und Origin
-muessen passen). 0.0.0.0 ist nur die Lauschadresse: Infobereich, Dienst und
+werden nicht verglichen). 0.0.0.0 ist nur die Lauschadresse: Infobereich, Dienst und
 Verknuepfungen oeffnen immer http://127.0.0.1:38180/. Eine Aenderung gilt ab dem
 naechsten Start (Dienst neu starten, wenn er die Konsole betreibt).
 

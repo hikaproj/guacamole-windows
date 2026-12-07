@@ -106,10 +106,12 @@ GuacWin はこの 1 点だけを仮想マシンで解決し、それ以外 (Web 
 | ファイル | 内容 |
 | --- | --- |
 | `vmlinuz-virt` | Alpine の netboot カーネル (約 13 MB) |
-| `guacd-initramfs.cpio.gz` | Alpine の `initramfs-virt` に `/init`、`etc/apk/repositories`、`etc/guacwin-appliance` (バージョン) を追加したもの (約 9.5 MB) |
+| `guacd-initramfs.cpio.gz` | Alpine の `initramfs-virt` に `/init`、`etc/apk/repositories`、`etc/guacwin-appliance` (バージョン) を追加したもの (netinstall 版で約 9.5 MB、guacd・プラグイン・フォントを同梱したオフライン版で約 33 MB) |
 | `.appliance` | その initramfs を作った GuacWin のバージョン。`guacwin vm prepare` が古いかどうかを判定する |
 
-`/init` は `vm\guacd-init.sh` です。proc/sys/dev をマウントし、2 本目のシリアル
+`/init` は `vm\guacd-init.sh` です。proc/sys/dev をマウントし (`devtmpfs` が `/dev` を
+覆うため、`/dev/pts` を作り直してから `devpts` をマウントします。これがないと PTY を
+作れず、SSH の対話セッションが `PTY request failed` で失敗します)、2 本目のシリアル
 (`/dev/ttyS1`) で制御チャネルを開き、NIC ドライバを読み込んでインターフェースを待ち、
 QEMU のユーザーモードネットワーク (`10.0.2.15/24`、GW `10.0.2.2`、DNS `10.0.2.3`) を
 設定してから `guacd -f -b 0.0.0.0 -l 4822` を前面で実行します。ログはすべてシリアル
@@ -138,6 +140,17 @@ QEMU の 2 本目のシリアルを `127.0.0.1:34824` の TCP で開き、ゲス
 `guacamole-server` と一緒に導入します)。`dropbear` は既定では停止しており、制御チャネルで
 `SSH ON` を受けたときだけ、`/etc/shadow` に一時パスワードを書いて 22 番で起動します。
 `-P /run/dropbear.pid` で PID を残し、有効時間が来たらゲスト自身が `kill` します。
+
+### プロトコル プラグインとフォント
+
+オフライン版には `guacamole-server-rdp` / `-ssh` / `-vnc`、`font-dejavu`、`dropbear` を
+同梱しています。Alpine のサブパッケージは `libguac-client-ssh.so.0` のようなバージョン付き
+ファイルしか持たない一方、guacd は `libguac-client-ssh.so` という名前で開くため、`/init` が
+起動のたびにバージョンなしのシンボリックリンクを作ります。
+
+フォントも必須です。SSH / Telnet / Kubernetes のターミナルは Pango と cairo で描画するため、
+フォントが 1 つも無いと `Unable to set initial font` で接続が中断します。オフライン版は
+`font-dejavu` を同梱し、古いアプライアンスでは起動時に導入を試みます。
 
 オフライン版は `vm/build-guacd-image.sh --offline` (Linux) で作成します。
 `apk.static` を `--usermode` で使い、`guacamole-server` をあらかじめ rootfs に展開してから

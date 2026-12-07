@@ -32,7 +32,7 @@ GuacWin 讓 [Apache Guacamole](https://guacamole.apache.org/) 直接在 Windows 
 
 | | 系統管理員安裝程式 | 目前使用者安裝程式 | 可攜版 |
 | --- | --- | --- | --- |
-| 檔案 | `GuacWin-Setup-1.1.6.exe` | `GuacWin-Setup-User-1.1.6.exe` | `GuacWin-Portable-1.1.6.zip` |
+| 檔案 | `GuacWin-Setup-1.1.7.exe` | `GuacWin-Setup-User-1.1.7.exe` | `GuacWin-Portable-1.1.7.zip` |
 | UAC | 需要 | **完全不需要** | **不需要** |
 | 程式位置 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | 解壓縮後的資料夾 |
 | 資料與設定 | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 資料夾內的 `data\` |
@@ -45,7 +45,7 @@ GuacWin 讓 [Apache Guacamole](https://guacamole.apache.org/) 直接在 Windows 
 
 ### 系統管理員安裝程式
 
-1. 執行 `GuacWin-Setup-1.1.6.exe`，在 UAC 提示中選「是」。
+1. 執行 `GuacWin-Setup-1.1.7.exe`，在 UAC 提示中選「是」。
 2. 選擇安裝語言（8 種），授權頁面也會跟著切換。
 3. 在「自動啟動與 Windows 服務」頁面選擇啟動時機：保持目前設定、不自動啟動、
    登入前（服務自動或延遲自動）、登入後（延遲 0/15/30/60/120 秒或任意秒數）。
@@ -58,22 +58,22 @@ GuacWin 讓 [Apache Guacamole](https://guacamole.apache.org/) 直接在 Windows 
 靜默安裝：
 
 ```
-GuacWin-Setup-1.1.6.exe /S /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.7.exe /S /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.7.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 也支援 `/SKIP_RUNTIME`、`/CLEAN_RUNTIME`、`/REMOVE_DATA`。
 
 ### 目前使用者安裝程式（免 UAC）
 
-1. 執行 `GuacWin-Setup-User-1.1.6.exe`，不需要系統管理員密碼，也不會出現 UAC。
+1. 執行 `GuacWin-Setup-User-1.1.7.exe`，不需要系統管理員密碼，也不會出現 UAC。
 2. 程式安裝到 `%LOCALAPPDATA%\Programs\GuacWin`，資料保存在 `%LOCALAPPDATA%\GuacWin`。
 3. 只能選擇「登入後」自動啟動，不註冊 Windows 服務。
 4. 解除安裝時會刪除 HKCU 登錄資訊與程式資料夾，並詢問是否保留資料資料夾。
 
 ### 可攜版
 
-1. 將 `GuacWin-Portable-1.1.6.zip` 解壓縮到任意資料夾（USB 隨身碟也可以）。
+1. 將 `GuacWin-Portable-1.1.7.zip` 解壓縮到任意資料夾（USB 隨身碟也可以）。
 2. 執行 `GuacWin-Portable.exe` 或 `guacwin-tray.exe`。
 3. 會在資料夾內建立 `data\`、`runtime\`、`logs\`，不需要系統管理員權限，也不寫登錄檔。
 4. 首次執行可用 `scripts\fetch-runtime.ps1` 或依主控台提示取得執行環境。
@@ -99,15 +99,16 @@ GuacWin-Setup-User-1.1.6.exe /S /AUTOSTART=logon /AUTOSTART_DELAY=30
 
 預設位址 <http://127.0.0.1:38180/>。頁面包括：儀表板、連線、Guacamole 設定、
 XML 編輯器（Monaco）、即時日誌、設定（含自動啟動應用程式按鈕與路徑）、關於
-（版本、發行者 Hikaproj、授權、元件）。只監聽本機，並檢查 Host 標頭與表單權杖。
+（版本、發行者 Hikaproj、授權、元件）。只監聽本機，每次變更都需要本次執行的表單權杖。每個連線都是大卡片，點擊標題列即可折疊
+（另有全部展開和全部摺疊按鈕）。
 
 ## 管理主控台公開範圍
 
 可在設定頁面、安裝程式頁面或 `guacwin console-bind` 中選擇三種模式：
-`loopback`（僅 127.0.0.1，拒絕代理標頭，預設值）、`loopback_proxy`（僅 127.0.0.1，
+`loopback`（僅 127.0.0.1，忽略代理標頭，預設值）、`loopback_proxy`（僅 127.0.0.1，
 但允許本機的反向代理傳遞 `X-Forwarded-*` / `Forwarded`，例如 Nginx、Caddy、IIS、
-Cloudflare Tunnel、Tailscale Serve）以及 `all`（0.0.0.0，區域網路內可存取，Host 與
-Origin 必須一致）。0.0.0.0 只是監聽介面，系統匣、服務與捷徑一律開啟
+Cloudflare Tunnel、Tailscale Serve）以及 `all`（0.0.0.0，區域網路內可存取，不比較 Host 與
+Origin）。0.0.0.0 只是監聽介面，系統匣、服務與捷徑一律開啟
 http://127.0.0.1:38180/。變更在下次啟動時生效（如果服務正在執行主控台，請重新啟動服務）。
 
 ## 嵌入式 Windows

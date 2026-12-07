@@ -122,8 +122,16 @@ if [ "$OFFLINE" -eq 1 ]; then
         --repository "${MIRROR}/${ALPINE_BRANCH}/community" \
         -U --no-scripts --no-cache add guacamole-server \
         guacamole-server-rdp guacamole-server-ssh guacamole-server-vnc dropbear \
+        font-dejavu \
         || die "guacamole-server の導入に失敗しました"
 
+    # The SSH, Telnet and Kubernetes clients draw their terminal with Pango and
+    # cairo, and they refuse to start when no font is installed
+    # ("Unable to set initial font"). Alpine's initramfs carries no font at all,
+    # so the appliance ships DejaVu (which also provides the "monospace" family
+    # fontconfig asks for).
+    [ -n "$(find "${ROOTFS}/usr/share/fonts" -name '*.ttf' -print -quit 2>/dev/null)" ] \
+        || die "フォントが rootfs に入っていません (SSH ターミナルが起動できません)"
     [ -x "${ROOTFS}/usr/sbin/guacd" ] || die "guacd が rootfs に入っていません"
     log "guacd: $(ls -l "${ROOTFS}/usr/sbin/guacd" | awk '{print $5}') バイト"
     [ -x "${ROOTFS}/usr/sbin/dropbear" ] || log "注意: dropbear が入っていません (一時 SSH は使えません)"
