@@ -153,13 +153,32 @@ ssh_prepare_user() {
     return 0
 }
 
+ensure_dropbear() {
+    [ -x /usr/sbin/dropbear ] && return 0
+    # A prebuilt appliance from an older GuacWin does not carry dropbear. It is
+    # fetched once, when the console asks for it, so an upgrade keeps the
+    # temporary SSH working without turning the offline image into a netinstall
+    # one (and without slowing down every boot).
+    command -v apk >/dev/null 2>&1 || return 1
+    printf '%s/%s/main\n%s/%s/community\n' \
+        "$ALPINE_MIRROR" "$ALPINE_BRANCH" "$ALPINE_MIRROR" "$ALPINE_BRANCH" \
+        > /etc/apk/repositories
+    log "dropbear is missing; installing it now (one time, needs the network)"
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 90 apk --no-progress --no-cache add dropbear >/dev/null 2>&1
+    else
+        apk --no-progress --no-cache add dropbear >/dev/null 2>&1
+    fi
+    [ -x /usr/sbin/dropbear ]
+}
+
 ssh_start() {
     user="$1"
     pass="$2"
     ttl="$3"
     [ -n "$user" ] || user="root"
     [ -n "$ttl" ] || ttl="1800"
-    if [ ! -x /usr/sbin/dropbear ]; then
+    if ! ensure_dropbear; then
         echo "RESULT fail dropbear-missing"
         return
     fi
@@ -193,6 +212,19 @@ ssh_start() {
         echo "RESULT fail not-listening"
         return
     fi
+    # The pid file appears before the listening socket accepts, and a client
+    # that connects in that window gets a reset. Wait until 22 answers.
+    i=0
+    while [ "$i" -lt 25 ]; do
+        if ! command -v nc >/dev/null 2>&1; then
+            break
+        fi
+        if nc -w 1 -z 127.0.0.1 22 >/dev/null 2>&1; then
+            break
+        fi
+        i=$((i + 1))
+        sleep 0.2
+    done
     # A forgotten toggle must not stay open: the guest closes it on its own even
     # if GuacWin (or the browser tab) goes away.
     ( sleep "$ttl"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &

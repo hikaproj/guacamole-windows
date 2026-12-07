@@ -17,6 +17,8 @@
 package vm
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -229,8 +231,26 @@ func (p Preparer) Prepare(ctx context.Context) error {
 		return err
 	}
 
-	appliance := fmt.Sprintf("version=%s\nguacd=%s\nalpine=%s\nmode=netinstall\nbuilt=%s\n",
-		ApplianceVersion(), GuacdVersion, AlpineVersion, time.Now().UTC().Format(time.RFC3339))
+	mode := "netinstall"
+	// An appliance that already contains guacd (the prebuilt offline zip) is
+	// kept as the base and only its /init is replaced. Starting from the stock
+	// Alpine initramfs instead would quietly turn an offline install into one
+	// that downloads guacamole-server on every boot.
+	dropbear := false
+	if existing, readErr := os.ReadFile(initrdDst); readErr == nil && len(existing) > 1<<20 {
+		if archiveContains(existing, "usr/sbin/guacd") {
+			base = existing
+			mode = "offline"
+			dropbear = archiveContains(existing, "usr/sbin/dropbear")
+			p.logf("同梱済みの guacd を残したまま /init だけを入れ替えます")
+			if !dropbear {
+				p.logf("このイメージには dropbear が入っていないため、一時 SSH は使えません")
+			}
+		}
+	}
+
+	appliance := fmt.Sprintf("version=%s\nguacd=%s\nalpine=%s\nmode=%s\nbuilt=%s\n",
+		ApplianceVersion(), GuacdVersion, AlpineVersion, mode, time.Now().UTC().Format(time.RFC3339))
 
 	entries := []cpioEntry{
 		{Name: "init", Mode: 0o100755, Data: []byte(vmassets.InitScript)},
@@ -534,4 +554,31 @@ func SSHAddress(cfg *config.Config) string {
 func Summary(cfg *config.Config) string {
 	return fmt.Sprintf("QEMU アプライアンス (Alpine %s / guacd %s) 127.0.0.1:%d",
 		AlpineVersion, GuacdVersion, cfg.VM.GuacdPort)
+}
+
+// archiveContains reports whether a gzip compressed cpio archive holds a file
+// whose name contains needle. The newc format stores names as plain text, so a
+// search of the decompressed stream is enough to tell a prebuilt offline
+// appliance from the stock Alpine initramfs.
+func archiveContains(gz []byte, needle string) bool {
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	hay := make([]byte, 0, 64<<20)
+	buf := make([]byte, 1<<20)
+	for {
+		n, readErr := zr.Read(buf)
+		if n > 0 {
+			hay = append(hay, buf[:n]...)
+			if len(hay) > 128<<20 {
+				break
+			}
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	return bytes.Contains(hay, []byte(needle))
 }

@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"bytes"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +134,27 @@ func TestControlTokenIsRandom(t *testing.T) {
 	b := NewControlToken()
 	if len(a) != 32 || a == b {
 		t.Fatalf("tokens must be random 32 character strings: %q %q", a, b)
+	}
+}
+
+// TestArchiveContainsSeparatesOfflineFromNetinstall covers the check that keeps
+// an offline appliance offline when it is rebuilt: the prebuilt image contains
+// guacd, the stock Alpine initramfs does not.
+func TestArchiveContainsSeparatesOfflineFromNetinstall(t *testing.T) {
+	// "070701" header + a name, enough for the name search.
+	body := []byte("070701" + "0000000000000000" + "\x00\x00\x00\x00" + "usr/sbin/guacd\x00")
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !archiveContains(buf.Bytes(), "usr/sbin/guacd") {
+		t.Fatal("guacd was not found in the archive")
+	}
+	if archiveContains(buf.Bytes(), "usr/sbin/dropbear") {
+		t.Fatal("dropbear must not be reported for an image without it")
 	}
 }

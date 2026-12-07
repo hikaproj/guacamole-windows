@@ -134,7 +134,9 @@ func (s *Supervisor) EnableDebugSSH(ttl time.Duration) (DebugSSH, error) {
 	defer c.Close()
 
 	password := guacxml.RandomPassword()
-	answer, err := c.Result(fmt.Sprintf("SSH ON root %s %d", password, int(ttl.Seconds())), 20*time.Second)
+	// The guest may have to install dropbear first when an older prebuilt
+	// appliance is in use, so the answer can take a while.
+	answer, err := c.Result(fmt.Sprintf("SSH ON root %s %d", password, int(ttl.Seconds())), 120*time.Second)
 	if err != nil {
 		return s.DebugSSHStatus(), fmt.Errorf("ゲストの SSH を開始できません: %w", err)
 	}

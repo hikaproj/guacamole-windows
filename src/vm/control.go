@@ -79,20 +79,23 @@ func (c *ControlClient) Result(command string, timeout time.Duration) (string, e
 	if _, err := c.conn.Write([]byte(payload + "\n")); err != nil {
 		return "", fmt.Errorf("制御チャネルへ送信できません: %w", err)
 	}
-	line, err := c.line(timeout)
-	if err != nil {
-		return "", fmt.Errorf("制御チャネルの応答がありません: %w", err)
+	// The guest may print progress lines before the answer (for example while it
+	// installs dropbear for the temporary SSH). Only RESULT/ERR ends a request.
+	for i := 0; i < 40; i++ {
+		line, err := c.line(timeout)
+		if err != nil {
+			return "", fmt.Errorf("制御チャネルの応答がありません: %w", err)
+		}
+		switch {
+		case strings.HasPrefix(line, "RESULT ok"):
+			return strings.TrimSpace(strings.TrimPrefix(line, "RESULT ok")), nil
+		case strings.HasPrefix(line, "RESULT fail"):
+			return "", ControlError{Message: strings.TrimSpace(strings.TrimPrefix(line, "RESULT fail"))}
+		case strings.HasPrefix(line, "ERR"):
+			return "", ControlError{Message: strings.TrimSpace(strings.TrimPrefix(line, "ERR"))}
+		}
 	}
-	switch {
-	case strings.HasPrefix(line, "RESULT ok"):
-		return strings.TrimSpace(strings.TrimPrefix(line, "RESULT ok")), nil
-	case strings.HasPrefix(line, "RESULT fail"):
-		return "", ControlError{Message: strings.TrimSpace(strings.TrimPrefix(line, "RESULT fail"))}
-	case strings.HasPrefix(line, "ERR"):
-		return "", ControlError{Message: strings.TrimSpace(strings.TrimPrefix(line, "ERR"))}
-	default:
-		return line, nil
-	}
+	return "", fmt.Errorf("制御チャネルの応答が想定と異なります")
 }
 
 // Block sends one request and collects the NET-BEGIN ... NET-END report.
