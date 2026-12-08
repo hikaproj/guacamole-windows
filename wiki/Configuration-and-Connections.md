@@ -292,7 +292,7 @@ guacwin autostart apply --mode before_logon_delayed --delay 30
       <param name="port">3389</param>
       <param name="username">devuser</param>
       <param name="password">…</param>
-      <param name="security">nla</param>
+      <!-- security は書かない: 既定 (any) でサーバーとネゴシエーションする -->
       <param name="ignore-cert">true</param>
       <param name="resize-method">display-update</param>
       <param name="color-depth">32</param>
@@ -398,7 +398,7 @@ QEMU のポートフォワードも同じ番号に合わせます。
 | `port` | `3389` | |
 | `username` / `password` | | リモート側の資格情報 |
 | `domain` | `CORP` | AD ドメイン |
-| `security` | `nla` / `tls` / `rdp` / `any` | セキュリティ層 |
+| `security` | `nla` / `tls` / `rdp` / `any` | セキュリティ層。**書かない (既定) ならサーバーとネゴシエーションする。** `nla` を固定すると、NLA を受け付けないサーバー (xrdp、NLA 無効の Windows、macOS) では `Security negotiation failed (wrong security type?)` で即座に切れる。NLA が必要なサーバーは既定のままで NLA が使われる |
 | `ignore-cert` | `true` | 証明書エラーを無視 |
 | `enable-drive` | `true` | フォルダー共有を有効化 |
 | `drive-name` | `GuacWin` | 共有名 (Guacamole 内の表示) |

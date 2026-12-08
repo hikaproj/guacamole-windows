@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.7">
+  <img src="assets/badges/version.svg" alt="version 1.1.8">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -56,7 +56,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.7.exe` | `GuacWin-Setup-User-1.1.7.exe` | `GuacWin-Portable-1.1.7.zip` |
+| ファイル | `GuacWin-Setup-1.1.8.exe` | `GuacWin-Setup-User-1.1.8.exe` | `GuacWin-Portable-1.1.8.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -99,18 +99,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.7)
+## 配布ファイル (v1.1.8)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.7.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.7.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.7.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.7.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.7.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.7.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.8.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.8.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.8.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.8.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.8.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.8.zip` | 完全なソースツリー |
 
 ---
 
@@ -118,7 +118,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.7.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.8.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
 3. 「管理コンソールの公開範囲」ページで、`127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` /
    `0.0.0.0` から選びます (既存の設定があるときは「現在の設定を変更しない」が既定)。
@@ -138,7 +138,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.7.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.8.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 「管理コンソールの公開範囲」も選べます。ただしこの版はファイアウォール規則を追加できないため、
    `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。
@@ -148,7 +148,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.7.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.8.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -212,8 +212,8 @@ Windows サービスは guacd と Tomcat だけでなく、**管理コンソー�
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.7.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.7.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.8.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.8.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/CONSOLE_BIND` は `loopback` / `loopback_proxy` / `all` (省略すると既存の `guacwin.json` を
@@ -493,6 +493,8 @@ guacwin network install-tap --file C:\path\tap-windows-9.24.7-I601-Win10.exe
 
 | 症状 | 確認すること |
 | --- | --- |
+| RDP が 1 秒未満で切れ、ログに `Security negotiation failed (wrong security type?)` と出る | v1.1.8 で修正しました。v1.1.7 までは新しい RDP 接続に `security=nla` を固定で書き込んでいたため、NLA を受け付けないサーバー (xrdp、NLA を無効にした Windows、macOS など) では接続要求の直後に拒否されていました。v1.1.8 は既定を「サーバーとネゴシエーション (any)」にし、既存の `security=nla` は起動時に自動で外します。`nla-ext` / `tls` / `rdp` を明示した接続はそのままです |
+| VNC が 1 秒未満で切れ、ログに `Unable to connect to VNC server.` と出る | VNC サーバーの認証方式を確認してください。Guacamole の VNC クライアントが使えるのは VNC パスワード (VncAuth) と、サーバーが対応していればユーザー名+パスワードです。VeNCrypt / MS-Logon / RealVNC の独自認証だけのサーバーは接続できません。パスワードの入力漏れ・誤りでも同じメッセージで即座に切れます。接続先のホストとポート (`5900` + ディスプレイ番号) も確認してください |
 | 「別のサイトからの操作は拒否しました (Origin/Referer: null)」と出る | v1.1.7 で、この拒否自体をなくしました。Origin / Referer / Sec-Fetch-Site / Host ではもう 403 になりません。v1.1.6 以前の版を使っている場合は v1.1.7 へ更新してください。403 が出るのはフォームトークンが合わないとき (画面を開き直すと新しいトークンになります) だけです |
 | SSH の接続が `Aborted. See logs.` / `PTY request failed` で切れる | v1.1.7 で修正しました。v1.1.6 までのアプライアンスはフォントが無く (ターミナルの初期化に失敗)、`devpts` のマウント漏れで PTY も作れませんでした。v1.1.7 のアプライアンスへ入れ直してください (`guacwin vm prepare --force`) |
 | 単独 IP モードで TAP アダプターがない | 管理コンソール「設定」の「TAP ドライバを導入」を押すか、`guacwin network install-tap` を実行します。導入後は「TAP アダプターを検出」で接続名を選びます |

@@ -3,6 +3,46 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.1.8] - 2026-12-08
+
+RDP が 1 秒もたたずに切れる原因を特定して修正しました。あわせて、既存の接続設定が
+そのまま動くように起動時の移行処理を入れました。
+
+### 修正
+
+- **RDP: セキュリティモードが NLA 固定で保存されていた (接続が 1 秒未満で切れる原因)**
+  - v1.1.7 までは、管理コンソールで新しく作る RDP 接続に `security=nla` を必ず書き込んで
+    いました (同梱のサンプル接続も同じ)。FreeRDP はサーバーとネゴシエーションする前に NLA を
+    要求するため、NLA を受け付けないサーバー (xrdp、NLA を無効にした Windows、macOS など) は
+    接続要求をその場で拒否します。guacd は 0.4 秒ほどで
+    `RDP server closed/refused connection: Security negotiation failed (wrong security type?)`
+    を出して切断していました。ポートは開いていて他のクライアントからは繋がるのに、GuacWin
+    だけ「ログインに失敗しました」で即座に戻る、という症状になります。
+  - 新規接続の既定を「既定 (any) = サーバーとネゴシエーション」に変更しました。サーバーが
+    NLA を要求すればそのまま NLA、TLS だけなら TLS、どちらも無ければ RDP 暗号化を使います。
+    NLA が必要な Windows サーバーでも従来どおり繋がります。
+  - 既存の `user-mapping.xml` に残っている `security=nla` は、スタックの起動時に自動で外します
+    (`nla-ext` / `tls` / `rdp` / `vmconnect` など明示的に選んだ値はそのまま残します)。外した
+    接続名は管理コンソールのログに 1 行ずつ出ます。
+  - 検証: QEMU 11.1.4 のアプライアンスから実際の xrdp へ、Tomcat + 本家 `guacamole.war` +
+    `user-mapping.xml` のフルスタックで確認しました。`security=nla` は約 0.4 秒で
+    `Security negotiation failed (wrong security type?)`、パラメータ無しは接続して画面の
+    フレーム (`img` / `sync`) まで届きます。
+
+- **VNC の切り分け結果をドキュメントに明記**
+  - パスワード認証 (VncAuth) の VNC サーバーへは、アプライアンス経由 (ホストの 10.0.2.2
+    転送) でも実際に画面が届くことを TigerVNC で確認しました。
+  - パスワード違い、VeNCrypt / ユーザー名+パスワード方式の VNC サーバーでは
+    `Unable to connect to VNC server.` で即座に失敗します。これは Guacamole の VNC
+    クライアントの制約です。VNC が 1 秒で切れるときは、サーバー側の認証方式
+    (VNC パスワードか、VeNCrypt / MS-Logon か) を確認してください。
+
+### ドキュメント
+
+- README (8 言語) と Wiki のトラブルシューティングに、RDP の
+  `Security negotiation failed (wrong security type?)` と VNC の認証方式の項目を追加しました。
+- 配布ファイル名とバージョン表記を 1.1.8 に更新しました。
+
 ## [1.1.7] - 2026-12-08
 
 管理コンソールの Origin / Referer 制限を削除し、接続画面のカードを大きく折りたためるようにしました。

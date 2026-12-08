@@ -122,7 +122,11 @@ func Default() *Mapping {
 					{Name: "port", Value: "3389"},
 					{Name: "username", Value: ""},
 					{Name: "password", Value: ""},
-					{Name: "security", Value: "nla"},
+					// No "security" here: the Guacamole/FreeRDP default is to
+					// negotiate with the server (NLA when it is offered and
+					// required, TLS otherwise). Pinning NLA makes servers that
+					// do not accept it fail in well under a second with
+					// "Security negotiation failed (wrong security type?)".
 					{Name: "ignore-cert", Value: "true"},
 					{Name: "resize-method", Value: "display-update"},
 					{Name: "color-depth", Value: "32"},

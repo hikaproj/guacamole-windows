@@ -30,25 +30,37 @@ WSL も Docker も使わず、公式の `guacamole.war` を Windows ネイティ
 3. 続いて Tomcat が `guacamole.war` を展開し、`guacd` に接続します。
 4. ブラウザで `http://127.0.0.1:38080/guacamole/` を開くと、接続の一覧が表示されます。
 
-## この版 (v1.1.7) のポイント
+## この版 (v1.1.8) のポイント
 
-管理コンソールの Origin / Referer 制限を削除しました。
+RDP が 1 秒もたたずに切れる原因を特定して修正しました。
 
-- **「別のサイトからの操作は拒否しました (Origin が管理コンソールのアドレスと一致しません)」を廃止。**
-  v1.1.4〜v1.1.6 は、状態を変える POST の `Origin` / `Referer` / `Sec-Fetch-Site` を Host と
-  照合し、一致しなければ 403 を返していました。ブラウザのフォーム送信 (`Origin: null`)、
-  ローカルの HTTP フィルター、リバースプロキシなど、環境によって正しい操作まで弾かれました。
-  v1.1.7 はこれらを理由に要求を拒否しません。`Origin: null`、別サイトの Origin、
-  `Sec-Fetch-Site: cross-site`、別ホスト名の `Host`、`X-Forwarded-Host` / `Forwarded` の
-  いずれでも、画面と操作はそのまま動きます。保護は待ち受けアドレス (公開範囲) と、
-  起動ごとに変わるフォームトークンです。トークンなし・不一致の状態変更は従来どおり 403 です。
+- **RDP のセキュリティモードが NLA 固定で保存されていた。** v1.1.7 までは、管理コンソールで
+  新しく作る RDP 接続に `security=nla` を必ず書き込んでいました (サンプル接続も同じ)。
+  FreeRDP はサーバーとネゴシエーションする前に NLA を要求するため、NLA を受け付けない
+  サーバー (xrdp、NLA を無効にした Windows、macOS など) は接続要求をその場で拒否し、guacd は
+  0.4 秒ほどで `RDP server closed/refused connection: Security negotiation failed
+  (wrong security type?)` を出して切断していました。ポートは開いていて他のクライアントからは
+  繋がるのに GuacWin だけ即座に戻る、という症状になります。
+- **既定を「既定 (any) = サーバーとネゴシエーション」に変更。** サーバーが NLA を要求すれば
+  そのまま NLA、TLS だけなら TLS、どちらも無ければ RDP 暗号化を使います。NLA が必要な
+  Windows サーバーでも従来どおり繋がります。
+- **既存の `security=nla` は起動時に自動で外します。** `nla-ext` / `tls` / `rdp` /
+  `vmconnect` など明示的に選んだ値はそのまま残します。外した接続名はログに 1 行ずつ出ます。
+- **VNC の切り分け結果を明記。** パスワード認証 (VncAuth) の VNC サーバーへは、アプライアンス
+  経由でも画面が届くことを TigerVNC で確認しました。パスワード違いや VeNCrypt / MS-Logon の
+  サーバーでは `Unable to connect to VNC server.` で即座に失敗します (Guacamole の VNC
+  クライアントの制約)。VNC が 1 秒で切れるときは、サーバー側の認証方式とパスワードを
+  確認してください。
 
-### アプライアンスの SSH ターミナル
+### v1.1.7 の修正
 
-- **SSH / Telnet / Kubernetes のターミナルが起動できなかった問題を修正。** アプライアンスに
-  フォントが無く、`Unable to set initial font` で接続が中断していました。`font-dejavu` を
-  同梱しました。あわせて `devtmpfs` の後に `/dev/pts` を作らず `devpts` をマウントしていた
-  ため PTY を作れなかった問題 (`PTY request failed` / `Unable to allocate PTY`) も直しました。
+- 管理コンソールの Origin / Referer / Sec-Fetch-Site / Host による拒否を廃止しました
+  (保護は待ち受けアドレスとフォームトークンのみ)。`Origin: null`、別サイトの Origin、
+  `Sec-Fetch-Site: cross-site`、別ホスト名の `Host` でも画面と操作はそのまま動きます。
+- SSH / Telnet / Kubernetes のターミナルが起動できなかった問題を修正しました。アプライアンスに
+  フォントが無く `Unable to set initial font` で接続が中断していました (`font-dejavu` を同梱)。
+  あわせて `devtmpfs` の後に `/dev/pts` を作らず `devpts` をマウントしていたため PTY を
+  作れなかった問題 (`PTY request failed` / `Unable to allocate PTY`) も直しました。
   古いアプライアンスは `guacwin vm prepare --force` で入れ直してください。
 
 ### v1.1.6 までの修正

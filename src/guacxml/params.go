@@ -161,7 +161,7 @@ func rdpProtocol() Protocol {
 			{
 				Label: "セキュリティ / 証明書",
 				Fields: []Field{
-					sel("security", "セキュリティモード", "接続の暗号化と認証方式です。通常は NLA (ネットワークレベル認証) を使います。", "nla",
+					sel("security", "セキュリティモード", "接続の暗号化と認証方式です。既定はサーバーとのネゴシエーション (any) で、サーバーが NLA を要求すれば NLA、TLS だけなら TLS を使います。NLA 固定にすると、NLA に対応していないサーバー (xrdp や NLA を無効にした Windows など) では「Security negotiation failed (wrong security type?)」で即座に失敗します。", "",
 						[]Option{{Value: "", Label: "既定 (any)"}, opt("any"), opt("nla"), opt("nla-ext"), opt("tls"), opt("vmconnect"), opt("rdp")}),
 					Field{Name: "ignore-cert", Label: "サーバー証明書を無視", Description: "検証できない証明書でも接続します。自己署名証明書の社内サーバー向けです。", Type: "checkbox", Default: "true"},
 					check("cert-tofu", "初回の証明書を信頼 (TOFU)", "最初に見た証明書を記憶し、以降は同じ証明書だけを許可します。"),

@@ -623,9 +623,26 @@ func (s *Supervisor) startTomcat() error {
 	// The Guacamole client cannot encode a connection name with Japanese in it;
 	// warn at every start so an existing user-mapping.xml is noticed even when
 	// the console is never opened.
+	//
+	// The same pass releases the security=nla that GuacWin 1.1.7 and older wrote
+	// into every new RDP connection. A server that does not accept NLA (xrdp, a
+	// Windows host with NLA off, macOS) closes such a connection in under a
+	// second with "Security negotiation failed (wrong security type?)". With the
+	// parameter gone, FreeRDP negotiates and still uses NLA whenever the server
+	// requires it, so nothing is lost where NLA does work.
 	if m, err := guacxml.Load(cfg.UserMappingPath()); err == nil {
 		for _, line := range m.NameIssueLines() {
 			s.bus.Addf("[guacwin] 警告: %s", line)
+		}
+		if changed := m.ReleasePinnedNLA(); len(changed) > 0 {
+			if err := m.Save(cfg.UserMappingPath()); err != nil {
+				s.bus.Addf("[guacwin] 警告: 接続 %s のセキュリティモードを既定に戻せませんでした: %v",
+					strings.Join(changed, ", "), err)
+			} else {
+				for _, name := range changed {
+					s.bus.Addf("[guacwin] 接続 %q のセキュリティモードを NLA 固定から「既定 (サーバーとネゴシエーション)」に戻しました", name)
+				}
+			}
 		}
 	}
 	cmd, err := tomcat.Command(cfg)
