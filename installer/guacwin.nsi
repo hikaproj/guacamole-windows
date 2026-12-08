@@ -720,6 +720,10 @@ Section "-ApplySilentAutoStart"
   ${EndIf}
   ${If} $AutoStartService == "1"
     Call InstallGuacWinService
+    ${If} $AutoMode == "before_logon_delayed"
+      nsExec::ExecToLog '"$INSTDIR\guacwin.exe" autostart apply --mode before_logon_delayed --delay $AutoDelay --save --scope all'
+      Pop $0
+    ${EndIf}
   ${EndIf}
   silent_done:
 SectionEnd
@@ -1287,6 +1291,14 @@ Function AutoStartPageLeave
   ${If} $AutoStartService == "1"
     DetailPrint "Windows サービス GuacWin を登録して開始しています"
     Call InstallGuacWinService
+    ; Registering recreates the service, which resets its start type to
+    ; "auto". Put the chosen timing back so "delayed automatic" survives the
+    ; combination of that radio button and this checkbox.
+    ${If} $AutoMode == "before_logon_delayed"
+      DetailPrint "サービスの開始方法を「遅延自動開始」に戻しています"
+      nsExec::ExecToLog '"$INSTDIR\guacwin.exe" autostart apply --mode before_logon_delayed --delay $AutoDelay --save --scope all'
+      Pop $0
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
