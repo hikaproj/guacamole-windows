@@ -44,12 +44,10 @@ SetCompressor /SOLID lzma
 !define MUI_ABORTWARNING
 !define MUI_LANGDLL_ALLLANGUAGES
 
-!define MUI_FINISHPAGE_RUN          "$INSTDIR\guacwin.exe"
-!define MUI_FINISHPAGE_RUN_TEXT     "$(FINISH_RUN_TEXT)"
-!define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_SHOWREADME   "$INSTDIR\README.md"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(FINISH_README_TEXT)"
-!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+; The finish page is a custom page (FinishPageShow below) instead of
+; MUI_PAGE_FINISH: MUI only offers one "run something" checkbox, and GuacWin
+; needs two independent ones - the management console and the auto-start
+; settings app - next to the README link.
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -70,6 +68,12 @@ RequestExecutionLevel admin
 Var SkipRuntime
 Var CleanRuntime
 Var RuntimeFailed
+Var FinishRun
+Var FinishAutoStart
+Var FinishReadme
+Var FinishRunBox
+Var FinishAutoStartBox
+Var FinishReadmeBox
 Var OldRoot
 Var PrevVersion
 Var PrevMode
@@ -134,7 +138,7 @@ Page custom ConsolePageShow ConsolePageLeave
 Page custom NetworkPageShow NetworkPageLeave
 Page custom AutoStartPageShow AutoStartPageLeave
 Page custom RuntimeNoteShow RuntimeNoteLeave
-!insertmacro MUI_PAGE_FINISH
+Page custom FinishPageShow FinishPageLeave
 
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -623,15 +627,46 @@ Section "$(SEC_FIREWALL_NAME)" SEC_FIREWALL
 SectionEnd
 
 Section /o "$(SEC_SERVICE_NAME)" SEC_SERVICE
+  Call InstallGuacWinService
+SectionEnd
+
+; ---------------------------------------------------------------------------
+; Register the Windows service
+;
+; Every place that installs the service (this section, the auto-start page and a
+; silent install with /START_SERVICE) calls this one function, so there is one
+; command line and one log. --root is passed explicitly: the launcher then never
+; has to guess its installation folder from its own path, which is what an
+; upgrade and a per-user install get wrong.
+;
+; The output goes to installer\service-install.log because nsExec only shows it
+; in the details pane of an interactive run; a person who reports "the service
+; could not be registered" can attach the file instead of guessing.
+; ---------------------------------------------------------------------------
+Function InstallGuacWinService
   DetailPrint "Windows サービス GuacWin を登録しています"
-  ; guacwin.exe service install stops and removes an existing registration
-  ; first, so this also works when the service is already there or running.
-  nsExec::Exec '"$INSTDIR\guacwin.exe" service install'
+  nsExec::ExecToStack '"$INSTDIR\guacwin.exe" service install --root "$INSTDIR"'
+  Pop $0
+  Pop $1
+  FileOpen $2 "$INSTDIR\installer\service-install.log" w
+  FileWrite $2 "$1"
+  FileClose $2
+  ${If} $0 != 0
+    DetailPrint "サービスの登録に失敗しました (終了コード $0)。詳細: $INSTDIR\installer\service-install.log"
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(SERVICE_INSTALL_FAILED)"
+    ${EndIf}
+    Goto service_done
+  ${EndIf}
+  ; Start it now: a service that is registered but stopped leaves Guacamole down
+  ; until the next boot, which looks like a broken installation.
+  nsExec::ExecToLog '"$INSTDIR\guacwin.exe" service start'
   Pop $0
   ${If} $0 != 0
-    DetailPrint "サービスの登録に失敗しました (終了コード $0)。管理者として実行しているか確認してください。"
+    DetailPrint "サービスの開始に失敗しました (終了コード $0)。スタートメニューの GuacWin 自動起動設定から開始できます。"
   ${EndIf}
-SectionEnd
+  service_done:
+FunctionEnd
 
 ; Applies /CONSOLE_BIND=... for a silent install. The interactive install runs
 ; the same command from the console exposure page, after the files are in place.
@@ -670,7 +705,7 @@ Section "-ApplySilentAutoStart"
     ; leave Guacamole down until someone logs on.
     ${If} $OldServiceRunning == "1"
       DetailPrint "アップグレード前に動作していた Windows サービス GuacWin を開始します"
-      nsExec::ExecToLog '"$SYSDIR\sc.exe" start GuacWin'
+      nsExec::ExecToLog '"$INSTDIR\guacwin.exe" service start'
       Pop $0
     ${EndIf}
     Goto silent_done
@@ -684,10 +719,7 @@ Section "-ApplySilentAutoStart"
     ${EndIf}
   ${EndIf}
   ${If} $AutoStartService == "1"
-    nsExec::ExecToLog '"$INSTDIR\guacwin.exe" service install'
-    Pop $0
-    nsExec::Exec '"$SYSDIR\sc.exe" start GuacWin'
-    Pop $0
+    Call InstallGuacWinService
   ${EndIf}
   silent_done:
 SectionEnd
@@ -1247,17 +1279,14 @@ Function AutoStartPageLeave
     ; Guacamole is available again without a manual start.
     ${If} $OldServiceRunning == "1"
       DetailPrint "実行中だった Windows サービス GuacWin を開始し直します"
-      nsExec::ExecToLog '"$SYSDIR\sc.exe" start GuacWin'
+      nsExec::ExecToLog '"$INSTDIR\guacwin.exe" service start'
       Pop $0
     ${EndIf}
   ${EndIf}
 
   ${If} $AutoStartService == "1"
     DetailPrint "Windows サービス GuacWin を登録して開始しています"
-    nsExec::ExecToLog '"$INSTDIR\guacwin.exe" service install'
-    Pop $0
-    nsExec::ExecToLog '"$SYSDIR\sc.exe" start GuacWin'
-    Pop $0
+    Call InstallGuacWinService
   ${EndIf}
 FunctionEnd
 
@@ -1327,6 +1356,91 @@ Function RuntimeNoteOpenLog
     ExecShell "open" "notepad.exe" "$DataDir\GuacWin\logs\fetch-runtime.log"
   ${Else}
     MessageBox MB_OK|MB_ICONINFORMATION "ログはまだありません。実行環境の取得を実行すると作成されます。"
+  ${EndIf}
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Finish page
+;
+; Two launches are offered here and they are separate on purpose: the management
+; console (what most people want after an installation) and guacwin-autostart.exe
+; (the window that sets the Windows service and the auto-start timing). MUI's
+; finish page can only run one program, so the page is built by hand. The
+; checkbox state is read in FinishPageLeave, which runs when the person presses
+; the close button, so nothing starts while the page is still open.
+; ---------------------------------------------------------------------------
+Function FinishPageShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "$(FINISH_TITLE)" "$(FINISH_SUBTITLE)"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 30u "$(FINISH_TEXT)"
+  Pop $0
+
+  ${NSD_CreateCheckBox} 0 34u 100% 12u "$(FINISH_RUN_TEXT)"
+  Pop $FinishRunBox
+  ${NSD_SetState} $FinishRunBox ${BST_UNCHECKED}
+
+  ${NSD_CreateCheckBox} 0 50u 100% 12u "$(FINISH_AUTOSTART_TEXT)"
+  Pop $FinishAutoStartBox
+  ${NSD_SetState} $FinishAutoStartBox ${BST_UNCHECKED}
+
+  ${NSD_CreateCheckBox} 0 66u 100% 12u "$(FINISH_README_TEXT)"
+  Pop $FinishReadmeBox
+  ${NSD_SetState} $FinishReadmeBox ${BST_UNCHECKED}
+
+  ${NSD_CreateLabel} 0 86u 100% 46u "$(FINISH_HINT)"
+  Pop $0
+
+  ; A finish page has no "back" step and its only way forward is the close
+  ; button, so the wizard buttons are arranged the same way MUI does it.
+  GetDlgItem $0 $HWNDPARENT 3
+  EnableWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^CloseBtn)"
+
+  nsDialogs::Show
+FunctionEnd
+
+Function FinishPageLeave
+  StrCpy $FinishRun "0"
+  StrCpy $FinishAutoStart "0"
+  StrCpy $FinishReadme "0"
+
+  ${NSD_GetState} $FinishRunBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $FinishRun "1"
+  ${EndIf}
+  ${NSD_GetState} $FinishAutoStartBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $FinishAutoStart "1"
+  ${EndIf}
+  ${NSD_GetState} $FinishReadmeBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $FinishReadme "1"
+  ${EndIf}
+
+  ${If} $FinishRun == "1"
+    DetailPrint "管理コンソールを起動します"
+    Exec '"$INSTDIR\guacwin.exe"'
+  ${EndIf}
+  ${If} $FinishAutoStart == "1"
+    DetailPrint "自動起動設定 (guacwin-autostart.exe) を開きます"
+    ; The settings app asks for administrator rights in its own manifest, so it
+    ; is started through the shell. Exchanging the value of $0 is not needed:
+    ; the installer is already elevated and the child inherits that.
+    ExecShell "open" "$INSTDIR\guacwin-autostart.exe"
+  ${EndIf}
+  ${If} $FinishReadme == "1"
+    ExecShell "open" "$INSTDIR\README.md"
   ${EndIf}
 FunctionEnd
 

@@ -41,7 +41,9 @@ GuacWin 1.0.7 環境チェック
 | 症状 | 確認すること |
 | --- | --- |
 | UAC で「いいえ」を押した | 何も変更されません。`guacwin-autostart.exe` をもう一度開いて「はい」 |
-| サービスが開始しない | `sc.exe query GuacWin` の STATE と、イベントビューアーの Windows ログ |
+| サービスが開始しない | `sc.exe query GuacWin` の STATE と、イベントビューアーの Windows ログ。開始方法が「無効」になっていないかも確認します |
+| インストーラーで「Windows サービス GuacWin を登録できませんでした」と出る | v1.1.9 で、登録は `sc.exe` ではなく Windows のサービス API を直接呼ぶようにしました (パスに空白があっても崩れず、32bit のインストーラーからでも 64bit のサービス マネージャーに届きます)。Windows が返した内容は `インストール先\installer\service-install.log` に残ります。権限不足 (`FAILED 5` / アクセス拒否) のときだけ「管理者として実行」が必要で、削除待ち (1072)・既に存在 (1073)・タイムアウトは時間をおけば通ります。スタートメニューの「GuacWin 自動起動設定」からも登録できます |
+| 管理者として開いているのに「管理者権限がありません」と出る | v1.1.9 で修正しました。v1.1.8 までは管理者グループの SID を作る `AllocateAndInitializeSid` に引数が 1 つ足りず、スタックの内容しだいで「管理者ではない」と判定されることがありました。v1.1.9 は昇格トークン (`TokenElevation`) と所属グループの両方を見て、読めなかったときは「読めませんでした」と理由をログに出します |
 | ログオン後にトレイが出ない | HKCU の `Software\Microsoft\Windows\CurrentVersion\Run` の `GuacWin` |
 | 設定と OS が一致しない | 管理コンソールの「設定」で「管理者権限で適用」、または `guacwin-autostart.exe` で「適用して保存」 |
 | ローカルユーザー版で ProgramData のエラー | データは `%LOCALAPPDATA%\GuacWin` です。`.userinstall` があるか確認 |

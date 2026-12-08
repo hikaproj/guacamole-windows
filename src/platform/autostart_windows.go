@@ -279,8 +279,8 @@ func ensureServiceRegistration(mode, exePath, root string, log *strings.Builder)
 	if mode == "before_logon_delayed" {
 		start = "delayed-auto"
 	}
-	out, err := Run("sc.exe", "config", ServiceName, "start=", start)
-	log.Write(out)
+	msg, err := SetServiceStartMode(start)
+	fmt.Fprintln(log, msg)
 	if err != nil {
 		return fmt.Errorf("サービスの開始タイミングを %s に変更できません: %w", start, err)
 	}

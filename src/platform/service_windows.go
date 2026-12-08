@@ -176,59 +176,44 @@ func waitServiceStopped(timeout time.Duration) {
 	}
 }
 
-// InstallService registers the Windows service with sc.exe. The command line
-// points back at this executable in service-run mode.
+// InstallService registers the Windows service. The command line points back at
+// this executable in service-run mode.
 //
 // It can be called on a machine where GuacWin is already registered (an
 // upgrade or a repeated install): the old service is stopped and deleted
-// first, and the registration is retried once after the Service Control
-// Manager has released the old name. That removes the 1073 "service already
-// exists" error a plain "sc create" returned.
+// first, and the registration retried while the Service Control Manager is
+// still releasing the old name (1072/1073).
+//
+// The registration itself goes through the Service Control Manager API rather
+// than "sc.exe": the API takes the path as a single string, so a folder with a
+// space in it ("C:\Program Files\GuacWin") cannot be split again, and a 32-bit
+// installer process reaches the same 64-bit SCM as a 64-bit one.
 func InstallService(exePath, root string) (string, error) {
-	binPath := fmt.Sprintf(`"%s" service-run --root "%s"`, exePath, root)
+	binPath := ServiceBinPath(exePath, root)
 	var log strings.Builder
+	fmt.Fprintf(&log, "サービスに登録するコマンド: %s\r\n", binPath)
 
 	if text, ok := serviceInfo(); ok {
 		log.WriteString(text)
 		log.WriteString("\r\n")
-		out, _ := Run("sc.exe", "stop", ServiceName)
-		log.Write(out)
-		waitServiceStopped(25 * time.Second)
-		out, _ = Run("sc.exe", "delete", ServiceName)
-		log.Write(out)
-		if !waitServiceGone(25 * time.Second) {
-			log.WriteString("サービス GuacWin の削除待ちがタイムアウトしました。登録を再試行します。\r\n")
+		if err := stopServiceAPI(); err != nil {
+			fmt.Fprintf(&log, "既存サービスを停止できませんでした: %v\r\n", err)
 		}
+		waitServiceStopped(25 * time.Second)
+		if err := deleteServiceAPI(); err != nil {
+			fmt.Fprintf(&log, "既存サービスを削除できませんでした: %v\r\n", err)
+		}
+		waitServiceGone(25 * time.Second)
 	}
 
-	create := func() ([]byte, error) {
-		return Run("sc.exe", "create", ServiceName,
-			"binPath=", binPath,
-			"start=", "auto",
-			"DisplayName=", ServiceDisplayName,
-		)
+	if err := installServiceAPI(binPath, &log); err != nil {
+		return log.String(), err
 	}
-	out, err := create()
-	log.Write(out)
-	if err != nil {
-		// The name can still be held for a moment on a busy machine; try once
-		// more after asking the SCM to remove it again.
-		if _, stillThere := serviceInfo(); stillThere {
-			Run("sc.exe", "stop", ServiceName)
-			waitServiceStopped(10 * time.Second)
-			Run("sc.exe", "delete", ServiceName)
-			waitServiceGone(10 * time.Second)
-			out, err = create()
-			log.Write(out)
-		}
-	}
-	if err != nil {
-		return log.String(), fmt.Errorf("サービスを登録できません: %w", err)
-	}
-	// A missing description is not fatal.
-	if out, derr := Run("sc.exe", "description", ServiceName,
-		"GuacWin - Windows native Apache Guacamole runner (guacd appliance + Tomcat)"); derr == nil {
-		log.Write(out)
+	if err := configureServiceAPI("auto", false,
+		"GuacWin - Windows native Apache Guacamole runner (guacd appliance + Tomcat)"); err != nil {
+		// A missing description or delayed-start flag is not fatal: the service
+		// is registered and starts at boot.
+		fmt.Fprintf(&log, "サービスの設定を書き込めませんでした: %v\r\n", err)
 	}
 	return log.String(), nil
 }
@@ -237,36 +222,76 @@ func InstallService(exePath, root string) (string, error) {
 // installed is not an error: installers and the uninstaller can call it
 // unconditionally.
 func UninstallService() (string, error) {
-	if _, ok := serviceInfo(); !ok {
+	exists, err := serviceExists()
+	if err != nil || !exists {
 		return "サービス GuacWin は登録されていません。", nil
 	}
-	Run("sc.exe", "stop", ServiceName)
+	var log strings.Builder
+	if err := stopServiceAPI(); err != nil {
+		fmt.Fprintf(&log, "停止: %v\r\n", err)
+	}
 	waitServiceStopped(20 * time.Second)
-	out, err := Run("sc.exe", "delete", ServiceName)
-	if err != nil {
-		return string(out), err
+	if err := deleteServiceAPI(); err != nil {
+		return log.String(), scmError("サービスを削除できません", err)
 	}
 	waitServiceGone(20 * time.Second)
-	return string(out), nil
+	log.WriteString("サービス GuacWin を削除しました。")
+	return log.String(), nil
 }
 
 // StartServiceByName starts a registered service.
 func StartServiceByName() (string, error) {
-	out, err := Run("sc.exe", "start", ServiceName)
-	return string(out), err
+	if err := startServiceAPI(); err != nil {
+		if errnoOf(err) == errorServiceAlreadyRunning {
+			return "サービス GuacWin は既に実行中です。", nil
+		}
+		return fmt.Sprintf("開始: %v", err), scmError("サービス GuacWin を開始できません", err)
+	}
+	return "サービス GuacWin を開始しました。", nil
 }
 
 // StopServiceByName stops a registered service.
 func StopServiceByName() (string, error) {
-	out, err := Run("sc.exe", "stop", ServiceName)
-	return string(out), err
+	if err := stopServiceAPI(); err != nil {
+		if errnoOf(err) == errorServiceNotActive || errnoOf(err) == errorServiceDoesNotExist {
+			return "サービス GuacWin は停止しています。", nil
+		}
+		return fmt.Sprintf("停止: %v", err), scmError("サービス GuacWin を停止できません", err)
+	}
+	waitServiceStateAPI(svcStatusStopped, 20*time.Second)
+	return "サービス GuacWin を停止しました。", nil
 }
 
-// QueryService prints the service state as reported by sc.exe.
+// QueryService prints the service state as reported by the SCM.
 func QueryService() (string, error) {
-	out, err := Run("sc.exe", "query", ServiceName)
-	text := strings.TrimSpace(string(out))
-	return text, err
+	state, err := queryServiceStateAPI()
+	if err != nil {
+		if errnoOf(err) == errorServiceDoesNotExist {
+			return "サービス GuacWin は登録されていません。", err
+		}
+		return fmt.Sprintf("%v", err), err
+	}
+	return fmt.Sprintf("サービス GuacWin: %s", serviceStateName(state)), nil
+}
+
+func serviceStateName(state uint32) string {
+	switch state {
+	case svcStatusStopped:
+		return "STOPPED (停止)"
+	case 0x00000002:
+		return "START_PENDING (開始中)"
+	case 0x00000003:
+		return "STOP_PENDING (停止中)"
+	case svcStatusRunning:
+		return "RUNNING (実行中)"
+	case 0x00000005:
+		return "CONTINUE_PENDING"
+	case 0x00000006:
+		return "PAUSE_PENDING"
+	case 0x00000007:
+		return "PAUSED"
+	}
+	return fmt.Sprintf("状態コード %d", state)
 }
 
 // SetServiceStartMode changes how the Service Control Manager starts GuacWin.
@@ -284,14 +309,13 @@ func SetServiceStartMode(mode string) (string, error) {
 	default:
 		return "", fmt.Errorf("不明な開始方法です: %q", mode)
 	}
-	if _, ok := serviceInfo(); !ok {
+	if exists, err := serviceExists(); err != nil || !exists {
 		return "", fmt.Errorf("サービス %s は登録されていません", ServiceName)
 	}
-	out, err := Run("sc.exe", "config", ServiceName, "start=", mode)
-	if err != nil {
-		return string(out), fmt.Errorf("サービスの開始方法を %s に変更できません: %w", mode, err)
+	if err := configureServiceAPI(mode, mode == "delayed-auto", ""); err != nil {
+		return "", fmt.Errorf("サービスの開始方法を %s に変更できません: %w", mode, err)
 	}
-	return string(out), nil
+	return fmt.Sprintf("サービスの開始方法を %s に変更しました。", mode), nil
 }
 
 // ServiceSupported always reports true on Windows.

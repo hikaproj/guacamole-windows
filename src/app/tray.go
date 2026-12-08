@@ -291,6 +291,7 @@ func runService(args []string) int {
 	case "install":
 		if !platform.IsAdmin() {
 			fmt.Fprintln(os.Stderr, "サービスの登録には管理者権限が必要です。PowerShell を管理者として実行してください。")
+			fmt.Fprintln(os.Stderr, platform.AdminEvidence().Explain())
 			return 1
 		}
 		cfg, err := loadConfig(o)
@@ -306,20 +307,30 @@ func runService(args []string) int {
 		out, err := platform.InstallService(exe, cfg.Root)
 		fmt.Print(out)
 		if err != nil {
-			fatal(err)
+			// Say which kind of failure this is: only an access denial means
+			// "run as administrator", while a busy or locked service needs a
+			// moment, not more rights.
+			fail := platform.ClassifyServiceFailure(out, err)
+			fatal(fmt.Errorf("%s (%v)", fail.Label(), err))
 			return 1
 		}
 		fmt.Println("サービスを登録しました。'guacwin service start' または services.msc で開始できます。")
 	case "uninstall", "remove":
 		if !platform.IsAdmin() {
 			fmt.Fprintln(os.Stderr, "サービスの削除には管理者権限が必要です。")
+			fmt.Fprintln(os.Stderr, platform.AdminEvidence().Explain())
 			return 1
 		}
 		_, _ = platform.StopServiceByName()
 		out, err := platform.UninstallService()
 		fmt.Print(out)
 		if err != nil {
-			fatal(err)
+			fail := platform.ClassifyServiceFailure(out, err)
+			if fail == platform.ServiceFailureNotRegistered {
+				fmt.Println("サービス GuacWin は登録されていません。")
+				return 0
+			}
+			fatal(fmt.Errorf("%s (%v)", fail.Label(), err))
 			return 1
 		}
 		fmt.Println("サービスを削除しました。")
@@ -327,14 +338,24 @@ func runService(args []string) int {
 		out, err := platform.StartServiceByName()
 		fmt.Print(out)
 		if err != nil {
-			fatal(err)
+			fail := platform.ClassifyServiceFailure(string(out), err)
+			if fail == platform.ServiceFailureAlreadyRunning {
+				fmt.Println("サービス GuacWin は既に実行中です。")
+				return 0
+			}
+			fatal(fmt.Errorf("%s (%v)", fail.Label(), err))
 			return 1
 		}
 	case "stop":
 		out, err := platform.StopServiceByName()
 		fmt.Print(out)
 		if err != nil {
-			fatal(err)
+			fail := platform.ClassifyServiceFailure(string(out), err)
+			if fail == platform.ServiceFailureNotRunning || fail == platform.ServiceFailureNotRegistered {
+				fmt.Println("サービス GuacWin は停止しています。")
+				return 0
+			}
+			fatal(fmt.Errorf("%s (%v)", fail.Label(), err))
 			return 1
 		}
 	case "status":

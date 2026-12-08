@@ -53,6 +53,10 @@ func OpenBrowser(url string) error {
 // IsAdmin reports whether the effective user is root.
 func IsAdmin() bool { return false }
 
+// AdminEvidence reports no elevation outside Windows; service operations are
+// unavailable there anyway.
+func AdminEvidence() ElevationEvidence { return ElevationEvidence{} }
+
 // DetachConsole is a no-op outside Windows.
 func DetachConsole() {}
 

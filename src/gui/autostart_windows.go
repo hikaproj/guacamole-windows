@@ -374,8 +374,12 @@ func Run(args []string) int {
 	}
 	// Read the Windows state in the background, after the window is visible.
 	w.loadStatus()
-	if !platform.IsAdmin() {
-		w.appendLog("警告: 管理者権限がありません。サービス操作は失敗します。")
+	if evidence := platform.AdminEvidence(); !evidence.IsAdministrator() {
+		w.appendLog("注意: 管理者権限がありません。サービス操作は失敗します。")
+		// Say what was actually read: a token that could not be opened is a
+		// different problem from a process started without UAC approval, and
+		// the old message could not tell them apart.
+		w.appendLog("  " + evidence.Explain())
 	}
 
 	var m msg

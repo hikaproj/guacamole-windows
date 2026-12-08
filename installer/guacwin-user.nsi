@@ -1,4 +1,4 @@
-; ---------------------------------------------------------------------------
+﻿; ---------------------------------------------------------------------------
 ; GuacWin NSIS installer (per user, no administrator rights)
 ;
 ; Build (the payload is staged first by scripts/make-dist.sh or
@@ -41,12 +41,9 @@ SetCompressor /SOLID lzma
 !define MUI_ABORTWARNING
 !define MUI_LANGDLL_ALLLANGUAGES
 
-!define MUI_FINISHPAGE_RUN          "$INSTDIR\guacwin.exe"
-!define MUI_FINISHPAGE_RUN_TEXT     "$(FINISH_RUN_TEXT)"
-!define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_SHOWREADME   "$INSTDIR\README.md"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(FINISH_README_TEXT)"
-!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+; The finish page is a custom page (FinishPageShow below) instead of
+; MUI_PAGE_FINISH: MUI only offers one "run something" checkbox, and this
+; installer needs two - the management console and guacwin-autostart.exe.
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -66,6 +63,12 @@ RequestExecutionLevel user
 Var SkipRuntime
 Var CleanRuntime
 Var RuntimeFailed
+Var FinishRun
+Var FinishAutoStart
+Var FinishReadme
+Var FinishRunBox
+Var FinishAutoStartBox
+Var FinishReadmeBox
 Var OldRoot
 Var PrevVersion
 Var PrevMode
@@ -121,7 +124,7 @@ Page custom ConsolePageShow ConsolePageLeave
 Page custom NetworkPageShow NetworkPageLeave
 Page custom AutoStartPageShow AutoStartPageLeave
 Page custom RuntimeNoteShow RuntimeNoteLeave
-!insertmacro MUI_PAGE_FINISH
+Page custom FinishPageShow FinishPageLeave
 
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -1012,6 +1015,84 @@ Function RuntimeNoteOpenLog
     ExecShell "open" "notepad.exe" "$LOCALAPPDATA\GuacWin\logs\fetch-runtime.log"
   ${Else}
     MessageBox MB_OK|MB_ICONINFORMATION "ログはまだありません。実行環境の取得を実行すると作成されます。"
+  ${EndIf}
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Finish page
+;
+; Same page as the machine wide installer: the management console and
+; guacwin-autostart.exe are separate checkboxes, so the person can open the
+; auto-start settings right away (the settings app asks for administrator rights
+; itself when it has to change the Windows service).
+; ---------------------------------------------------------------------------
+Function FinishPageShow
+  ${If} ${Silent}
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "$(FINISH_TITLE)" "$(FINISH_SUBTITLE)"
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 30u "$(FINISH_TEXT)"
+  Pop $0
+
+  ${NSD_CreateCheckBox} 0 34u 100% 12u "$(FINISH_RUN_TEXT)"
+  Pop $FinishRunBox
+  ${NSD_SetState} $FinishRunBox ${BST_UNCHECKED}
+
+  ${NSD_CreateCheckBox} 0 50u 100% 12u "$(FINISH_AUTOSTART_TEXT)"
+  Pop $FinishAutoStartBox
+  ${NSD_SetState} $FinishAutoStartBox ${BST_UNCHECKED}
+
+  ${NSD_CreateCheckBox} 0 66u 100% 12u "$(FINISH_README_TEXT)"
+  Pop $FinishReadmeBox
+  ${NSD_SetState} $FinishReadmeBox ${BST_UNCHECKED}
+
+  ${NSD_CreateLabel} 0 86u 100% 46u "管理コンソールは http://127.0.0.1:38180/ で開けます。この版は管理者権限なしで動作します (ログオン前の自動起動だけは管理者として設定します)。"
+  Pop $0
+
+  GetDlgItem $0 $HWNDPARENT 3
+  EnableWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^CloseBtn)"
+
+  nsDialogs::Show
+FunctionEnd
+
+Function FinishPageLeave
+  StrCpy $FinishRun "0"
+  StrCpy $FinishAutoStart "0"
+  StrCpy $FinishReadme "0"
+
+  ${NSD_GetState} $FinishRunBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $FinishRun "1"
+  ${EndIf}
+  ${NSD_GetState} $FinishAutoStartBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $FinishAutoStart "1"
+  ${EndIf}
+  ${NSD_GetState} $FinishReadmeBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $FinishReadme "1"
+  ${EndIf}
+
+  ${If} $FinishRun == "1"
+    DetailPrint "管理コンソールを起動します"
+    Exec '"$INSTDIR\guacwin.exe"'
+  ${EndIf}
+  ${If} $FinishAutoStart == "1"
+    DetailPrint "自動起動設定 (guacwin-autostart.exe) を開きます"
+    ExecShell "open" "$INSTDIR\guacwin-autostart.exe"
+  ${EndIf}
+  ${If} $FinishReadme == "1"
+    ExecShell "open" "$INSTDIR\README.md"
   ${EndIf}
 FunctionEnd
 

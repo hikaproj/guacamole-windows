@@ -177,8 +177,9 @@
       </details>
       <div class="form-foot">
         <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
+        <button class="btn" type="submit" formaction="/connections/check">{{icon "shield"}}<span>接続診断</span></button>
         <button class="btn danger" type="submit" formaction="/connections/delete" onclick="return confirm('この接続を削除します。よろしいですか？')">{{icon "trash"}}<span>削除</span></button>
-        <span class="muted small">保存後、Guacamole クライアントを再読み込みすると反映されます。</span>
+        <span class="muted small">保存後、Guacamole クライアントを再読み込みすると反映されます。接続診断は保存済みの設定で、この PC から届くかと VNC の認証方式を確かめます (パスワードは送りません)。</span>
       </div>
     </form>
     </div>

@@ -32,6 +32,7 @@ import (
 	"guacwin/src/consoleclient"
 	"guacwin/src/guacxml"
 	"guacwin/src/logbus"
+	"guacwin/src/netcheck"
 	"guacwin/src/platform"
 	"guacwin/src/session"
 	"guacwin/src/supervisor"
@@ -190,6 +191,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/connections/delete", s.handleDeleteConnection)
 	s.mux.HandleFunc("/connections/rename", s.handleRenameConnection)
 	s.mux.HandleFunc("/connections/fix-loopback", s.handleFixLoopbackConnections)
+	s.mux.HandleFunc("/connections/check", s.handleCheckConnection)
 	s.mux.HandleFunc("/account/save", s.handleSaveAccount)
 	s.mux.HandleFunc("/accounts/add", s.handleAddAccount)
 	s.mux.HandleFunc("/accounts/delete", s.handleDeleteAccount)
@@ -1329,6 +1331,76 @@ func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) 
 	}
 	s.bus.Addf("[guacwin] 接続 %q を削除しました (アカウント %q)", name, user.Username)
 	redirectAccount(w, r, "/connections", user.Username, "接続を削除しました", false)
+}
+
+// handleCheckConnection answers "why does this connection not open" from the
+// management console, without a browser session and without a password.
+//
+// A VNC server names the authentication types it accepts in the first exchange
+// of the protocol, before any password is sent, so the page can say whether
+// Guacamole can speak one of them. That is the difference between "VNC does not
+// connect" and "this server only offers RealVNC's RSA-AES, switch it to a VNC
+// password" - the first sentence left people guessing, the second tells them
+// what to change.
+func (s *Server) handleCheckConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !s.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/connections", "フォームを読み取れませんでした", true)
+		return
+	}
+	m, err := guacxml.Load(s.cfg.UserMappingPath())
+	if err != nil {
+		redirect(w, r, "/connections", err.Error(), true)
+		return
+	}
+	user, accErr := resolveAccount(m, r.FormValue("account"))
+	if accErr != nil {
+		redirect(w, r, "/connections", accErr.Error(), true)
+		return
+	}
+	idx, err := strconv.Atoi(r.FormValue("index"))
+	if err != nil || idx < 0 || idx >= len(user.Connections) {
+		redirect(w, r, "/connections", "確認する接続が見つかりません", true)
+		return
+	}
+	c := user.Connections[idx]
+	host := c.Get("hostname")
+	portText := c.Get("port")
+	if portText == "" {
+		portText = guacxml.DefaultPort(c.Protocol)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || host == "" {
+		redirectAccount(w, r, "/connections", user.Username,
+			fmt.Sprintf("接続 %q のホスト名またはポートが正しくありません", c.Name), true)
+		return
+	}
+
+	timeout := netcheck.DefaultTimeout
+	// 10.0.2.2 is QEMU's name for the Windows host. The management console runs
+	// on that host, so a connection aimed at this PC is checked at 127.0.0.1;
+	// probing 10.0.2.2 from Windows would look at an address that only exists
+	// inside the appliance and report a working connection as unreachable.
+	probeHost, probeNote := host, ""
+	if host == "10.0.2.2" {
+		probeHost = "127.0.0.1"
+		probeNote = " (10.0.2.2 = この PC として 127.0.0.1 を確認)"
+	}
+	var rep netcheck.Report
+	if c.Protocol == "vnc" {
+		rep = netcheck.VNC(probeHost, port, timeout)
+	} else {
+		rep = netcheck.TCP(probeHost, port, timeout)
+	}
+	msg := fmt.Sprintf("%s (%s:%d)%s: %s", c.Name, host, port, probeNote, rep.Verdict)
+	if rep.Detail != "" && !strings.Contains(msg, rep.Detail) {
+		msg += " " + rep.Detail
+	}
+	s.bus.Addf("[guacwin] 接続診断 %q (%s:%d): %s", c.Name, host, port, rep.Verdict)
+	redirectAccount(w, r, "/connections", user.Username, msg, !rep.OK)
 }
 
 // handleRenameConnection changes only the name of one connection. It is used by
