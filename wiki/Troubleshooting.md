@@ -26,7 +26,7 @@ GuacWin 1.0.7 環境チェック
 | --- | --- |
 | 起動は成功するのに Guacamole から接続できない | ダッシュボードの「guacd の応答を確認」を押す。応答なしならゲストで guacd が起動していません。「アプライアンス内のネットワーク診断」で `ip addr` / `route` / DNS を確認 |
 | RDP が 1 秒未満で切れ、ログに `Security negotiation failed (wrong security type?)` と出る | v1.1.8 で修正しました。v1.1.7 までは新しい RDP 接続に `security=nla` を固定で書き込んでいたため、NLA を受け付けないサーバー (xrdp、NLA を無効にした Windows、macOS など) では接続要求の直後に拒否されていました。v1.1.8 は既定を「サーバーとネゴシエーション (any)」にし、既存の `security=nla` は起動時に自動で外します。`nla-ext` / `tls` / `rdp` を明示した接続はそのままです |
-| VNC が 1 秒未満で切れ、ログに `Unable to connect to VNC server.` と出る | VNC サーバーの認証方式を確認してください。Guacamole の VNC クライアントが使えるのは VNC パスワード (VncAuth) と、サーバーが対応していればユーザー名+パスワードです。VeNCrypt / MS-Logon / RealVNC の独自認証だけのサーバーは接続できません。パスワードの入力漏れ・誤りでも同じメッセージで即座に切れます。接続先のホストとポート (`5900` + ディスプレイ番号) も確認してください |
+| VNC がつながらない (`Unable to connect to VNC server.`) | 「接続」ページの各 VNC 接続にある **接続診断** を押してください。サーバーが提示する認証方式を読んで、つながるかどうかをその場で表示します (パスワードは送りません)。v1.1.9 のアプライアンスが使えるのは **認証なし (1)** / **VNC パスワード (2 / VncAuth)** / **TightVNC (16)** です。**RealVNC の暗号化 (RSA-AES / 5・6)** や **UltraVNC の MS-Logon II** だけのサーバーは libvncclient が実装していないため接続できません (RealVNC は「認証: VNC パスワード」「暗号化: オフ/可能ならオン」に変更してください)。**VeNCrypt (19) だけ**のサーバーも、自己署名証明書だと TLS の検証で失敗します (サーバー側で VNC パスワードも有効にしてください)。パスワード違いでも同じメッセージで即座に切れます |
 | 応答テストは成功するのに接続できない | 「アプライアンス内のネットワーク診断」で接続先の IP とポートを指定して `NETTEST` を実行。`127.0.0.1` は `10.0.2.2` に読み替えられます |
 | SSH の接続が `Aborted. See logs.` で切れる | v1.1.7 で修正しました。v1.1.6 までのアプライアンスにはフォントが無く、ターミナルの初期化 (`Unable to set initial font \"monospace\"`) に失敗していました。v1.1.7 のアプライアンスを `guacwin vm prepare --force` で入れ直してください |
 | SSH が `PTY request failed` / `Unable to allocate PTY` で失敗する | v1.1.7 で修正しました。`/init` が `devpts` をマウントできておらず PTY を作れませんでした。v1.1.7 のアプライアンスに入れ直してください |
