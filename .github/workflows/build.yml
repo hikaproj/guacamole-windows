@@ -1,0 +1,105 @@
+name: build
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+      - name: Emoji check
+        run: python3 scripts/check-emoji.py
+
+  build:
+    name: build
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Install NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis zip
+
+      - name: Read the version
+        id: version
+        run: echo "value=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Build the Windows executables
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          commit="${GITHUB_SHA:0:7}"
+          export CGO_ENABLED=0
+          export GOOS=windows
+          export GOARCH=amd64
+          ldflags="-s -w -X guacwin/src/version.Version=${VERSION} -X guacwin/src/version.Commit=${commit} -X guacwin/src/version.Build=actions"
+          mkdir -p dist
+          go build -trimpath -ldflags "${ldflags}" -o dist/guacwin.exe ./src/cmd/guacwin
+          go build -trimpath -ldflags "${ldflags}" -o dist/guacwin-tray.exe ./src/cmd/guacwin-tray
+          ls -l dist/guacwin.exe dist/guacwin-tray.exe
+
+      - name: Build the installer and the distribution archives
+        run: ./scripts/make-dist.sh --skip-exe
+
+      - name: Show the distribution files
+        run: ls -lh dist
+
+      - name: Upload the build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GuacWin-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            dist/guacwin.exe
+            dist/guacwin-tray.exe
+            dist/GuacWin-Setup.exe
+            dist/GuacWin-Portable.zip
+            dist/GuacWin-Installer.zip
+            dist/GuacWin-Full-Source.zip
+
+      - name: Publish the release for a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: GuacWin ${{ steps.version.outputs.value }}
+          generate_release_notes: true
+          files: |
+            dist/GuacWin-Setup.exe
+            dist/GuacWin-Portable.zip
+            dist/GuacWin-Installer.zip
+            dist/GuacWin-Full-Source.zip
