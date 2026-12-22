@@ -1,0 +1,272 @@
+{{define "content"}}
+{{if and .Config.VM.Enabled .LoopbackUses}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>接続先 127.0.0.1 の接続があります</h2>
+      <p class="muted small">guacd は QEMU の仮想マシン内で動くため、127.0.0.1 はこの PC ではなく仮想マシン自身を指します。この PC の RDP/VNC/SSH に接続するには <code>10.0.2.2</code> を指定します</p>
+    </div>
+  </header>
+  <table class="table">
+    <tbody>
+      {{range .LoopbackUses}}
+      <tr><th>{{.Username}}</th><td>{{.Connection}} <span class="muted small">({{.Host}})</span></td></tr>
+      {{end}}
+    </tbody>
+  </table>
+  <form class="form" method="post" action="/connections/fix-loopback">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "restart"}}<span>すべて 10.0.2.2 に変換</span></button>
+      <span class="muted small">LAN 内の IP (192.168.x.x など) とホスト名はそのまま使えます。変換の必要があるのは 127.0.0.1 / localhost だけです。</span>
+    </div>
+  </form>
+</section>
+{{end}}
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "key"}}</span>
+    <div>
+      <h2>アカウント</h2>
+      <p class="muted small">Guacamole クライアントにサインインするアカウントです。アカウントごとに接続先を分けられます</p>
+    </div>
+    <span class="pill idle">{{len .Accounts}} 件</span>
+  </header>
+  <nav class="account-tabs">
+    {{range .Accounts}}
+    <a class="account-tab {{if same .Username $.Account.Username}}active{{end}}" href="/connections?account={{urlquery .Username}}">
+      {{icon "key"}}<span>{{.Username}}</span><small>{{len .Connections}}</small>
+    </a>
+    {{end}}
+  </nav>
+  <form class="form account-form" method="post" action="/account/save">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="account" value="{{.Account.Username}}">
+    <div class="row">
+      <label>
+        <span>ユーザー名</span>
+        <input type="text" name="username" value="{{.Account.Username}}" autocomplete="username" required>
+      </label>
+      <label>
+        <span>新しいパスワード <small class="muted">(空欄なら変更しません)</small></span>
+        <input type="password" name="password" autocomplete="new-password" placeholder="8 文字以上">
+      </label>
+      <label>
+        <span>保存形式</span>
+        <select name="encoding">
+          <option value="plain" {{if not (same .Account.Encoding "sha256")}}selected{{end}}>平文 (確認しやすい)</option>
+          <option value="sha256" {{if same .Account.Encoding "sha256"}}selected{{end}}>SHA-256 ハッシュ</option>
+        </select>
+      </label>
+      <label>
+        <span>ログインセッションの期限</span>
+        <select name="sessionTimeout">
+          <option value="standard" {{if same .AccountSessionMode "standard"}}selected{{end}}>標準に従う ({{.Session.StandardLabel}})</option>
+          <option value="minutes" {{if same .AccountSessionMode "minutes"}}selected{{end}}>個別に指定</option>
+          <option value="unlimited" {{if same .AccountSessionMode "unlimited"}}selected{{end}}>無期限</option>
+        </select>
+      </label>
+      <label class="narrow">
+        <span>個別の分数</span>
+        <input type="number" name="sessionMinutes" min="1" max="525600" value="{{if .AccountSessionMinutes}}{{.AccountSessionMinutes}}{{end}}" placeholder="分 (個別に指定のとき)">
+      </label>
+    </div>
+    <p class="hint">個別の期限を設定すると、Guacamole 本体の全ユーザー共通の期限は、いちばん長い期限まで自動で広げられます (各ユーザーの期限は GuacWin のセッションゲートウェイが適用します)。変更はスタックの再起動後に反映されます。</p>
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
+      <span class="muted small">現在のパスワードは表示できません。平文から SHA-256 へはこのまま変更できます。SHA-256 から平文へ戻すときは新しいパスワードを入力してください。</span>
+    </div>
+  </form>
+  {{if gt (len .Accounts) 1}}
+  <form class="form account-delete" method="post" action="/accounts/delete"
+        onsubmit="return confirm('アカウント {{.Account.Username}} と、そのアカウントの接続をすべて削除します。よろしいですか？')">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="account" value="{{.Account.Username}}">
+    <button class="btn danger small" type="submit">{{icon "trash"}}<span>このアカウントを削除</span></button>
+    <span class="muted small">最後の 1 アカウントは削除できません。</span>
+  </form>
+  {{else}}
+  <p class="muted small account-delete">アカウントは 1 つしかないため削除できません。追加すると、このアカウントを削除できるようになります。</p>
+  {{end}}
+</section>
+
+{{if .NameIssues}}
+<section class="card warn-card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>接続名を半角にしてください</h2>
+      <p class="muted small">次の接続名に、Guacamole が扱えない文字 (日本語など) が含まれています。このままだとログイン後に画面が止まります</p>
+    </div>
+    <span class="pill bad">{{len .NameIssues}} 件</span>
+  </header>
+  <p class="muted small">
+    Guacamole 1.6.0 の XML 認証は接続名をそのまま識別子にし、ブラウザが Base64 化するときに
+    全角文字で失敗します。下の候補を確認して「修正」を押すと、名前だけを半角に変えます
+    (接続先やパラメータは変わりません)。
+  </p>
+  {{range .NameIssues}}
+  <form class="rename-row" method="post" action="/connections/rename">
+    <input type="hidden" name="token" value="{{$.Token}}">
+    <input type="hidden" name="account" value="{{.Username}}">
+    <input type="hidden" name="index" value="{{.ConnectionIndex}}">
+    <div class="rename-who">
+      <strong>{{.Name}}</strong>
+      <small class="muted">アカウント {{.Username}} / 使えない文字 {{.Character}}</small>
+    </div>
+    <input type="text" name="name" value="{{.Suggestion}}" required data-ascii-name>
+    <button class="btn primary small" type="submit">{{icon "save"}}<span>修正</span></button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+
+<section class="stack">
+  <div class="conn-toolbar">
+    <p class="muted small account-context">{{icon "key"}}<span>アカウント <strong>{{.Account.Username}}</strong> の接続 ({{len .Account.Connections}} 件)</span></p>
+    {{if .Account.Connections}}
+    <div class="conn-actions">
+      <button class="btn small" type="button" data-conn-action="open">すべて開く</button>
+      <button class="btn small" type="button" data-conn-action="close">すべて閉じる</button>
+    </div>
+    {{end}}
+  </div>
+  {{range $i, $c := .Account.Connections}}
+  <details class="card conn-card" open data-conn-key="{{$.Account.Username}}/{{$c.Name}}">
+    <summary class="card-head conn-head" title="クリックで開閉">
+      <span class="icon-box">{{icon "display"}}</span>
+      <div class="conn-title">
+        <h2>{{$c.Name}}</h2>
+        <p class="muted small">{{protocolName $c.Protocol}} / {{$c.Summary}}</p>
+      </div>
+      <span class="pill {{$c.Protocol}}">{{$c.Protocol}}</span>
+      <span class="conn-chev">{{icon "chevron"}}</span>
+    </summary>
+    <div class="conn-body">
+    <form class="form" method="post" action="/connections/save">
+      <input type="hidden" name="token" value="{{$.Token}}">
+      <input type="hidden" name="index" value="{{$i}}">
+      <input type="hidden" name="account" value="{{$.Account.Username}}">
+      <div class="row">
+        <label class="grow">
+          <span>接続名</span>
+          <input type="text" name="name" value="{{$c.Name}}" required data-ascii-name>
+          <small class="field-desc">半角英数字と記号のみ。日本語は Guacamole の制約で使えません。</small>
+        </label>
+        <label>
+          <span>プロトコル</span>
+          <select name="protocol" class="proto-select">
+            {{range $.Catalog}}
+            <option value="{{.ID}}" {{if same $c.Protocol .ID}}selected{{end}}>{{.Label}}</option>
+            {{end}}
+          </select>
+        </label>
+      </div>
+      {{template "fields" (fieldsAll $c)}}
+      <details class="pgroup extras">
+        <summary><span>その他のパラメータ</span>{{if customParams $c}}<span class="mark">設定済み</span>{{end}}</summary>
+        <div class="fields">
+          <label class="field">
+            <span class="field-label">独自 / 拡張機能のパラメータ</span>
+            <textarea name="extra" rows="3" spellcheck="false" placeholder="key=value">{{customParams $c}}</textarea>
+            <small class="field-desc">上のフォームにないパラメータを 1 行に 1 つ「名前=値」で指定します。保存しても消えません。</small>
+          </label>
+        </div>
+      </details>
+      <div class="form-foot">
+        <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
+        <button class="btn" type="submit" formaction="/connections/check">{{icon "shield"}}<span>接続診断</span></button>
+        <button class="btn danger" type="submit" formaction="/connections/delete" onclick="return confirm('この接続を削除します。よろしいですか？')">{{icon "trash"}}<span>削除</span></button>
+        <span class="muted small">保存後、Guacamole クライアントを再読み込みすると反映されます。接続診断は保存済みの設定で、この PC から届くかと VNC の認証方式を確かめます (パスワードは送りません)。</span>
+      </div>
+    </form>
+    </div>
+  </details>
+  {{else}}
+  <article class="card empty">
+    {{icon "connections"}}
+    <h2>このアカウントには接続がまだありません</h2>
+    <p class="muted">下のフォームから RDP / VNC / SSH / Telnet / Kubernetes の接続先を追加してください。</p>
+  </article>
+  {{end}}
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "add"}}</span>
+    <div>
+      <h2>接続を追加</h2>
+      <p class="muted small">アカウント {{.Account.Username}} に接続を追加します。プロトコルを選ぶと、そのプロトコルの設定項目に切り替わります</p>
+    </div>
+  </header>
+  <form class="form" method="post" action="/connections/save" id="new-connection">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="index" value="-1">
+    <input type="hidden" name="account" value="{{.Account.Username}}">
+    <div class="row">
+      <label class="grow">
+        <span>接続名</span>
+        <input type="text" name="name" placeholder="例: Office-PC (RDP)" required data-ascii-name>
+        <small class="field-desc">半角英数字と記号のみ。日本語は Guacamole の制約で使えません。</small>
+      </label>
+      <label>
+        <span>プロトコル</span>
+        <select name="protocol" class="proto-select">
+          {{range .Catalog}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+        </select>
+      </label>
+    </div>
+    {{template "fields" (newFields)}}
+    <details class="pgroup extras">
+      <summary><span>その他のパラメータ</span></summary>
+      <div class="fields">
+        <label class="field">
+          <span class="field-label">独自 / 拡張機能のパラメータ</span>
+          <textarea name="extra" rows="3" spellcheck="false" placeholder="key=value"></textarea>
+          <small class="field-desc">上のフォームにないパラメータを 1 行に 1 つ「名前=値」で指定します。</small>
+        </label>
+      </div>
+    </details>
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "add"}}<span>追加</span></button>
+      <span class="muted small">保存後、Guacamole クライアントを再読み込みすると一覧に表示されます。</span>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "key"}}</span>
+    <div>
+      <h2>アカウントを追加</h2>
+      <p class="muted small">ユーザーごとに接続先を分けたいときに追加します。ユーザー名は重複できません</p>
+    </div>
+  </header>
+  <form class="form" method="post" action="/accounts/add">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="row">
+      <label>
+        <span>ユーザー名</span>
+        <input type="text" name="username" autocomplete="off" required>
+      </label>
+      <label>
+        <span>パスワード</span>
+        <input type="password" name="password" autocomplete="new-password" minlength="8" placeholder="8 文字以上" required>
+      </label>
+      <label>
+        <span>保存形式</span>
+        <select name="encoding">
+          <option value="plain" selected>平文 (確認しやすい)</option>
+          <option value="sha256">SHA-256 ハッシュ</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "add"}}<span>追加</span></button>
+      <span class="muted small">追加したアカウントに切り替わり、そのアカウントの接続を編集できます。</span>
+    </div>
+  </form>
+</section>
+{{end}}

@@ -1,0 +1,53 @@
+{
+  "RT_GROUP_ICON": {
+    "APP": {
+      "0000": "../../assets/guacwin.ico"
+    }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "description": "GuacWin",
+        "minimum-os": "win7",
+        "execution-level": "as invoker",
+        "ui-access": false,
+        "auto-elevate": false,
+        "dpi-awareness": "per monitor v2",
+        "long-path-aware": true,
+        "use-common-controls-v6": false
+      }
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0409": {
+        "info": {
+          "0409": {
+            "Comments": "Windows native Apache Guacamole runner",
+            "CompanyName": "Hikaproj",
+            "FileDescription": "GuacWin - Windows native Apache Guacamole runner",
+            "FileVersion": "1.1.0",
+            "InternalName": "guacwin",
+            "LegalCopyright": "Copyright (c) 2026 Hikaproj",
+            "LegalTrademarks": "",
+            "OriginalFilename": "guacwin.exe",
+            "ProductName": "GuacWin",
+            "ProductVersion": "1.1.0"
+          },
+          "0411": {
+            "Comments": "Windows ネイティブ Apache Guacamole ランナー",
+            "CompanyName": "Hikaproj",
+            "FileDescription": "GuacWin - Windows ネイティブ Apache Guacamole ランナー",
+            "FileVersion": "1.1.0",
+            "InternalName": "guacwin",
+            "LegalCopyright": "Copyright (c) 2026 Hikaproj",
+            "LegalTrademarks": "",
+            "OriginalFilename": "guacwin.exe",
+            "ProductName": "GuacWin",
+            "ProductVersion": "1.1.0"
+          }
+        }
+      }
+    }
+  }
+}

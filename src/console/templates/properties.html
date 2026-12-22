@@ -1,0 +1,75 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "sliders"}}</span>
+    <div>
+      <h2>guacamole.properties</h2>
+      <p class="muted small">Guacamole 本体の標準設定です。保存した内容は Tomcat の再起動で反映されます</p>
+    </div>
+    <span class="pill idle">{{.Config.PropertiesPath}}</span>
+  </header>
+  <form class="form" method="post" action="/properties/save">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="prop-list">
+      {{range .PropertyCatalog}}
+      {{$v := index $.PropertyValues .Name}}
+      <div class="prop-row">
+        <div class="prop-text">
+          <label for="prop-{{.Name}}">{{.Label}}</label>
+          <code>{{.Name}}</code>
+          <p class="muted small">{{.Description}}</p>
+        </div>
+        <div class="prop-input">
+          {{if same .Type "checkbox"}}
+          <label class="switch">
+            <input type="checkbox" id="prop-{{.Name}}" name="prop.{{.Name}}" value="true" {{if same $v "true"}}checked{{end}}>
+            <span>有効にする</span>
+          </label>
+          {{else if same .Type "select"}}
+          <select id="prop-{{.Name}}" name="prop.{{.Name}}">
+            {{range .Options}}
+            <option value="{{.Value}}" {{if same $v .Value}}selected{{end}}>{{.Label}}</option>
+            {{end}}
+          </select>
+          {{else}}
+          <input type="{{.Type}}" id="prop-{{.Name}}" name="prop.{{.Name}}" value="{{$v}}" placeholder="{{.Placeholder}}" autocomplete="off" spellcheck="false">
+          {{end}}
+        </div>
+      </div>
+      {{end}}
+    </div>
+
+    <details class="pgroup extras">
+      <summary><span>その他のプロパティ (拡張機能など)</span>{{if .ExtraProperties}}<span class="mark">設定済み</span>{{end}}</summary>
+      <div class="fields">
+        <label class="field">
+          <span class="field-label">追加のプロパティ</span>
+          <textarea name="extra" rows="5" spellcheck="false" placeholder="extension-priority: saml, *">{{.ExtraProperties}}</textarea>
+          <small class="field-desc">上の一覧にないプロパティを 1 行に 1 つ「名前: 値」で指定します。コメントと並び順は保存しても保たれます。</small>
+        </label>
+      </div>
+    </details>
+
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "save"}}<span>設定を保存</span></button>
+      <span class="muted small">空欄にするとそのプロパティを削除し、Guacamole の既定値に戻します。</span>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "info"}}</span>
+    <div>
+      <h2>この画面について</h2>
+      <p class="muted small">Apache Guacamole 1.6.0 の標準オプションをすべて編集できます</p>
+    </div>
+  </header>
+  <ul class="bullets">
+    <li><code>guacd-hostname</code> と <code>guacd-port</code> は、GuacWin が起動する guacd の接続先です。通常は変更しないでください。</li>
+    <li><code>guacd-port</code> を変更すると、QEMU のポートフォワードも同じ番号に合わせます。再起動後に反映されます。</li>
+    <li>クリップボードの制限は接続ごとの <code>disable-copy</code> / <code>disable-paste</code> で設定します。認証は <code>user-mapping.xml</code> (XML 認証) を使っています。</li>
+    <li>コメント行と GuacWin が知らないプロパティは、保存してもそのまま残ります。</li>
+  </ul>
+</section>
+{{end}}

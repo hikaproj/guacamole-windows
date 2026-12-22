@@ -1,0 +1,257 @@
+{{define "content"}}
+<section class="grid three">
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "vm"}}</span>
+      <div>
+        <h2>guacd (QEMU アプライアンス)</h2>
+        <p class="muted small">Alpine Linux 上の公式 guacd</p>
+      </div>
+      <span class="pill {{stateClass .Status.Guacd.State}}" data-state-for="guacd">{{stateLabel .Status.Guacd.State}}</span>
+    </header>
+    <dl class="kv">
+      <dt>待ち受け</dt><dd id="guacd-addr" data-live-net="guacd">{{.Status.GuacdAddr}}</dd>
+      <dt>現在の VM IP</dt><dd id="vm-ip" data-live-net="ip">{{if .Network.LiveIP}}<code>{{.Network.LiveCIDR}}</code>{{else}}<span class="muted">取得中...</span>{{end}}</dd>
+      <dt>ネットワーク</dt><dd>{{.Network.Summary}}</dd>
+      <dt>ゲートウェイ (VM)</dt><dd id="vm-gateway" data-live-net="gateway">{{if .Network.LiveGateway}}<code>{{.Network.LiveGateway}}</code>{{else}}-{{end}}</dd>
+      <dt>DNS (VM)</dt><dd id="vm-dns" data-live-net="dns">{{if .Network.LiveDNS}}<code>{{.Network.LiveDNS}}</code>{{else}}-{{end}}</dd>
+      <dt>VM の確認</dt><dd id="vm-updated" data-live-net="updated" class="muted small">{{if .Network.LiveUpdated}}{{.Network.LiveUpdated}} に VM から取得{{else}}まだ取得していません{{end}}{{if .Network.LiveError}} ({{.Network.LiveError}}){{end}}</dd>
+      <dt>応答テスト</dt><dd id="guacd-probe">{{if .Status.GuacdProbe.Address}}{{if .Status.GuacdProbe.OK}}<span class="pill ok">応答あり</span>{{else}}<span class="pill bad">応答なし</span>{{end}} {{.Status.GuacdProbe.Detail}}{{else}}まだ実行していません{{end}}</dd>
+      <dt>状態の詳細</dt><dd>{{.Status.Guacd.Detail}}</dd>
+      {{if .Status.Guacd.PID}}<dt>PID</dt><dd>{{.Status.Guacd.PID}}</dd>{{end}}
+      {{if .Status.Guacd.Uptime}}<dt>稼働時間</dt><dd>{{.Status.Guacd.Uptime}}</dd>{{end}}
+      <dt>アクセラレータ</dt><dd>{{if .Status.Accel}}{{.Status.Accel}}{{else}}未起動{{end}}</dd>
+    </dl>
+    <div class="actions">
+      <button class="btn small" data-guacd-probe="1">{{icon "network"}}<span>guacd の応答を確認</span></button>
+      <span class="muted small" id="guacd-probe-result"></span>
+    </div>
+  </article>
+
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "server"}}</span>
+      <div>
+        <h2>Tomcat + guacamole.war</h2>
+        <p class="muted small">Windows ネイティブの Servlet コンテナ</p>
+      </div>
+      <span class="pill {{stateClass .Status.Tomcat.State}}" data-state-for="tomcat">{{stateLabel .Status.Tomcat.State}}</span>
+    </header>
+    <dl class="kv">
+      <dt>URL</dt><dd><a href="{{.Status.GuacamoleURL}}" target="_blank" rel="noopener">{{.Status.GuacamoleURL}}</a></dd>
+      <dt>状態の詳細</dt><dd>{{.Status.Tomcat.Detail}}</dd>
+      {{if .Status.Tomcat.PID}}<dt>PID</dt><dd>{{.Status.Tomcat.PID}}</dd>{{end}}
+      {{if .Status.Tomcat.Uptime}}<dt>稼働時間</dt><dd>{{.Status.Tomcat.Uptime}}</dd>{{end}}
+      <dt>ヒープ</dt><dd>{{.Config.Tomcat.HeapMB}} MB</dd>
+    </dl>
+  </article>
+
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "shield"}}</span>
+      <div>
+        <h2>公開範囲</h2>
+        <p class="muted small">既定ではこの PC からのみ接続できます</p>
+      </div>
+    </header>
+    <dl class="kv">
+      <dt>管理コンソール</dt><dd>{{.Status.ConsoleURL}}</dd>
+      <dt>管理コンソールの公開範囲</dt><dd>{{.Console.Label}}{{if .Console.NeedsRestart}} <span class="pill bad">再起動で反映</span>{{end}}</dd>
+      <dt>Guacamole</dt><dd>{{.Config.Tomcat.BindAddr}}:{{.Config.Tomcat.Port}}</dd>
+      <dt>guacd</dt><dd>{{.Status.GuacdAddr}}</dd>
+      <dt>認証</dt><dd>user-mapping.xml (XML 認証)</dd>
+    </dl>
+  </article>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "power"}}</span>
+    <div>
+      <h2>操作</h2>
+      <p class="muted small">起動・停止・再起動はバックグラウンドで実行されます。状態は自動で更新されます</p>
+    </div>
+    <span class="pill {{stateClass .Status.State}}" id="stack-state">{{stateLabel .Status.State}}</span>
+  </header>
+  <div class="actions">
+    <button class="btn primary" data-action="start" data-action-btn="start" {{if or (ne .Status.Busy "") (same .Status.State "running") (same .Status.State "starting") (same .Status.State "restarting") (same .Status.State "stopping")}}disabled{{end}}>{{icon "play"}}<span>起動</span></button>
+    <button class="btn" data-action="stop" data-action-btn="stop" {{if or (ne .Status.Busy "") (not (same .Status.State "running"))}}disabled{{end}}>{{icon "stop"}}<span>停止</span></button>
+    <button class="btn" data-action="restart" data-action-btn="restart" {{if or (ne .Status.Busy "") (not (same .Status.State "running"))}}disabled{{end}}>{{icon "restart"}}<span>再起動</span></button>
+    <button class="btn ghost" data-action="open" data-open="1" data-action-btn="open" {{if or (ne .Status.Busy "") (not (same .Status.State "running"))}}disabled{{end}}>{{icon "open"}}<span>ブラウザで開く</span></button>
+    <span class="spacer"></span>
+    <span class="muted small" id="action-result"></span>
+  </div>
+</section>
+
+{{if .ApplianceStale}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>guacd アプライアンスを更新してください</h2>
+      <p class="muted small">今のアプライアンスは v{{.Appliance.Version}} で作られており、この v{{.Version}} のアプリ内ネットワーク修正と一時 SSH が入っていません。起動時に自動で作り直しますが、ここからでも実行できます</p>
+    </div>
+    <button class="btn" data-action="prepare-vm">{{icon "download"}}<span>アプライアンスを更新</span></button>
+  </header>
+</section>
+{{end}}
+
+{{if .NameIssues}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>接続名を半角にしてください</h2>
+      <p class="muted small">{{len .NameIssues}} 件の接続名に、Guacamole が扱えない文字 (日本語など) が含まれています。このままだとログイン後に画面が止まります</p>
+    </div>
+    <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>修正する</span></a>
+  </header>
+</section>
+{{end}}
+
+{{if or (not .Status.RuntimeReady) (not .Status.ApplianceReady)}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "warning"}}</span>
+    <div>
+      <h2>実行環境の準備</h2>
+      <p class="muted small">初回は次の 2 つを用意する必要があります</p>
+    </div>
+  </header>
+  <ul class="checklist">
+    <li class="{{if .Status.RuntimeReady}}done{{else}}todo{{end}}">
+      {{if .Status.RuntimeReady}}{{icon "check"}}{{else}}{{icon "download"}}{{end}}
+      <div>
+        <strong>Tomcat / JRE / guacamole.war</strong>
+        <p class="muted small">インストーラ版はインストール時に自動で取得します。ポータブル版や <code>/SKIP_RUNTIME</code> で入れた場合は <code>scripts\fetch-runtime.ps1</code> を実行してください。</p>
+      </div>
+    </li>
+    <li class="{{if .Status.ApplianceReady}}done{{else}}todo{{end}}">
+      {{if .Status.ApplianceReady}}{{icon "check"}}{{else}}{{icon "download"}}{{end}}
+      <div>
+        <strong>guacd アプライアンス (Alpine + guacd)</strong>
+        <p class="muted small">
+          {{if .Status.ApplianceReady}}
+          準備済み: カーネル {{printf "%.1f" .Appliance.KernelMB}} MB / initramfs {{printf "%.1f" .Appliance.InitrdMB}} MB
+          {{else}}
+          <button class="btn small" data-action="prepare-vm">{{icon "download"}}<span>アプライアンスを取得</span></button>
+          {{end}}
+        </p>
+      </div>
+    </li>
+  </ul>
+</section>
+{{end}}
+
+<section class="card" id="debug-ssh">
+  <header class="card-head">
+    <span class="icon-box">{{icon "terminal"}}</span>
+    <div>
+      <h2>QEMU 内デバッグ SSH</h2>
+      <p class="muted small">guacd が動いている Alpine に一時的にログインします。既定は OFF で、指定した時間が来るか停止すると自動で閉じます</p>
+    </div>
+    <span class="pill {{if .DebugSSH.Active}}ok{{else}}bad{{end}}" id="debug-ssh-state">{{if .DebugSSH.Active}}ON{{else}}OFF{{end}}</span>
+  </header>
+  <dl class="kv">
+    <dt>接続先 (この PC から)</dt><dd><code id="debug-ssh-host">{{.DebugSSH.Host}}:{{.DebugSSH.Port}}</code>{{if not .Network.Bridged}} のループバックのみ{{else}} (アプライアンスの現在の LAN アドレス){{end}}</dd>
+    <dt>ユーザー</dt><dd>{{.DebugSSH.User}}</dd>
+    <dt>パスワード</dt><dd id="debug-ssh-password">{{if .DebugSSH.Active}}<code>{{.DebugSSH.Password}}</code>{{else}}有効にすると自動で発行されます{{end}}</dd>
+    {{if .DebugSSH.Active}}<dt>有効期限</dt><dd id="debug-ssh-remaining">{{if .DebugSSH.Indefinite}}無期限 (OFF にするまで開きます){{else}}残り {{.DebugSSH.Remaining}} 秒{{end}}</dd>{{end}}
+    <dt>再起動後の扱い</dt><dd>{{if .DebugSSH.Persist}}<span class="pill ok">維持</span> 起動時に自動で開きます ({{if same .Config.SSH.PasswordMode "fixed"}}固定パスワード{{else}}ランダム{{end}}){{else}}維持しない{{end}}</dd>
+    <dt>Guacamole の接続</dt><dd id="debug-ssh-conn">{{if .DebugSSH.Connection}}<code>{{.DebugSSH.Connection}}</code> を追加済み (Guacamole にログインし直すと表示されます){{else}}未追加{{end}}</dd>
+    <dt>状態</dt><dd id="debug-ssh-detail">{{if .DebugSSH.Detail}}{{.DebugSSH.Detail}}{{else}}停止しています{{end}}</dd>
+  </dl>
+  <div class="actions">
+    <label class="muted small" for="debug-ssh-ttl">有効時間</label>
+    <select id="debug-ssh-ttl" name="minutes">
+      <option value="15">15 分</option>
+      <option value="30" selected>30 分</option>
+      <option value="60">60 分</option>
+      <option value="180">3 時間</option>
+      <option value="0">無期限</option>
+    </select>
+    <button class="btn primary" data-debug-ssh="on" {{if or (ne .Status.State "running") .DebugSSH.Active}}disabled{{end}}>{{icon "play"}}<span>一時的に ON</span></button>
+    <button class="btn" data-debug-ssh="off" {{if not .DebugSSH.Active}}disabled{{end}}>{{icon "stop"}}<span>OFF</span></button>
+    <a class="btn ghost" href="{{.Status.GuacamoleURL}}" target="_blank" rel="noopener">{{icon "open"}}<span>Guacamole を開く</span></a>
+    <span class="spacer"></span>
+    <span class="muted small" id="debug-ssh-result"></span>
+  </div>
+</section>
+
+<section class="card" id="net-diag">
+  <header class="card-head">
+    <span class="icon-box">{{icon "network"}}</span>
+    <div>
+      <h2>アプライアンス内のネットワーク診断</h2>
+      <p class="muted small">guacd から見た IP・経路・DNS と、接続先への疎通を確かめます。Guacamole が接続できないときは、まず上の「guacd の応答を確認」と、ここの診断を見てください</p>
+    </div>
+  </header>
+  <div class="actions">
+    <label class="muted small" for="net-diag-host">接続先</label>
+    <input type="text" id="net-diag-host" name="host" placeholder="10.0.2.2 / 192.168.1.10" size="22">
+    <label class="muted small" for="net-diag-port">ポート</label>
+    <input type="text" id="net-diag-port" name="port" placeholder="3389" size="6">
+    <button class="btn" data-net-diag="1" {{if ne .Status.State "running"}}disabled{{end}}>{{icon "network"}}<span>診断する</span></button>
+    <span class="muted small">接続先を空にすると状態だけを表示します</span>
+  </div>
+  <p class="muted small">
+    {{if .Network.Bridged}}<code>127.0.0.1</code> は、この PC の LAN アドレスに読み替えます。単独 IP モードでは <code>10.0.2.2</code> は存在しません。{{else}}<code>10.0.2.2</code> は guacd から見たこの PC です。<code>127.0.0.1</code> を指定すると <code>10.0.2.2</code> に読み替えます。{{end}}LAN の IP (192.168.x.x / 10.x.x.x) は、この PC から届く範囲なら、そのまま guacd からも届きます
+  </p>
+  <pre class="log" id="net-diag-out">診断を実行すると、ここに結果が出ます</pre>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "logs"}}</span>
+    <div>
+      <h2>最新のログ</h2>
+      <p class="muted small">guacd のシリアルコンソールと Tomcat の標準出力</p>
+    </div>
+    <a class="btn ghost small" href="/logs">{{icon "open"}}<span>すべて表示</span></a>
+  </header>
+  <pre class="log" id="log" data-tail="80" data-live="1">{{range .Logs}}<span class="log-line" data-seq="{{.Seq}}"><span class="log-time">{{clock .Time}}</span> {{.Text}}</span>
+{{end}}</pre>
+</section>
+
+<section class="grid two">
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "connections"}}</span>
+      <div>
+        <h2>接続</h2>
+        <p class="muted small">{{len .Accounts}} アカウント / {{len .Account.Connections}} 件 ({{.Account.Username}})</p>
+      </div>
+      <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>編集</span></a>
+    </header>
+    {{if .Account.Connections}}
+    <ul class="conn-list">
+      {{range .Account.Connections}}
+      <li>
+        <span class="proto">{{.Protocol}}</span>
+        <span class="conn-name">{{.Name}}</span>
+        <span class="muted small">{{.Summary}}</span>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">接続がまだありません。</p>
+    {{end}}
+  </article>
+
+  <article class="card">
+    <header class="card-head">
+      <span class="icon-box">{{icon "key"}}</span>
+      <div>
+        <h2>ログイン情報</h2>
+        <p class="muted small">Guacamole クライアントのサインイン</p>
+      </div>
+      <a class="btn ghost small" href="/connections">{{icon "settings"}}<span>変更</span></a>
+    </header>
+    <dl class="kv">
+      {{range .Accounts}}
+      <dt>{{.Username}}</dt><dd>{{len .Connections}} 件 / {{if same .Encoding "sha256"}}SHA-256{{else}}平文{{end}}</dd>
+      {{end}}
+    </dl>
+  </article>
+</section>
+{{end}}

@@ -1,0 +1,453 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "network"}}</span>
+    <div>
+      <h2>ネットワーク</h2>
+      <p class="muted small">ポートを変更した場合は保存後に再起動してください</p>
+    </div>
+  </header>
+  <form class="form" method="post" action="/settings/save">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="formVersion" value="2">
+
+    <h3 class="sub">管理コンソールの公開範囲</h3>
+    <div class="options">
+      <label class="option">
+        <input type="radio" name="consoleBind" value="loopback" {{if same .Console.Mode "loopback"}}checked{{end}}>
+        <span>
+          <strong>127.0.0.1 (ローカルのみ)</strong>
+          <span class="muted small">この PC のブラウザからだけ開けます。待ち受けが 127.0.0.1 なので、そもそも他の端末からは届きません。もっとも安全で、既定値です。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="consoleBind" value="loopback_proxy" {{if same .Console.Mode "loopback_proxy"}}checked{{end}}>
+        <span>
+          <strong>127.0.0.1 (内部でのプロキシ許可)</strong>
+          <span class="muted small">待ち受けは 127.0.0.1 のままで、この PC 上のリバースプロキシ (Nginx / Caddy / IIS / Cloudflare Tunnel / Tailscale Serve など) からだけ届きます。プロキシが付ける X-Forwarded-Host / X-Forwarded-Proto / Forwarded を、ログ・画面表示・リンクの組み立てに使います。HTTPS を終端するプロキシ越しでもフォームとログが動きます。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="consoleBind" value="all" {{if same .Console.Mode "all"}}checked{{end}}>
+        <span>
+          <strong>0.0.0.0 (全インターフェース)</strong>
+          <span class="muted small">同じネットワークの他の端末から <code>http://このPCのIP:{{.Config.ConsolePort}}/</code> で開けます。LAN の誰でも管理画面に届くため、パスワードを管理する画面として使う場合は信頼できるネットワークだけで有効にしてください。Windows ファイアウォールで TCP {{.Config.ConsolePort}} の許可も必要です (インストーラまたは <code>guacwin firewall console-add</code>)。</span>
+        </span>
+      </label>
+    </div>
+    <table class="table">
+      <tbody>
+        <tr>
+          <th>実行中の公開範囲</th>
+          <td>{{.Console.RunningLabel}}<span class="muted small"> (待ち受け <code>{{.Console.Listen}}</code>)</span>
+            {{if .Console.NeedsRestart}} <span class="pill bad">再起動で反映</span>{{end}}</td>
+        </tr>
+        <tr>
+          <th>この画面へのアクセス</th>
+          <td><code>{{.Console.RequestProto}}://{{.Console.RequestHost}}</code>{{if .Console.Proxied}} <span class="pill busy">リバースプロキシ経由</span>{{end}}</td>
+        </tr>
+        {{if .Console.LANURLs}}
+        <tr>
+          <th>ほかの端末から</th>
+          <td>{{range .Console.LANURLs}}<code>{{.}}</code><br>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    <p class="hint">
+      変更はこの画面で保存でき、<strong>次回の起動 (Windows サービス使用時はサービスの再起動)</strong>から反映されます。トレイ・サービス・ショートカットが使う URL は、0.0.0.0 を選んでも常に <code>http://127.0.0.1:{{.Config.ConsolePort}}/</code> です。0.0.0.0 はブラウザから開く宛先ではなく、待ち受けるインターフェースです。
+    </p>
+
+    <div class="row">
+      <label class="narrow">
+        <span>Tomcat (Guacamole) ポート</span>
+        <input type="number" name="tomcatPort" min="1" max="65535" value="{{.Config.Tomcat.Port}}">
+      </label>
+      <label class="narrow">
+        <span>Tomcat 停止用ポート</span>
+        <input type="number" name="shutdownPort" min="1" max="65535" value="{{.Config.Tomcat.ShutdownPort}}">
+      </label>
+      <label class="narrow">
+        <span>guacd ポート</span>
+        <input type="number" name="guacdPort" min="1" max="65535" value="{{.Config.VM.GuacdPort}}">
+      </label>
+      <label class="narrow">
+        <span>デバッグ SSH ポート (ループバック)</span>
+        <input type="number" name="sshPort" min="1" max="65535" value="{{.Config.VM.SSHPort}}">
+      </label>
+      <label class="narrow">
+        <span>制御チャネル ポート (ループバック)</span>
+        <input type="number" name="controlPort" min="1" max="65535" value="{{.Config.VM.ControlPort}}">
+      </label>
+      <label>
+        <span>待ち受けアドレス</span>
+        <select name="bindAddr">
+          <option value="127.0.0.1" {{if same .Config.Tomcat.BindAddr "127.0.0.1"}}selected{{end}}>127.0.0.1 (この PC のみ)</option>
+          <option value="0.0.0.0" {{if same .Config.Tomcat.BindAddr "0.0.0.0"}}selected{{end}}>0.0.0.0 (LAN に公開)</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint">LAN に公開すると、同じネットワークの他の端末から Guacamole にアクセスできます。その場合は Windows ファイアウォールで Tomcat のポートを許可してください。</p>
+    <p class="hint">デバッグ SSH ポートと制御チャネル ポートは <code>127.0.0.1</code> のみで待ち受けます。デバッグ SSH は既定で停止しており、管理コンソールで一時的に有効にしたときだけ、この 2 つが使われます。</p>
+
+    <h3 class="sub">guacd アプライアンス</h3>
+    <div class="row">
+      <label class="narrow">
+        <span>メモリ (MB)</span>
+        <input type="number" name="memoryMB" min="256" max="8192" step="64" value="{{.Config.VM.MemoryMB}}">
+      </label>
+      <label class="narrow">
+        <span>仮想 CPU</span>
+        <input type="number" name="cpus" min="1" max="16" value="{{.Config.VM.CPUs}}">
+      </label>
+      <label>
+        <span>アクセラレータ</span>
+        <select name="accel">
+          <option value="auto" {{if same .Config.VM.Accel "auto"}}selected{{end}}>自動 (WHPX があれば使用)</option>
+          <option value="whpx" {{if same .Config.VM.Accel "whpx"}}selected{{end}}>WHPX (Windows Hypervisor Platform)</option>
+          <option value="tcg" {{if same .Config.VM.Accel "tcg"}}selected{{end}}>TCG (ソフトウェア実行)</option>
+        </select>
+      </label>
+      <label class="check">
+        <span>guacd を initramfs に同梱済み (オフライン運用)</span>
+        <input type="checkbox" name="offlineGuacd" {{if .Config.VM.OfflineGuacd}}checked{{end}}>
+      </label>
+    </div>
+    <p class="hint">WHPX を使うには Windows の機能「Windows ハイパーバイザー プラットフォーム」が有効になっている必要があります。無効でも TCG で動作します (初回起動がやや遅くなります)。</p>
+    <p class="hint">メモリの既定値は 384 MB です (v1.1.9 以前は 512 MB)。3 つの接続を同時に開いても余裕があり、もっと多くの接続を同時に使う場合は増やせます。v1.1.9 以前の既定値 (512 MB / Tomcat ヒープ 768 MB) のままアップグレードした設定は、初回起動時に新しい既定値 (384 MB / 384 MB) へ自動で切り替わります。設定画面で自分で変更した値はそのまま引き継がれます。</p>
+
+    <h3 class="sub">アプライアンスのネットワーク</h3>
+    <div class="options">
+      <label class="option">
+        <input type="radio" name="networkMode" value="nat" {{if not .Network.Bridged}}checked{{end}}>
+        <span>
+          <strong>NAT (標準 / QEMU ユーザーモード)</strong>
+          <span class="muted small">ドライバーの追加なしで動きます。アプライアンスは <code>10.0.2.15</code> を持ち、この PC からは <code>127.0.0.1:{{.Config.VM.GuacdPort}}</code> で guacd に届きます。LAN 上のほかの端末は、接続先としてこの PC の IP を指定すれば Guacamole 経由で使えます。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="networkMode" value="bridged" {{if .Network.Bridged}}checked{{end}}>
+        <span>
+          <strong>単独 IP (ブリッジ / TAP アダプター)</strong>
+          <span class="muted small">TAP アダプターを経由して、アプライアンス自身が <code>192.168.x.x</code> などの LAN アドレスを持ちます。guacd はそのアドレスへ直接届き、DHCP か静的 IP を選べます。Windows 側で TAP アダプターを物理 NIC とブリッジしておく必要があります。</span>
+        </span>
+      </label>
+    </div>
+    <div class="row">
+      <label class="grow">
+        <span>TAP アダプター名 (Windows の接続名)</span>
+        <input type="text" name="tapAdapter" value="{{.Network.TapAdapter}}" placeholder="GuacWin TAP" list="tap-adapters">
+        <datalist id="tap-adapters"></datalist>
+      </label>
+      <label class="narrow">
+        <span>MAC アドレス (任意)</span>
+        <input type="text" name="macAddress" value="{{.Network.MacAddress}}" placeholder="52:54:00:12:34:56">
+      </label>
+    </div>
+    <div class="row" data-tap-tools="1">
+      <button type="button" class="btn small" data-tap-detect="1">{{icon "network"}}<span>TAP アダプターを検出</span></button>
+      <button type="button" class="btn small" data-tap-install="1">{{icon "download"}}<span>TAP ドライバを導入 (UAC 昇格)</span></button>
+      <button type="button" class="btn small" data-tap-rename="1" hidden>{{icon "edit"}}<span>半角の名前に変更</span></button>
+      <span class="muted small" id="tap-result">公式 (OpenVPN) tap-windows-{{.TapDriverVersion}} を取得し、SHA-256 を確認して /S で導入します</span>
+    </div>
+    <p class="hint">
+      TAP-Windows ドライバが未導入なら「TAP ドライバを導入」を押してください。OpenVPN 公式のインストーラーをダウンロードして SHA-256 を確認し、UAC の確認後にサイレント インストールします。導入後は「TAP アダプターを検出」で接続名が候補に入ります。
+      日本語の Windows では接続名が「イーサネット 2」のようになり、QEMU はその名前を開けません (接続名を ANSI コードページで読み取るため)。「半角の名前に変更」を押すと <code>GuacWin-TAP</code> のような半角の名前に変更します。
+    </p>
+    <div class="row">
+      <label class="narrow">
+        <span>IP の割り当て</span>
+        <select name="ipMode">
+          <option value="dhcp" {{if same .Network.IPMode "dhcp"}}selected{{end}}>DHCP (ルーターから取得)</option>
+          <option value="static" {{if same .Network.IPMode "static"}}selected{{end}}>静的 IP (ここで指定)</option>
+        </select>
+      </label>
+      <label class="narrow">
+        <span>IP アドレス</span>
+        <input type="text" name="ipAddress" value="{{.Network.IPAddress}}" placeholder="192.168.1.50">
+      </label>
+      <label class="narrow">
+        <span>サブネットマスク</span>
+        <input type="text" name="netmask" value="{{.Network.Netmask}}" placeholder="255.255.255.0">
+      </label>
+      <label class="narrow">
+        <span>プレフィックス長 (マスクが空のとき)</span>
+        <input type="number" name="prefixLength" min="8" max="30" value="{{.Network.PrefixLength}}">
+      </label>
+    </div>
+    <div class="row">
+      <label class="narrow">
+        <span>デフォルトゲートウェイ</span>
+        <input type="text" name="gateway" value="{{.Network.Gateway}}" placeholder="192.168.1.1">
+      </label>
+      <label class="grow">
+        <span>DNS (カンマ区切り)</span>
+        <input type="text" name="dns" value="{{.Network.DNS}}" placeholder="192.168.1.1, 8.8.8.8">
+      </label>
+    </div>
+    <p class="hint">
+      単独 IP モードでは、Windows 側に TAP 仮想アダプター (TAP-Windows / OpenVPN の TAP ドライバー) を作り、名前を上の欄に書いてください。そのアダプターと物理的なネットワークカードを Windows の「ブリッジ接続」でつなぐと、アプライアンスが LAN 上の 1 台として扱われます。DHCP ではルーターからアドレスを取得し、取得できたアドレスを管理コンソールが表示します。反映にはスタックの再起動が必要です。
+    </p>
+    <table class="table">
+      <tbody>
+        <tr><th>設定</th><td>{{.Network.Summary}}</td></tr>
+        <tr><th>Guacamole が接続する guacd</th><td><code id="net-live-guacd">{{.Network.GuacdAddr}}</code></td></tr>
+        <tr><th>現在の VM IP</th><td id="net-live-ip" data-live-net="ip">{{if .Network.LiveIP}}<code>{{.Network.LiveCIDR}}</code> ({{.Network.LiveIface}}){{else}}<span class="muted">取得中...</span>{{end}}</td></tr>
+        <tr><th>ゲートウェイ (VM)</th><td id="net-live-gateway" data-live-net="gateway">{{if .Network.LiveGateway}}<code>{{.Network.LiveGateway}}</code>{{else}}-{{end}}</td></tr>
+        <tr><th>DNS (VM)</th><td id="net-live-dns" data-live-net="dns">{{if .Network.LiveDNS}}<code>{{.Network.LiveDNS}}</code>{{else}}-{{end}}</td></tr>
+        <tr><th>VM からの取得</th><td id="net-live-updated" data-live-net="updated" class="muted small">{{if .Network.LiveUpdated}}{{.Network.LiveUpdated}} に取得 ({{.Network.LiveMode}}){{else}}まだ取得していません。起動すると自動で取得します{{end}}{{if .Network.LiveError}}<br>{{.Network.LiveError}}{{end}}</td></tr>
+        <tr><th>一時 SSH の接続先</th><td><code id="net-live-ssh">{{.Network.SSHEndpoint}}</code></td></tr>
+      </tbody>
+    </table>
+
+    <h3 class="sub">QEMU 内 SSH</h3>
+    <div class="options">
+      <label class="option">
+        <input type="radio" name="sshPasswordMode" value="random" {{if not (same .Config.SSH.PasswordMode "fixed")}}checked{{end}}>
+        <span>
+          <strong>ランダムな一時パスワード</strong>
+          <span class="muted small">有効にするたびに新しいパスワードを発行します。</span>
+        </span>
+      </label>
+      <label class="option">
+        <input type="radio" name="sshPasswordMode" value="fixed" {{if same .Config.SSH.PasswordMode "fixed"}}checked{{end}}>
+        <span>
+          <strong>固定パスワード</strong>
+          <span class="muted small">ここで決めたパスワードで、再起動後もログインできます (「再起動後も維持」と組み合わせてください)。</span>
+        </span>
+      </label>
+    </div>
+    <div class="row">
+      <label class="grow">
+        <span>固定パスワード (空欄なら保存済みの値を維持)</span>
+        <input type="password" name="sshPassword" value="" autocomplete="new-password" placeholder="{{if .Config.SSH.FixedPassword}}保存済み (変更するときだけ入力){{else}}8 文字以上{{end}}">
+      </label>
+      <label class="check">
+        <span>保存済みの固定パスワードを消す</span>
+        <input type="checkbox" name="sshClearPassword">
+      </label>
+      <label class="narrow">
+        <span>有効期限</span>
+        <select name="sshLifetime">
+          <option value="15" {{if same .Config.SSH.LifetimeMinutes 15}}selected{{end}}>15 分</option>
+          <option value="30" {{if same .Config.SSH.LifetimeMinutes 30}}selected{{end}}>30 分</option>
+          <option value="60" {{if same .Config.SSH.LifetimeMinutes 60}}selected{{end}}>60 分</option>
+          <option value="180" {{if same .Config.SSH.LifetimeMinutes 180}}selected{{end}}>3 時間</option>
+          <option value="indefinite" {{if same .Config.SSH.LifetimeMinutes 0}}selected{{end}}>無期限</option>
+        </select>
+      </label>
+      <label class="check">
+        <span>再起動後も維持する</span>
+        <input type="checkbox" name="sshPersist" {{if .Config.SSH.Persist}}checked{{end}}>
+      </label>
+    </div>
+    <p class="hint">
+      「再起動後も維持する」を有効にすると、GuacWin や PC を再起動しても、起動時に自動で SSH が開き、設定したパスワードで入れます。無期限を選ぶと、明示的に OFF にするかスタックを停止するまで開いたままです。接続先は上の表のとおりで、NAT では <code>127.0.0.1</code> のループバック、単独 IP ではアプライアンスのアドレスです。
+    </p>
+
+    <h3 class="sub">Tomcat</h3>
+    <div class="row">
+      <label class="narrow">
+        <span>ヒープサイズ (MB)</span>
+        <input type="number" name="heapMB" min="256" max="8192" step="64" value="{{.Config.Tomcat.HeapMB}}">
+      </label>
+    </div>
+    <p class="hint">ヒープの既定値は 384 MB です (v1.1.9 以前は 768 MB)。起動時は 32 MB から始めて必要に応じて広げ、ヒープが 512 MB 以下では SerialGC、512 MB を超えると G1GC を使います。複数のユーザーが同時に使う場合は 512〜1024 MB に増やしてください。</p>
+
+    <h3 class="sub">自動起動</h3>
+    <div class="row">
+      <label class="grow">
+        <span>起動タイミング</span>
+        <select name="autoStartMode">
+          <option value="none" {{if same .AutoStartMode "none"}}selected{{end}}>自動起動しない</option>
+          <option value="after_logon" {{if same .AutoStartMode "after_logon"}}selected{{end}}>ログオン後 (スタートアップに登録し、指定秒後に起動)</option>
+          <option value="before_logon" {{if same .AutoStartMode "before_logon"}}selected{{end}}>ログオン前 (Windows サービス / 自動開始)</option>
+          <option value="before_logon_delayed" {{if same .AutoStartMode "before_logon_delayed"}}selected{{end}}>ログオン前 (Windows サービス / 遅延自動開始)</option>
+        </select>
+      </label>
+      <label class="narrow">
+        <span>ログオン後の遅延 (秒)</span>
+        <input type="number" name="autoStartDelaySeconds" min="0" max="86400" list="autostart-delays" value="{{.AutoStartDelay}}">
+        <datalist id="autostart-delays">
+          <option value="0"></option>
+          <option value="15"></option>
+          <option value="30"></option>
+          <option value="60"></option>
+          <option value="120"></option>
+        </datalist>
+      </label>
+    </div>
+    <p class="hint">
+      「ログオン後」は現在のユーザーのスタートアップ (Run キー) に通知領域の GuacWin を登録し、ログオンから指定秒後にスタックを開始します (0 秒ならすぐ)。サービスとして動いている場合は、どのユーザーでも動くようコンピューターの Run キー (HKLM) に登録します。
+      「ログオン前」は Windows サービス GuacWin を登録します。サービスは画面のない状態で guacd と Tomcat を起動するため、PC を再起動しても Guacamole をすぐ使えます。
+      ログオン前の設定には管理者権限が必要です。保存すると Windows の UAC の確認が表示されるので、「はい」を押すとその場で適用されます。以前のサービス・スタートアップ・スケジュールタスクは自動で片付けられます。
+    </p>
+    <table class="table">
+      <tbody>
+        <tr>
+          <th>Windows サービス</th>
+          <td>{{if .AutoStartState.ServiceRegistered}}登録済み ({{if .AutoStartState.ServiceState}}{{.AutoStartState.ServiceState}}{{else}}状態不明{{end}}){{else}}未登録{{end}}</td>
+        </tr>
+        <tr>
+          <th>サービスの開始方法</th>
+          <td>{{if same .AutoStartState.ServiceStartMode "auto"}}自動{{else if same .AutoStartState.ServiceStartMode "delayed-auto"}}自動 (遅延){{else if same .AutoStartState.ServiceStartMode "demand"}}手動{{else if same .AutoStartState.ServiceStartMode "disabled"}}無効{{else}}-{{end}}</td>
+        </tr>
+        <tr>
+          <th>スタートアップ (Run)</th>
+          <td>{{if .AutoStartState.RunEntryExists}}登録済み ({{.AutoStartState.RunEntryScope}})<br><span class="muted small"><code>{{.AutoStartState.RunEntry}}</code></span>{{else}}なし{{end}}</td>
+        </tr>
+        <tr>
+          <th>スタートアップのショートカット</th>
+          <td>{{if or .AutoStartState.StartupShortcutExists .AutoStartState.AllUsersShortcutExists}}登録済み{{else}}なし{{end}}
+            {{if .AutoStartState.StartupShortcut}}<br><span class="muted small"><code>{{.AutoStartState.StartupShortcut}}</code></span>{{end}}
+            {{if .AutoStartState.AllUsersShortcut}}<br><span class="muted small"><code>{{.AutoStartState.AllUsersShortcut}}</code></span>{{end}}</td>
+        </tr>
+        <tr>
+          <th>スケジュールタスク</th>
+          <td>{{if .AutoStartState.ScheduledTaskExists}}GuacWin が残っています (保存すると削除します){{else}}なし{{end}}</td>
+        </tr>
+        <tr>
+          <th>設定との一致</th>
+          <td>{{if .AutoStartNeedsApply}}<span class="pill bad">不一致</span> 設定は「{{autoStartName .AutoStartMode}}」、Windows の状態は「{{autoStartName .AutoStartOS.OSMode}}」です{{else}}<span class="pill ok">一致</span> 設定どおりに登録されています{{end}}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="form-foot">
+      <button class="btn primary" type="submit">{{icon "save"}}<span>設定を保存</span></button>
+      <span class="muted small">保存内容: {{.Config.Root}}\config\guacwin.json</span>
+    </div>
+  </form>
+</section>
+
+{{if .AutoStartNeedsApply}}
+<section class="card attention">
+  <header class="card-head">
+    <span class="icon-box">{{icon "shield"}}</span>
+    <div>
+      <h2>自動起動の適用</h2>
+      <p class="muted small">設定は「{{autoStartName .AutoStartMode}}」ですが、Windows の登録は「{{autoStartName .AutoStartOS.OSMode}}」のままです</p>
+    </div>
+  </header>
+  <p class="hint">
+    {{if .AutoStartPrivileged}}この GuacWin は管理者権限で動いているため、そのまま適用できます。{{else if .AutoStartNeedsElevation}}適用すると Windows の UAC の確認が表示されます。「はい」を押すと、その場でサービスとスタートアップの登録が更新されます。<br>前回 UAC をキャンセルした場合や、サービスを手動で止めた場合も、ここからやり直せます。{{else}}登録内容を設定に合わせ直します。{{end}}
+  </p>
+  <form class="actions" method="post" action="/settings/autostart/apply">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="mode" value="{{.AutoStartMode}}">
+    <input type="hidden" name="delay" value="{{.AutoStartDelay}}">
+    <button class="btn primary" type="submit">{{icon "shield"}}<span>管理者権限で適用</span></button>
+    <span class="muted small">{{autoStartName .AutoStartMode}} として登録します。</span>
+  </form>
+</section>
+{{end}}
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "clock"}}</span>
+    <div>
+      <h2>ログインセッションの期限</h2>
+      <p class="muted small">操作しないまま、いつまで Guacamole へのサインインを保持するかを決めます</p>
+    </div>
+    <span class="pill {{if .Session.Gateway}}busy{{else}}idle{{end}}">{{if .Session.Gateway}}個別設定あり{{else}}全ユーザー共通{{end}}</span>
+  </header>
+  <form class="form" method="post" action="/session/save">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <div class="row">
+      <label class="narrow">
+        <span>標準の期限 (分)</span>
+        <input type="number" name="standardMinutes" min="1" max="525600" value="{{if same .Session.StandardMode "minutes"}}{{.Session.StandardMinutes}}{{end}}" placeholder="60">
+      </label>
+      <label class="check">
+        <span>標準を無期限にする</span>
+        <input type="checkbox" name="standardUnlimited" {{if same .Session.StandardMode "unlimited"}}checked{{end}}>
+      </label>
+      <div class="form-foot">
+        <button class="btn primary" type="submit">{{icon "save"}}<span>保存</span></button>
+      </div>
+    </div>
+    <p class="hint">操作がないままこの時間が過ぎるとサインインが切れ、ログイン画面に戻ります。接続中のデスクトップは操作中として扱われます。0 分は指定できません (Guacamole ではセッションがほぼ即時に切れるため)。変更はスタックの再起動後に反映されます。</p>
+  </form>
+  <h3 class="sub">ユーザーごとの期限</h3>
+  {{if .Session.Users}}
+  <table class="table">
+    <tbody>
+      {{range .Session.Users}}
+      <tr>
+        <th><a href="/connections?account={{urlquery .Username}}">{{icon "key"}} {{.Username}}</a></th>
+        <td>{{.Label}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted small">すべてのユーザーが標準に従います。個別に変えるには「接続」画面のアカウント設定で期限を選んでください。</p>
+  {{end}}
+  <p class="muted small">Guacamole 本体が持つ期限は全ユーザー共通の 1 つだけです。個別の期限があるときは、GuacWin が標準をいちばん長い期限まで広げ、各ユーザーの期限をループバックのセッションゲートウェイで適用します (Tomcat は内部ポートで待ち受け、URL とポートは変わりません)。</p>
+</section>
+
+{{if .AutoStartAppAvailable}}
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "settings"}}</span>
+    <div>
+      <h2>GuacWin 自動起動設定</h2>
+      <p class="muted small">サービスと自動起動を、専用のデスクトップ画面でまとめて操作できます</p>
+    </div>
+  </header>
+  <p class="hint">
+    インストールした <code>guacwin-autostart.exe</code> を開きます。サービスの登録・開始・停止・解除と、自動起動のタイミングを 1 つの画面で切り替えられます。アプリは管理者権限を要求するため、Windows の UAC の確認が表示されます。「はい」を押すと開きます。
+  </p>
+  <form class="actions" method="post" action="/settings/autostart/app">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <button class="btn" type="submit">{{icon "settings"}}<span>GuacWin 自動起動設定を開く</span></button>
+    <span class="muted small">ポータブル版には付属しません。</span>
+  </form>
+</section>
+{{end}}
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "folder"}}</span>
+    <div>
+      <h2>パス</h2>
+      <p class="muted small">すべてのデータはこのフォルダー内に保存されます</p>
+    </div>
+  </header>
+  <table class="table">
+    <tbody>
+      <tr><th>インストール</th><td><code>{{.Config.Root}}</code></td></tr>
+      <tr><th>データ</th><td><code>{{.Config.DataDir}}</code></td></tr>
+      <tr><th>実行環境</th><td><code>{{.Config.RuntimeDir}}</code></td></tr>
+      <tr><th>GUACAMOLE_HOME</th><td><code>{{.Config.Guac.HomeDir}}</code></td></tr>
+      <tr><th>CATALINA_BASE</th><td><code>{{.Config.TomcatBase}}</code></td></tr>
+      <tr><th>user-mapping.xml</th><td><code>{{.Config.UserMappingPath}}</code></td></tr>
+      <tr><th>guacamole.properties</th><td><code>{{.Config.PropertiesPath}}</code></td></tr>
+      <tr><th>ログ</th><td><code>{{.Config.LogDir}}</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <header class="card-head">
+    <span class="icon-box">{{icon "vm"}}</span>
+    <div>
+      <h2>guacd アプライアンス</h2>
+      <p class="muted small">Alpine Linux + 公式 guacd を起動するための小さな仮想マシン</p>
+    </div>
+    <span class="pill {{if .Status.ApplianceReady}}ok{{else}}idle{{end}}">{{if .Status.ApplianceReady}}準備済み{{else}}未作成{{end}}</span>
+  </header>
+  <table class="table">
+    <tbody>
+      <tr><th>カーネル</th><td><code>{{.Appliance.Kernel}}</code><br><span class="muted small">{{printf "%.1f" .Appliance.KernelMB}} MB</span></td></tr>
+      <tr><th>initramfs</th><td><code>{{.Appliance.Initrd}}</code><br><span class="muted small">{{printf "%.1f" .Appliance.InitrdMB}} MB</span></td></tr>
+      <tr><th>QEMU</th><td><code>{{.Config.VM.QemuExe}}</code></td></tr>
+      <tr><th>構成</th><td>{{if .Appliance.Built}}{{.Appliance.Built}}{{else}}-{{end}}</td></tr>
+    </tbody>
+  </table>
+  <div class="actions">
+    <button class="btn" data-action="prepare-vm">{{icon "download"}}<span>アプライアンスを取得・再作成</span></button>
+    <span class="muted small">初回は Alpine のカーネルと initramfs、apk.static を約 15 MB ダウンロードします。</span>
+  </div>
+</section>
+{{end}}

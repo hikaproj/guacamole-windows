@@ -1,0 +1,39 @@
+{{define "fields"}}
+{{range $view := .}}
+<fieldset class="proto-set" data-protocol="{{$view.Protocol}}"{{if not $view.Active}} hidden disabled{{end}}>
+  {{range $g := $view.Groups}}
+  <details class="pgroup"{{if groupOpen $g $view.Values}} open{{end}}>
+    <summary>
+      <span>{{$g.Label}}</span>
+      {{if groupMarked $g $view.Values}}<span class="mark">設定済み</span>{{end}}
+    </summary>
+    <div class="fields">
+      {{range $g.Fields}}
+      {{$v := fval $view.Values .Name}}
+      <label class="field" title="{{.Description}}">
+        <span class="field-label">{{.Label}}</span>
+        {{if same .Type "checkbox"}}
+        <span class="switch">
+          <input type="checkbox" name="param.{{.Name}}" value="true"{{if same $v "true"}} checked{{end}}>
+          <span>有効にする</span>
+        </span>
+        {{else if same .Type "select"}}
+        <select name="param.{{.Name}}">
+          {{range .Options}}
+          <option value="{{.Value}}"{{if same $v .Value}} selected{{end}}>{{.Label}}</option>
+          {{end}}
+        </select>
+        {{else if same .Type "textarea"}}
+        <textarea name="param.{{.Name}}" rows="{{if .Rows}}{{.Rows}}{{else}}3{{end}}" spellcheck="false" placeholder="{{.Placeholder}}">{{$v}}</textarea>
+        {{else}}
+        <input type="{{.Type}}" name="param.{{.Name}}" value="{{$v}}" placeholder="{{.Placeholder}}" autocomplete="off" spellcheck="false">
+        {{end}}
+        <small class="field-desc">{{.Description}}</small>
+      </label>
+      {{end}}
+    </div>
+  </details>
+  {{end}}
+</fieldset>
+{{end}}
+{{end}}
