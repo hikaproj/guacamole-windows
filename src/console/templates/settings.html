@@ -114,6 +114,7 @@
       </label>
     </div>
     <p class="hint">WHPX を使うには Windows の機能「Windows ハイパーバイザー プラットフォーム」が有効になっている必要があります。無効でも TCG で動作します (初回起動がやや遅くなります)。</p>
+    <p class="hint">メモリの既定値は 384 MB です (v1.1.9 以前は 512 MB)。3 つの接続を同時に開いても余裕があり、もっと多くの接続を同時に使う場合は増やせます。v1.1.9 以前の既定値 (512 MB / Tomcat ヒープ 768 MB) のままアップグレードした設定は、初回起動時に新しい既定値 (384 MB / 384 MB) へ自動で切り替わります。設定画面で自分で変更した値はそのまま引き継がれます。</p>
 
     <h3 class="sub">アプライアンスのネットワーク</h3>
     <div class="options">
@@ -251,6 +252,7 @@
         <input type="number" name="heapMB" min="256" max="8192" step="64" value="{{.Config.Tomcat.HeapMB}}">
       </label>
     </div>
+    <p class="hint">ヒープの既定値は 384 MB です (v1.1.9 以前は 768 MB)。起動時は 32 MB から始めて必要に応じて広げ、ヒープが 512 MB 以下では SerialGC、512 MB を超えると G1GC を使います。複数のユーザーが同時に使う場合は 512〜1024 MB に増やしてください。</p>
 
     <h3 class="sub">自動起動</h3>
     <div class="row">

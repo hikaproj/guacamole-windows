@@ -3,7 +3,7 @@
 # GuacWin - Windows ネイティブ Apache Guacamole ランナー
 
 <p>
-  <img src="assets/badges/version.svg" alt="version 1.1.9">
+  <img src="assets/badges/version.svg" alt="version 1.1.10">
   <img src="assets/badges/license.svg" alt="license MIT">
   <img src="assets/badges/platform.svg" alt="platform Windows x64">
   <img src="assets/badges/guacamole.svg" alt="Guacamole 1.6.0">
@@ -56,7 +56,7 @@ Mermaid 版は [wiki/Architecture.md](wiki/Architecture.md) にあります。
 
 | | 管理者用インストーラ | ローカルユーザー用インストーラ | ポータブル版 |
 | --- | --- | --- | --- |
-| ファイル | `GuacWin-Setup-1.1.9.exe` | `GuacWin-Setup-User-1.1.9.exe` | `GuacWin-Portable-1.1.9.zip` |
+| ファイル | `GuacWin-Setup-1.1.10.exe` | `GuacWin-Setup-User-1.1.10.exe` | `GuacWin-Portable-1.1.10.zip` |
 | UAC | 必要 (インストール時とサービス操作時) | **不要** (一切出ません) | **不要** |
 | インストール先 | `C:\Program Files\GuacWin` | `%LOCALAPPDATA%\Programs\GuacWin` | zip を展開したフォルダー |
 | 設定とデータ | `%ProgramData%\GuacWin` | `%LOCALAPPDATA%\GuacWin` | 展開先の `data\` |
@@ -91,7 +91,7 @@ GuacWin\
 
 - Windows 10 ビルド 1809 以降 / Windows 11 / Windows Server 2019 以降 / Windows IoT・Embedded・LTSC (64 bit)
 - 空きディスク 約 700 MB (実行環境 約 250 MB + ログ・一時ファイル)
-- メモリ 4 GB 以上を推奨 (guacd VM 512 MB + Tomcat 768 MB)
+- メモリ 4 GB 以上を推奨 (guacd VM 384 MB + Tomcat ヒープ 384 MB の上限で動作)
 - インターネット接続 (初回の実行環境取得。オフライン運用は `runtime\cache\downloads` か `-Offline` を使用)
 - ビルドする場合のみ Go 1.21 以降
 
@@ -99,18 +99,18 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ---
 
-## 配布ファイル (v1.1.9)
+## 配布ファイル (v1.1.10)
 
 すべてのファイル名にバージョンを付けています。同じフォルダーに複数の版を置いても取り違えません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `GuacWin-Setup-1.1.9.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
-| `GuacWin-Setup-User-1.1.9.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
-| `GuacWin-Installer-1.1.9.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
-| `GuacWin-Portable-1.1.9.zip` | ポータブル版 |
-| `GuacWin-Guacd-Appliance-1.1.9.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
-| `GuacWin-Full-Source-1.1.9.zip` | 完全なソースツリー |
+| `GuacWin-Setup-1.1.10.exe` | 管理者用インストーラ (UAC あり、Program Files、サービス対応) |
+| `GuacWin-Setup-User-1.1.10.exe` | ローカルユーザー用インストーラ (UAC なし、LOCALAPPDATA、Run キー) |
+| `GuacWin-Installer-1.1.10.zip` | インストーラの元 (ペイロード、NSIS スクリプト、ライセンス、両方の setup) |
+| `GuacWin-Portable-1.1.10.zip` | ポータブル版 |
+| `GuacWin-Guacd-Appliance-1.1.10.zip` | ビルド済み guacd アプライアンス (カーネル + initramfs) |
+| `GuacWin-Full-Source-1.1.10.zip` | 完全なソースツリー |
 
 ---
 
@@ -118,7 +118,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 1. 管理者用インストーラ
 
-1. `GuacWin-Setup-1.1.9.exe` を実行し、UAC の確認で「はい」を押します。
+1. `GuacWin-Setup-1.1.10.exe` を実行し、UAC の確認で「はい」を押します。
 2. 最初の画面でインストーラの言語を選びます (8 言語)。ライセンスは選んだ言語で表示されます。
 3. 「管理コンソールの公開範囲」ページで、`127.0.0.1` / `127.0.0.1 (内部でのプロキシ許可)` /
    `0.0.0.0` から選びます (既存の設定があるときは「現在の設定を変更しない」が既定)。
@@ -138,7 +138,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 2. ローカルユーザー用インストーラ (UAC なし)
 
-1. `GuacWin-Setup-User-1.1.9.exe` を実行します。管理者のパスワードも UAC も不要です。
+1. `GuacWin-Setup-User-1.1.10.exe` を実行します。管理者のパスワードも UAC も不要です。
 2. インストール先は `%LOCALAPPDATA%\Programs\GuacWin`、データは `%LOCALAPPDATA%\GuacWin` です。
 3. 「管理コンソールの公開範囲」も選べます。ただしこの版はファイアウォール規則を追加できないため、
    `0.0.0.0` を LAN で使うには管理者に TCP 38180 の許可を依頼してください。
@@ -148,7 +148,7 @@ Microsoft Edge / Google Chrome / Firefox の最新版で動作します。
 
 ### 3. ポータブル版
 
-1. `GuacWin-Portable-1.1.9.zip` を任意のフォルダー (USB メモリでも可) に展開します。
+1. `GuacWin-Portable-1.1.10.zip` を任意のフォルダー (USB メモリでも可) に展開します。
 2. `GuacWin-Portable.exe` または `guacwin-tray.exe` を実行します。
 3. 展開先に `data\`、`runtime\`、`logs\` を作って完結します。管理者権限もレジストリも不要です。
 4. 初回は `scripts\fetch-runtime.ps1` を実行するか、管理コンソールの案内に従って実行環境を取得します。
@@ -212,8 +212,8 @@ Windows サービスは guacd と Tomcat だけでなく、**管理コンソー�
 設定ファイルと Windows の状態が最初から一致します。サイレントインストールでは次の引数を使えます。
 
 ```
-GuacWin-Setup-1.1.9.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
-GuacWin-Setup-User-1.1.9.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
+GuacWin-Setup-1.1.10.exe /S /CONSOLE_BIND=loopback_proxy /AUTOSTART=service /START_SERVICE
+GuacWin-Setup-User-1.1.10.exe /S /CONSOLE_BIND=all /AUTOSTART=logon /AUTOSTART_DELAY=30
 ```
 
 `/CONSOLE_BIND` は `loopback` / `loopback_proxy` / `all` (省略すると既存の `guacwin.json` を

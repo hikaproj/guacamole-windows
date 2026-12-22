@@ -19,12 +19,13 @@
   "consolePort": 38180,
   "openBrowser": true,
   "autoStart": true,
+  "memoryProfile": 2,
   "vm": {
     "enabled": true,
     "qemuExe": "runtime/qemu/qemu-system-x86_64.exe",
     "kernelPath": "runtime/vm/vmlinuz-virt",
     "initrdPath": "runtime/vm/guacd-initramfs.cpio.gz",
-    "memoryMB": 512,
+    "memoryMB": 384,
     "cpus": 2,
     "guacdPort": 34822,
     "accel": "auto",
@@ -36,7 +37,7 @@
     "javaExe": "runtime/jre/bin/java.exe",
     "port": 38080,
     "shutdownPort": 38005,
-    "heapMB": 768,
+    "heapMB": 384,
     "warPath": "runtime/tomcat/webapps/guacamole.war",
     "bindAddr": "127.0.0.1"
   },
@@ -61,8 +62,9 @@
 | `openBrowser` | true | 起動時にブラウザを開く |
 | `tomcat.port` | 38080 | Guacamole の URL のポート |
 | `tomcat.bindAddr` | 127.0.0.1 | `0.0.0.0` にすると LAN に公開 |
-| `tomcat.heapMB` | 768 | java の最大ヒープ |
-| `vm.memoryMB` | 512 | guacd ゲストのメモリ |
+| `tomcat.heapMB` | 384 | java の最大ヒープ (起動時は 32 MB から。512 MB 以下は SerialGC、512 MB 超は G1GC + 定期 GC) |
+| `vm.memoryMB` | 384 | guacd ゲストのメモリ (3 接続同時で使用約 190 MB、6 接続同時でも余裕あり) |
+| `memoryProfile` | 2 | 既定メモリ値の移行世代 (v1.1.10 で追加) |
 | `vm.cpus` | 2 | ゲストの vCPU 数 |
 | `vm.guacdPort` | 34822 | ホスト側 guacd ポート |
 | `vm.accel` | auto | `auto` / `whpx` / `tcg` |
@@ -72,6 +74,11 @@
 | `autoStartDelaySeconds` | 30 | ログオン後の自動起動で待つ秒数 (0〜86400) |
 
 ポートは 1〜65535 で、相互に重複できません (保存時に検証されます)。
+
+`vm.memoryMB` と `tomcat.heapMB` の既定値は v1.1.10 から 384 MB です (v1.1.9 以前は
+512 MB / 768 MB)。v1.1.9 以前の既定値のままの `guacwin.json` は、初回起動時に一度だけ
+384 MB へ移行し、`memoryProfile`: 2 を書き込みます。1024 MB や 2048 MB に変更した値は
+そのまま残ります (`memoryProfile`: 2 が書かれた後に 512 / 768 へ戻した場合も、もう移行しません)。
 
 ### 管理コンソールの公開範囲 (v1.1.2)
 

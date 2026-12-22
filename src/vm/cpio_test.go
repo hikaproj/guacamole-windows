@@ -96,7 +96,7 @@ func TestAccelArgs(t *testing.T) {
 	if got := AccelArgs("whpx"); len(got) != 2 || got[1] != "whpx,kernel-irqchip=on" {
 		t.Fatalf("whpx args = %v", got)
 	}
-	if got := AccelArgs("tcg"); len(got) != 2 || got[1] != "tcg,thread=multi" {
+	if got := AccelArgs("tcg"); len(got) != 2 || got[1] != "tcg,thread=multi,tb-size=32" {
 		t.Fatalf("tcg args = %v", got)
 	}
 	if got := AccelArgs(""); got != nil {

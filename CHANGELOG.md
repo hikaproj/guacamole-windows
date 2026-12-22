@@ -3,6 +3,53 @@
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.1.10] - 2026-12-22
+
+メモリ使用量を実測ベースで下げました。機能は減らさず、安定性も落としていません。
+
+### 変更
+
+- **guacd アプライアンス (QEMU) のメモリと翻訳キャッシュを削減**
+  - 既定の `vm.memoryMB` を 512 MB から 384 MB に変更しました。3 接続 (SSH / RDP / VNC)
+    を同時に開いた状態でゲストの使用量は約 190 MB で、6 接続を同時に開くテストでも空き
+    108 MB を残して OOM は起きませんでした。256 MB では 6 接続時にゲストの OOM killer が
+    guacd を終了したため、余裕のある 384 MB を採用しています。
+  - TCG 実行時の QEMU コマンドに `-accel tcg,thread=multi,tb-size=32` を追加しました。
+    QEMU の翻訳キャッシュ (TB) を 32 MB に上限指定し、実測で約 45 MB の RSS 削減、
+    起動時間は同じでした。WHPX の引数 (`whpx,kernel-irqchip=on`) は変更していません。
+- **Tomcat (Java) のメモリ設定を最適化**
+  - 既定の `tomcat.heapMB` を 768 MB から 384 MB に変更しました。
+  - `-Xms` を 256 MB から 32 MB に変更し、起動直後は必要な分だけ確保して必要に応じて
+    広がるようにしました。アイドル時の RSS は実測で約 313 MB から約 171 MB に下がりました。
+  - ヒープが 512 MB 以下のときは `-XX:+UseSerialGC` を使います。既定の 384 MB で
+    アイドル約 169 MB / 3 接続同時でも約 179 MB、GC 停止は負荷時に数 ms でした。
+    設定画面で 512 MB を超えるヒープに増やした場合は `-XX:+UseG1GC`
+    `-XX:G1PeriodicGCInterval=30000` `-XX:SoftRefLRUPolicyMSPerMB=50` に切り替わり、
+    大きいヒープでも停止時間を抑えつつアイドル時のメモリを返します。
+- **既存ユーザーの設定の一度きりの移行**
+  - `guacwin.json` に `memoryProfile` を追加しました (v1.1.10 は 2)。
+  - v1.1.9 以前の既定値 (VM 512 MB / ヒープ 768 MB) のままのファイルは、初回起動時に
+    新しい既定値 (384 MB / 384 MB) へ一度だけ移行します。
+  - ユーザーが変更した値 (1024 MB、2048 MB など) は上書きしません。移行後は
+    `memoryProfile: 2` が保存されるため、後から 512 / 768 に戻しても再移行されません。
+  - 設定画面のメモリ・ヒープ欄と Wiki に、新しい既定値と移行の説明を追加しました。
+- ポータブル版の同梱 `guacwin.json` と `vm/start-guacd-vm.ps1` の既定メモリも 384 MB に揃えました。
+
+### 検証
+
+- v1.1.9 と v1.1.10 の設定で QEMU 11.1.4 のアプライアンス + Tomcat 9 + 本家
+  `guacamole.war` + 実 xrdp / 実 TigerVNC / 実 SSH のフルスタックを比較実測
+  (ホスト RSS): アイドル時 Java 321 MB → 171 MB、QEMU 393 MB → 348 MB。
+  SSH / RDP / VNC の 3 接続同時時 Java 333 MB → 179 MB、QEMU 462 MB → 371 MB。
+- 6 接続 (SSH 2 + RDP 2 + VNC 2) を同時に開くストレステストで、384 MB 設定は OOM なし、
+  ゲスト空き 108 MB、Java ピーク 185 MB。256 MB 設定では OOM killer が guacd を終了する
+  ことを確認 (256 MB を既定にしない根拠)。
+- ヒープ 1024 MB (G1 フラグ) でも起動と 3 プロトコル接続が成功することを確認。
+- `gofmt` 差分なし / `go vet` (Linux・`GOOS=windows`) / `go test ./... -count=1` /
+  `GOOS=windows GOARCH=amd64 go build ./...`
+- `scripts/check-emoji.py` 0 件 / PowerShell 構文検査 / `dev-smoke-test.py` 全項目通過
+- 両インストーラーを `makensis -WX` (警告 0) でビルド
+
 ## [1.1.9] - 2026-12-08
 
 v1.1.8 の実機テストで届いた 4 点 (VNC がつながらない / インストーラーでサービス登録が

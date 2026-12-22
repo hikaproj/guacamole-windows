@@ -12,7 +12,7 @@
     GuacWin のインストール先。既定はこのスクリプトの親フォルダーです。
 
 .PARAMETER MemoryMB
-    ゲストのメモリ。既定は 512 MB です。
+    ゲストのメモリ。既定は 384 MB です。
 
 .PARAMETER Accel
     auto / whpx / tcg。既定は auto (WHPX が使えれば使い、無ければ TCG)。
@@ -26,7 +26,7 @@
 [CmdletBinding()]
 param(
     [string]$Root = "",
-    [int]$MemoryMB = 512,
+    [int]$MemoryMB = 384,
     [int]$CPUs = 2,
     [ValidateSet("auto", "whpx", "tcg")]
     [string]$Accel = "auto",

@@ -37,6 +37,33 @@ func writeFakeJRE(t *testing.T, withJvmCfg bool, runnable bool) string {
 	return java
 }
 
+func TestJVMMemoryArgsSmallHeapUsesSerialGC(t *testing.T) {
+	got := strings.Join(jvmMemoryArgs(384), " ")
+	for _, want := range []string{"-Xms32m", "-Xmx384m", "-XX:+UseSerialGC"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("384 MB heap args %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, "UseG1GC") {
+		t.Fatalf("small heap must not switch to G1: %s", got)
+	}
+}
+
+func TestJVMMemoryArgsBoundaryAndLargeHeap(t *testing.T) {
+	if got := strings.Join(jvmMemoryArgs(512), " "); !strings.Contains(got, "-XX:+UseSerialGC") {
+		t.Fatalf("512 MB heap should keep SerialGC: %s", got)
+	}
+	got := strings.Join(jvmMemoryArgs(1024), " ")
+	for _, want := range []string{"-Xms32m", "-Xmx1024m", "-XX:+UseG1GC", "-XX:G1PeriodicGCInterval=30000"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("1024 MB heap args %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, "UseSerialGC") {
+		t.Fatalf("large heap must not force SerialGC: %s", got)
+	}
+}
+
 func TestCheckJavaReportsMissingJvmCfg(t *testing.T) {
 	java := writeFakeJRE(t, false, true)
 	err := CheckJava(java)

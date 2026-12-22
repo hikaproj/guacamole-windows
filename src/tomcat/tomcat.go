@@ -406,12 +406,13 @@ func Command(cfg *config.Config) (CommandLine, error) {
 		"-Djava.util.logging.manager=org.apache.juli.ClassLoaderLogManager",
 		"-Dfile.encoding=UTF-8",
 		"-Duser.timezone=UTC",
-		fmt.Sprintf("-Xms%dm", minInt(256, cfg.Tomcat.HeapMB)),
-		fmt.Sprintf("-Xmx%dm", cfg.Tomcat.HeapMB),
+	}
+	args = append(args, jvmMemoryArgs(cfg.Tomcat.HeapMB)...)
+	args = append(args,
 		"-classpath", classpath,
 		"org.apache.catalina.startup.Bootstrap",
 		"start",
-	}
+	)
 
 	env := append(os.Environ(),
 		"GUACAMOLE_HOME="+cfg.GuacamoleHome(),
@@ -506,6 +507,36 @@ func copyTree(src, dst string) error {
 		}
 		return copyFile(path, target)
 	})
+}
+
+// serialGCMaxHeapMB is the largest heap that uses the serial collector.
+// The default 384 MB heap stays with SerialGC: it has the smallest resident
+// footprint of the collectors available in Temurin 17 and pauses of a few
+// milliseconds under Guacamole's light allocation rate. A user who raises the
+// heap above this for many simultaneous sessions gets G1, which keeps pauses
+// short on large heaps; the periodic GC lets an idle JVM give memory back.
+const serialGCMaxHeapMB = 512
+
+// jvmMemoryArgs returns the -Xms/-Xmx and GC flags for the configured heap.
+//
+// Starting at 32 MB instead of committing the old 256 MB keeps the idle JVM
+// close to the memory Guacamole actually uses; the heap still grows up to
+// -Xmx on demand.
+func jvmMemoryArgs(heapMB int) []string {
+	args := []string{
+		fmt.Sprintf("-Xms%dm", minInt(32, heapMB)),
+		fmt.Sprintf("-Xmx%dm", heapMB),
+	}
+	if heapMB <= serialGCMaxHeapMB {
+		args = append(args, "-XX:+UseSerialGC")
+	} else {
+		args = append(args,
+			"-XX:+UseG1GC",
+			"-XX:G1PeriodicGCInterval=30000",
+			"-XX:SoftRefLRUPolicyMSPerMB=50",
+		)
+	}
+	return args
 }
 
 func minInt(a, b int) int {

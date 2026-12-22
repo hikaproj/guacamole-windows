@@ -368,3 +368,105 @@ func TestConsoleBindModeLegacyFileKeepsAll(t *testing.T) {
 		t.Fatalf("client address = %q", got)
 	}
 }
+
+func writeSettingsFile(t *testing.T, root, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(FilePath(root)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(FilePath(root), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultMemoryProfile(t *testing.T) {
+	c := Default("/tmp/x")
+	if c.VM.MemoryMB != DefaultVMMemoryMB || c.Tomcat.HeapMB != DefaultHeapMB {
+		t.Fatalf("defaults = %d / %d, want %d / %d", c.VM.MemoryMB, c.Tomcat.HeapMB, DefaultVMMemoryMB, DefaultHeapMB)
+	}
+	if c.MemoryProfile != MemoryProfileCurrent {
+		t.Fatalf("memory profile = %d", c.MemoryProfile)
+	}
+}
+
+func TestLoadMigratesLegacyMemoryDefaultsOnce(t *testing.T) {
+	root := t.TempDir()
+	writeSettingsFile(t, root, `{
+  "vm": {"memoryMB": 512},
+  "tomcat": {"heapMB": 768}
+}`)
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.VM.MemoryMB != DefaultVMMemoryMB || loaded.Tomcat.HeapMB != DefaultHeapMB {
+		t.Fatalf("legacy defaults not migrated: vm=%d heap=%d", loaded.VM.MemoryMB, loaded.Tomcat.HeapMB)
+	}
+	if loaded.MemoryProfile != MemoryProfileCurrent {
+		t.Fatalf("memory profile = %d", loaded.MemoryProfile)
+	}
+	// After the file is written back, choosing 512 / 768 again is respected.
+	loaded.VM.MemoryMB = LegacyVMMemoryMB
+	loaded.Tomcat.HeapMB = LegacyHeapMB
+	if err := loaded.Save(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.VM.MemoryMB != LegacyVMMemoryMB || again.Tomcat.HeapMB != LegacyHeapMB {
+		t.Fatalf("an explicit choice was migrated again: vm=%d heap=%d", again.VM.MemoryMB, again.Tomcat.HeapMB)
+	}
+}
+
+func TestLoadKeepsRaisedMemoryValues(t *testing.T) {
+	root := t.TempDir()
+	writeSettingsFile(t, root, `{
+  "vm": {"memoryMB": 1024},
+  "tomcat": {"heapMB": 2048}
+}`)
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.VM.MemoryMB != 1024 || loaded.Tomcat.HeapMB != 2048 {
+		t.Fatalf("raised values changed: vm=%d heap=%d", loaded.VM.MemoryMB, loaded.Tomcat.HeapMB)
+	}
+	if loaded.MemoryProfile != MemoryProfileCurrent {
+		t.Fatalf("memory profile = %d", loaded.MemoryProfile)
+	}
+}
+
+func TestLoadMigratesOnlyUntouchedLegacyDefault(t *testing.T) {
+	root := t.TempDir()
+	writeSettingsFile(t, root, `{
+  "vm": {"memoryMB": 512},
+  "tomcat": {"heapMB": 1024}
+}`)
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.VM.MemoryMB != DefaultVMMemoryMB || loaded.Tomcat.HeapMB != 1024 {
+		t.Fatalf("mixed values = vm:%d heap:%d", loaded.VM.MemoryMB, loaded.Tomcat.HeapMB)
+	}
+}
+
+func TestLoadTolerantMigratesLegacyMemoryDefaults(t *testing.T) {
+	root := t.TempDir()
+	writeSettingsFile(t, root, `{
+  "vm": {"memoryMB": 512},
+  "tomcat": {"heapMB": 768}
+}`)
+	loaded, problems, err := LoadTolerantForExe(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if loaded.VM.MemoryMB != DefaultVMMemoryMB || loaded.Tomcat.HeapMB != DefaultHeapMB {
+		t.Fatalf("tolerant load did not migrate: vm=%d heap=%d", loaded.VM.MemoryMB, loaded.Tomcat.HeapMB)
+	}
+}

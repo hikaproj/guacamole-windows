@@ -185,6 +185,30 @@ func consoleAddrForBindMode(mode string) string {
 	return "127.0.0.1"
 }
 
+// Built-in memory defaults.
+//
+// v1.1.9 and older used 512 MB for the guacd VM and 768 MB for the Tomcat
+// heap. Measured on v1.1.9, the appliance stays under 200 MB with three
+// simultaneous sessions (and needs more than 256 MB to keep a safe margin),
+// while Tomcat runs comfortably with a 384 MB maximum heap. v1.1.10 therefore
+// ships 384 MB for both.
+const (
+	DefaultVMMemoryMB = 384
+	DefaultHeapMB     = 384
+
+	// LegacyVMMemoryMB and LegacyHeapMB are the defaults shipped through
+	// v1.1.9. A settings file without MemoryProfile that still carries these
+	// exact values is treated as "left at the default" and moved to the new
+	// defaults once; any other value is a choice the user made and is kept.
+	LegacyVMMemoryMB = 512
+	LegacyHeapMB     = 768
+
+	// MemoryProfile is the revision of the built-in memory defaults written
+	// to guacwin.json. Empty (or 1) means the v1.1.9 profile; 2 means the
+	// v1.1.10 low-memory profile.
+	MemoryProfileCurrent = 2
+)
+
 // VMConfig describes the portable QEMU appliance that runs guacd.
 type VMConfig struct {
 	// Enabled turns the appliance on. When false GuacWin expects an already
@@ -291,6 +315,10 @@ type Config struct {
 	// AutoStartAfterLogon only (the service has its own delayed-auto start).
 	AutoStartDelaySeconds int `json:"autoStartDelaySeconds,omitempty"`
 
+	// MemoryProfile records which built-in memory defaults this file has
+	// already been migrated to. See MemoryProfileCurrent.
+	MemoryProfile int `json:"memoryProfile,omitempty"`
+
 	VM     VMConfig     `json:"vm"`
 	Tomcat TomcatConfig `json:"tomcat"`
 	Guac   GuacConfig   `json:"guac"`
@@ -313,6 +341,7 @@ func Default(root string) *Config {
 		ConsoleAddr:           "127.0.0.1",
 		ConsoleBindMode:       ConsoleBindLoopback,
 		ConsolePort:           DefaultConsolePort,
+		MemoryProfile:         MemoryProfileCurrent,
 		OpenBrowser:           true,
 		AutoStart:             true,
 		AutoStartMode:         "",
@@ -322,7 +351,7 @@ func Default(root string) *Config {
 			QemuExe:     filepath.Join("runtime", "qemu", "qemu-system-x86_64.exe"),
 			KernelPath:  filepath.Join("runtime", "vm", "vmlinuz-virt"),
 			InitrdPath:  filepath.Join("runtime", "vm", "guacd-initramfs.cpio.gz"),
-			MemoryMB:    512,
+			MemoryMB:    DefaultVMMemoryMB,
 			CPUs:        2,
 			GuacdPort:   DefaultGuacdPort,
 			SSHPort:     DefaultSSHPort,
@@ -334,7 +363,7 @@ func Default(root string) *Config {
 			JavaExe:      filepath.Join("runtime", "jre", "bin", "java.exe"),
 			Port:         DefaultGuacPort,
 			ShutdownPort: DefaultShutdownPort,
-			HeapMB:       768,
+			HeapMB:       DefaultHeapMB,
 			WarPath:      filepath.Join("runtime", "tomcat", "webapps", "guacamole.war"),
 			BindAddr:     "127.0.0.1",
 		},
@@ -477,6 +506,7 @@ func LoadTolerantForExe(root, exeDir string) (*Config, []string, error) {
 	c := Default(root)
 	path := FilePath(root)
 	data, err := os.ReadFile(path)
+	migrated := false
 	switch {
 	case err == nil:
 		var keys map[string]json.RawMessage
@@ -484,10 +514,14 @@ func LoadTolerantForExe(root, exeDir string) (*Config, []string, error) {
 			if _, ok := keys["consoleBindMode"]; !ok {
 				c.ConsoleBindMode = ""
 			}
+			if _, ok := keys["memoryProfile"]; !ok {
+				c.MemoryProfile = 0
+			}
 		}
 		if err := json.Unmarshal(data, c); err != nil {
 			return nil, nil, fmt.Errorf("設定ファイルを読み取れません (%s): %w", path, err)
 		}
+		migrated = c.migrateMemoryProfile()
 	case errors.Is(err, os.ErrNotExist):
 		// keep defaults
 	default:
@@ -501,6 +535,12 @@ func LoadTolerantForExe(root, exeDir string) (*Config, []string, error) {
 	var problems []string
 	if verr := c.Validate(); verr != nil {
 		problems = append(problems, verr.Error())
+	}
+	if migrated {
+		// Keep the migrated defaults on disk so a later manual change back to
+		// the old numbers is not migrated a second time. A failed write must
+		// not keep the settings window from opening.
+		_ = c.Save()
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if err := c.Save(); err != nil {
@@ -520,6 +560,7 @@ func load(root, exeDir string) (*Config, error) {
 	c := Default(root)
 	path := FilePath(root)
 	data, err := os.ReadFile(path)
+	migrated := false
 	switch {
 	case err == nil:
 		// A file written before the three bind modes only has consoleAddr.
@@ -531,10 +572,17 @@ func load(root, exeDir string) (*Config, error) {
 			if _, ok := keys["consoleBindMode"]; !ok {
 				c.ConsoleBindMode = ""
 			}
+			// A file written before the low-memory profile has no
+			// memoryProfile key. Clearing the default lets migrateMemoryProfile
+			// tell an untouched v1.1.9 default from a chosen value.
+			if _, ok := keys["memoryProfile"]; !ok {
+				c.MemoryProfile = 0
+			}
 		}
 		if err := json.Unmarshal(data, c); err != nil {
 			return nil, fmt.Errorf("設定ファイルを読み取れません (%s): %w", path, err)
 		}
+		migrated = c.migrateMemoryProfile()
 	case errors.Is(err, os.ErrNotExist):
 		// keep defaults
 	default:
@@ -548,12 +596,37 @@ func load(root, exeDir string) (*Config, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	if migrated {
+		// Persist the one-time migration so changing the value back to the
+		// old default later is respected. The in-memory configuration is
+		// already migrated either way.
+		_ = c.Save()
+	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if err := c.Save(); err != nil {
 			return nil, err
 		}
 	}
 	return c, nil
+}
+
+// migrateMemoryProfile moves an upgraded guacwin.json from the v1.1.9 memory
+// defaults to the v1.1.10 ones. Only values that still equal the old built-in
+// defaults are replaced; anything the user changed (for example 1024 or 2048)
+// is left exactly as it is. It reports whether the file should be written back
+// so the migration happens once.
+func (c *Config) migrateMemoryProfile() bool {
+	if c.MemoryProfile >= MemoryProfileCurrent {
+		return false
+	}
+	if c.VM.MemoryMB == LegacyVMMemoryMB {
+		c.VM.MemoryMB = DefaultVMMemoryMB
+	}
+	if c.Tomcat.HeapMB == LegacyHeapMB {
+		c.Tomcat.HeapMB = DefaultHeapMB
+	}
+	c.MemoryProfile = MemoryProfileCurrent
+	return true
 }
 
 // AttachExe records the folder that holds guacwin.exe and, when a runtime
